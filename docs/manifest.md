@@ -9,7 +9,7 @@ Das Manifest beschreibt die Software, die eine Verwaltung betreut: Name, Mail-Ab
 - **Ungültig = kein Start.** Alle Fehler werden gesammelt und mit Pfad ausgegeben (z. B. `billing.tiers[1].key: fehlt`).
 - **Fehlt die Datei,** gelten neutrale Vorgaben, und beim Start erscheint eine Warnung.
 - Alle fünf Abschnitte (`product`, `mail`, `billing`, `provisioning`, `ui`) sind optional, ebenso jedes Feld, das unten nicht als Pflicht bezeichnet ist. Ein **unbekannter Abschnitt auf oberster Ebene** ist ein Fehler. **Unbekannte Felder innerhalb eines Abschnitts** werden dagegen nicht gemeldet, sondern ignoriert; ein Tippfehler im Feldnamen fällt deshalb nicht auf.
-- Rangfolge je Wert, wo es mehrere Quellen gibt: Umgebungsvariable vor Manifest vor neutraler Vorgabe. Das gilt für `provisioning` (Coolify), für `mail` (Absender) und für `billing`; die Ausnahmen stehen bei den Feldern.
+- Rangfolge je Wert, wo es mehrere Quellen gibt: Umgebungsvariable vor Manifest vor neutraler Vorgabe. Das gilt für `provisioning` (Coolify), für `mail` (Absender) und für `billing`; die Ausnahmen stehen bei den Feldern. **Ausnahme `billing`:** Aussteller (`billing.issuer`) und Preisstufen (`billing.tiers`, Steuersatz, Zahlungsziel) sind nur **Startwerte**. Die Verwaltung übernimmt sie einmal in ihre Datenbank (beim ersten Zugriff auf Firmendaten bzw. Preisliste); danach gelten Einstellungen → Firmendaten und Einstellungen → Preise, und eine spätere Änderung im Manifest oder in `CONTROL_INVOICE_*` und `CONTROL_PRICE_TABLE` wirkt nicht mehr.
 - Das Manifest enthält **keine Geheimnisse** (kein API-Token, kein SMTP-Passwort). Jene stehen in der `.env`.
 - Nach außen gibt die Verwaltung unter `GET /api/public-config` ohne Anmeldung nur `productName`, `logoUrl` und `bound` heraus, nie Mail-, Abrechnungs- oder Provisionierungsdaten.
 
@@ -20,7 +20,7 @@ Das Manifest beschreibt die Software, die eine Verwaltung betreut: Name, Mail-Ab
 | `name` | Text, nicht leer | `SAAS Verwaltung` | Anzeigename der Software. **Einzige Namensquelle** für Oberfläche, Mails (Betreff, Rahmen, Absendername), Rechnungen und Portal-Eintrag (`install.sh` liest ihn mit einer einfachen Heuristik aus der Datei). `install.sh --name "<Name>"` setzt ihn. |
 | `slug` | Text, `a-z`, `0-9`, Bindestriche (nicht am Rand, nicht doppelt) | `saas-instant` | Kurzname für Bezeichner. `install.sh` setzt ihn beim Kopieren der Vorlage auf Ihre `--software`-Kennung. **Pflicht, sobald `name` gesetzt ist** (sonst Manifestfehler). |
 
-**Bindung an genau eine Software.** Ohne `product.name` heißt die Verwaltung „SAAS Verwaltung" (nicht angebunden, `bound: false`). Sobald das Manifest `name` und `slug` setzt, ist sie angebunden (`bound: true`) und zeigt den Namen der Software. Beim ersten Start schreibt `control-api` den Slug in die Tabelle `Installation`; jeder spätere Start mit einem anderen `product.slug` bricht mit klarer Meldung ab. Dasselbe gilt, wenn die Umgebungsvariable `SAAS_INSTANT_SLUG` (vom mitgelieferten Compose aus der `.env` durchgereicht) vom Manifest-Slug abweicht. Wer eine andere Software betreuen will, richtet dafür eine eigene Verwaltung mit eigener Datenbank ein.
+**Bindung an genau eine Software.** Ohne `product.name` heißt die Verwaltung „SAAS Verwaltung" (nicht angebunden, `bound: false`). Sobald das Manifest `name` und `slug` setzt, ist sie angebunden (`bound: true`) und zeigt den Namen der Software. Der Platzhalter „Mein Produkt“ aus dem Beispielmanifest zählt dabei nicht als Name: Mit ihm bleibt die Verwaltung nicht angebunden. Beim ersten Start schreibt `control-api` den Slug in die Tabelle `Installation`; jeder spätere Start mit einem anderen `product.slug` bricht mit klarer Meldung ab. Dasselbe gilt, wenn die Umgebungsvariable `SAAS_INSTANT_SLUG` (vom mitgelieferten Compose aus der `.env` durchgereicht) vom Manifest-Slug abweicht. Wer eine andere Software betreuen will, richtet dafür eine eigene Verwaltung mit eigener Datenbank ein.
 
 ## `mail`
 
@@ -48,6 +48,7 @@ Grundlage der Rechnungen.
 
 | Feld | Vorgabe | Bedeutung |
 |---|---|---|
+| `legalForm` | `company` | Rechtsform für die Pflichtangaben: `company` (Handelsgesellschaft; GmbH, bei gesetzter persönlich haftender Gesellschafterin GmbH & Co. KG), `sole_proprietor` (Einzelunternehmen, Freiberuf) oder `association` (Verein). Unbekannte Werte sind ein Manifestfehler. Alle acht Rechtsformen der Oberfläche: [operations/invoice-legal-requirements.md](operations/invoice-legal-requirements.md) |
 | `name` (nicht leer) | `Example Company` | Name des Ausstellers |
 | `address` | `Example Street 1, 12345 Example City` | Anschrift als Freitext; sofern `street`/`postalCode`/`city` fehlen, wird sie nach dem Muster „Straße 1, 12345 Ort“ zerlegt |
 | `taxId` | keine | Umsatzsteuer-Identnummer |
@@ -68,7 +69,7 @@ Reihenfolge je Angabe: Umgebungsvariable `CONTROL_INVOICE_*` (z. B. `CONTROL_INV
 
 ### `billing.tiers`, Preisstufen
 
-Liste; leer oder fehlend = neutrale Vorgaben des Codes (drei Stufen, 19 %, Zahlungsziel 14 Tage). Mit Einträgen ersetzt sie diese vollständig. Die Umgebungsvariable `CONTROL_PRICE_TABLE` (JSON) hat Vorrang vor dem Manifest.
+Liste; leer oder fehlend = neutrale Vorgaben des Codes (drei Stufen, 19 %, Zahlungsziel 14 Tage). Mit Einträgen ersetzt sie diese vollständig. Die Umgebungsvariable `CONTROL_PRICE_TABLE` (JSON) hat Vorrang vor dem Manifest. Beides gilt nur für die erste Übernahme in die Datenbank (siehe oben).
 
 | Feld | Typ | Bedeutung |
 |---|---|---|
@@ -116,6 +117,18 @@ Wie Instanzen angelegt, benannt und angesprochen werden. Der Teil des Instanz-Ve
 Fehlen `metricsPath` oder `setupStatusPath`, gilt der jeweilige Endpunkt als nicht vorhanden und wird nie abgefragt. Die Pfade `/api/intern/kennzahlen` und `/api/setup/status` aus der Beispieldatei sind Vorschläge für Ihre Software, keine Pflicht.
 
 **Nicht im Manifest:** Coolify-Token, UUIDs von Projekt, Server und Deploy-Key sowie die SMTP-Daten der Instanzen stehen in der Umgebung (siehe [installation.md](installation.md), Abschnitt 7).
+
+### `provisioning.backup`, Sicherung der Instanzen (optional)
+
+Sagt dem Backup-Agent, wo er die Daten einer Instanz findet. **Ohne diesen Abschnitt gibt es für die Instanzen dieser Software keinen Sicherungsplan**: keine Sicherung, keine Prüfung, keine Wiederherstellung ([operations/backup-and-recovery.md](operations/backup-and-recovery.md)).
+
+| Feld | Typ | Vorgabe | Bedeutung |
+|---|---|---|---|
+| `dbServiceName` | Compose-Dienstname | `db` | Dienst der Instanz-Compose, der die Datenbank (Postgres) trägt |
+| `dbName` | Name | **Pflicht** | Datenbankname für `pg_dump` |
+| `dbUser` | Name | **Pflicht** | Datenbankbenutzer |
+| `uploadsService`, `uploadsPath` | Dienstname, absoluter Pfad ohne `..` | keine | Dienst und Verzeichnis mit Uploads; nur zusammen angeben (beide oder keines) |
+| `composeProjectPattern` | Text mit `{subdomain}` und/oder `{applicationId}` | `{subdomain}` | Compose-Projektname der Instanz im Docker-Host; `{applicationId}` ist die Coolify-UUID. Darf nicht mit `saas-instant-` beginnen (Sperrliste der Wiederherstellung) |
 
 ## `ui`
 
@@ -172,4 +185,4 @@ ui:
   logoUrl: https://example.com/logo.svg
 ```
 
-Die vollständige Vorlage mit allen Feldern: `saas-instant.manifest.example.yaml`.
+Die vollständige Vorlage mit allen Feldern: `saas-instant.manifest.example.yaml` (mit dem Abschnitt `provisioning.backup`).

@@ -3,6 +3,7 @@ import { NestFactory } from "@nestjs/core";
 import { Prisma } from ".prisma/control-client";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
+import { VaultService } from "../src/vault/vault.service";
 
 /**
  * Demo-Daten für Screenshots der Oberfläche.
@@ -75,6 +76,8 @@ interface DemoCompany {
   interval?: "yearly" | "half_yearly";
   source: "form" | "phone" | "referral" | "event";
   ageDays: number;
+  /** Nur bei `ended`: vor wie vielen Tagen die Organisation beendet wurde. */
+  endedDaysAgo?: number;
   notes?: string[];
 }
 
@@ -214,7 +217,26 @@ const COMPANIES: DemoCompany[] = [
     interval: "yearly",
     source: "phone",
     ageDays: 500,
+    endedDaysAgo: 12,
     notes: ["Kündigung zum Jahresende eingegangen, Instanz noch nicht archiviert."],
+  },
+  {
+    n: 9,
+    name: "Demo Haselmaus Lesecafé",
+    legalForm: "e. V.",
+    city: "Testingen",
+    postalCode: "99997",
+    street: "Bahnhofsweg",
+    houseNumber: "2",
+    contact: "Nora Nichtecht",
+    role: "Vorstand",
+    mail: "nora.nichtecht@example.com",
+    status: "ended",
+    interval: "yearly",
+    source: "event",
+    ageDays: 700,
+    endedDaysAgo: 40,
+    notes: ["Verein aufgelöst, Instanz archiviert."],
   },
 ];
 
@@ -227,8 +249,10 @@ const COMPANY_IDS = COMPANIES.map((c) => companyId(c.n));
 interface DemoInstance {
   companyN: number;
   subdomain: string;
-  status: "provisioning" | "active" | "stopped";
+  status: "provisioning" | "active" | "stopped" | "archived";
   ageDays: number;
+  /** Nur bei `archived`: vor wie vielen Tagen archiviert. */
+  archivedDaysAgo?: number;
   /** Grundwert der Kennzahlen; `null` = keine Kennzahlen. */
   basePersons: number | null;
 }
@@ -272,8 +296,16 @@ const INSTANCES: DemoInstance[] = [
   {
     companyN: 8,
     subdomain: "steinbock",
-    status: "stopped",
+    status: "active",
     ageDays: 480,
+    basePersons: 22,
+  },
+  {
+    companyN: 9,
+    subdomain: "haselmaus",
+    status: "archived",
+    ageDays: 680,
+    archivedDaysAgo: 38,
     basePersons: null,
   },
 ];
@@ -405,6 +437,7 @@ async function createCompanies(prisma: PrismaService): Promise<void> {
         deputyRole: c.deputy?.role ?? null,
         status: c.status,
         lastStatusChangeAt: statusDay,
+        endedAt: c.endedDaysAgo ? day(-c.endedDaysAgo) : null,
         paymentInterval: c.interval ?? null,
         // Überweisung braucht kein SEPA-Mandat; Bankfelder bleiben leer.
         paymentMethod: c.interval ? "bank_transfer" : null,
@@ -439,6 +472,7 @@ async function createInstances(prisma: PrismaService): Promise<void> {
         setupCompletedAt:
           inst.status === "provisioning" ? null : day(-inst.ageDays + 1),
         lastMetricsFetchAt: inst.status === "active" ? new Date() : null,
+        archivedAt: inst.archivedDaysAgo ? day(-inst.archivedDaysAgo) : null,
         message:
           inst.status === "stopped"
             ? "Demo: Instanz pausiert, Daten bleiben erhalten."
@@ -565,6 +599,22 @@ async function main(): Promise<void> {
           "Entwicklungsdatenbank neu aufsetzen.\n\n",
       );
       return;
+    }
+
+    // Personenbezogene Felder werden mit dem Tresor-Schlüssel geschrieben; der
+    // Seed richtet den Tresor bei Bedarf selbst ein und entsperrt ihn.
+    const vault = app.get(VaultService);
+    if (!vault.isUnlocked()) {
+      const passphrase = process.env["CONTROL_SEED_VAULT_PASSPHRASE"];
+      if (!passphrase) {
+        throw new Error(
+          "Der Tresor ist gesperrt. CONTROL_SEED_VAULT_PASSPHRASE setzen " +
+            "(richtet den Tresor ein oder entsperrt ihn).",
+        );
+      }
+      const actor = { userId: user.id, actor: "demo-seed" };
+      if (await vault.isInitialized()) await vault.unlock(passphrase, actor);
+      else await vault.initialize(passphrase, actor);
     }
 
     await createCompanies(prisma);

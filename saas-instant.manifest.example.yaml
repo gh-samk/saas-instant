@@ -85,5 +85,5 @@ ui:
   # productName: Mein Produkt   # optional: Override; sonst gilt product.name
   # logoUrl: https://example.com/logo.svg   # optional (https); ohne Angabe zeigt die Oberfläche die Initiale
   # Oberfläche: Name und Logo kommen über GET /api/public-config. Die Instanz-
-  # Domain zeigt die Oberfläche nur, wenn beim Build VITE_INSTANZ_BASISDOMAIN
+  # Domain zeigt die Oberfläche nur, wenn beim Build VITE_INSTANCE_BASE_DOMAIN
   # gesetzt ist (z. B. example.com); sonst steht nur die Subdomain.

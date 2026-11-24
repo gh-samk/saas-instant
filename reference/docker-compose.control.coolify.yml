@@ -1,3 +1,8 @@
+# HINWEIS: Älter als docker-compose.yml, nur zur Orientierung. Es fehlen Backup-Agent,
+# docker-socket-proxy und control-db-roles; der Rechnungsdienst heißt dort
+# invoice-renderer (Quelle tools/invoice-renderer), das Coolify-Token
+# CONTROL_COOLIFY_TOKEN. Vor dem Einsatz mit docker-compose.yml abgleichen.
+#
 # Coolify-Deployment von saas-instant Control (CRM/Verwaltung) unter
 # https://verwaltung.example.com
 #
@@ -9,7 +14,8 @@
 #
 # HARTE REGEL R1: Die Verwaltung kennt GENAU EINE Datenbank (control).
 # Es gibt keine zweite DATABASE_URL, keinen SQL-Zugang zu Kundeninstanzen und
-# keinen Codepfad, der ein Deployment oder eine Datenbank löscht.
+# keinen Codepfad, der ein Deployment oder eine Datenbank löscht, außer der
+# automatischen Löschung archivierter Instanzen nach 90 Tagen (siehe docker-compose.yml).
 #
 # Beim Start wendet control-api automatisch die Migrationen an
 # (apps/control/docker-entrypoint.sh -> prisma migrate deploy).

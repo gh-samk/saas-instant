@@ -82,8 +82,13 @@ Rechnung verhindern eine Zeilensperre und ein eindeutiger Datenbankschlüssel.
 
 ## 2. Preise
 
-Reihenfolge: Umgebung (`CONTROL_PRICE_TABLE`, JSON), dann Manifest
-(`billing.tiers`), dann neutrale Vorgaben. Stufen richten sich nach der Zahl
+Die Preisliste lebt in der Datenbank und wird unter **Einstellungen → Preise**
+gepflegt (Stufen, Steuersatz, Zahlungsziel, Stufen lassen sich archivieren). Beim
+ersten Start ohne Preisliste übernimmt die Verwaltung sie einmalig in der Reihenfolge
+Umgebung (`CONTROL_PRICE_TABLE`, JSON), Manifest (`billing.tiers`), neutrale Vorgaben;
+danach haben Umgebung und Manifest keinen Einfluss mehr. Dasselbe gilt für die
+Ausstellerdaten (**Einstellungen → Firmendaten**, mit Logo und Akzentfarbe für das
+PDF). Stufen richten sich nach der Zahl
 aktiver Personen. Je Stufe gibt es Monats-, Halbjahres- und Jahrespreis sowie
 einen Einrichtungspreis, alle in ganzen Cent netto.
 
@@ -174,9 +179,12 @@ Notiz im Verlauf, Audit-Eintrag).
   und nie in einer E-Mail. Sie verlassen das System nicht (kein
   Zahlungsdienstleister). Die Datenbank gehört verschlüsselt gesichert (siehe
   [backup-and-recovery.md](backup-and-recovery.md)).
-- Die IBAN liegt als Klartextfeld in der Datenbank, die Anwendung verschlüsselt sie
-  nicht zusätzlich. Wer die Datenbank liest, liest sie. Datenträger- und
-  Backup-Verschlüsselung sind deshalb Pflicht.
+- Die IBAN der Organisation liegt in der Datenbank als Chiffretext (Feldverschlüsselung
+  mit Tresor, [security-model.md](security-model.md)). Die IBAN der Ausstellerin steht
+  auf jeder Rechnung und ist keine Geheimhaltungsfrage. Wer die Datenbank liest, liest
+  die Kundendaten nur mit Passphrase oder Wiederherstellungsschlüssel;
+  Datenträger- und Backup-Verschlüsselung bleiben trotzdem Pflicht, weil festgeschriebene
+  Rechnungen aus der Zeit vor dem Tresor im Klartext liegen können.
 - Ein öffentliches Anfrageformular nimmt **keine** Bankdaten entgegen. Sie kommen
   erst über den Aufnahmeweg, wenn ein Vertrag besteht und der Link an eine
   bekannte Adresse ging.
