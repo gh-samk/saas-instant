@@ -47,8 +47,10 @@ Container `/state`). `install.sh` erzeugt die vier nötigen Geheimnisse:
 | `BACKUP_DB_PASSWORD` | Passwort der Datenbankrolle `backup_agent` (nur lesen, nur für `pg_dump`, siehe Abschnitt 2). Bei einer bestehenden Installation trägt `install.sh` es beim nächsten Aufruf nach |
 
 Die Verwaltung vergleicht `x-backup-key` mit ihrer Variable **`CONTROL_BACKUP_KEY`**.
-Diese muss denselben Wert wie `BACKUP_REPORT_KEY` haben. Tragen Sie ihn in
-`installations/<slug>/.env` ein, falls er dort nicht schon steht; ohne diesen Wert
+Diese muss denselben Wert wie `BACKUP_REPORT_KEY` haben; das mitgelieferte
+`docker-compose.yml` setzt sie daraus, in der `.env` ist nichts zusätzlich einzutragen.
+Läuft die Verwaltung auf anderem Weg (etwa mit einer eigenen Compose-Datei), muss
+`CONTROL_BACKUP_KEY` dort gesetzt sein: Ohne diesen Wert
 gibt es die beiden Wege `GET /api/internal/backup-plan` und `POST /api/backups` nicht
 (404), und der Agent bekommt weder einen Plan noch kann er melden.
 

@@ -63,11 +63,13 @@ Ausnahme dort braucht eine ausdrückliche Begründung.
 ## Demo-Daten
 
 Für Screenshots der Oberfläche legt `pnpm --filter @saas-instant/control seed:demo`
-rein erfundene Beispieldaten an (8 Organisationen in verschiedenen Status, 6
-Instanzen mit Kennzahlen der letzten 30 Tage, 7 Rechnungen, einige Notizen;
+rein erfundene Beispieldaten an (9 Organisationen in allen fünf Status, 7
+Instanzen (darunter eine archivierte) mit Kennzahlen der letzten 30 Tage, 7 Rechnungen, einige Notizen;
 Adressen unter `example.com`, keine echten Namen oder IBANs). Voraussetzungen: der
 Testbenutzer aus `seed` existiert, `CONTROL_SEED_ALLOWED=ja` ist gesetzt, und
-`NODE_ENV` ist nicht `production`. Alle Datensätze haben feste IDs mit Präfix
+`NODE_ENV` ist nicht `production`. Weil Kundendaten mit dem Tresor-Schlüssel geschrieben
+werden, richtet der Seed den Tresor bei Bedarf ein bzw. entsperrt ihn; dafür
+`CONTROL_SEED_VAULT_PASSPHRASE` setzen. Alle Datensätze haben feste IDs mit Präfix
 `demo-`; ein erneuter Lauf ersetzt nur diese und berührt nichts anderes. Es werden
 ausschließlich lokale Datenbankzeilen geschrieben, nie Coolify oder Instanzen (R1).
 
@@ -90,7 +92,10 @@ ausschließlich lokale Datenbankzeilen geschrieben, nie Coolify oder Instanzen (
   `DateTime`. Änderungen am Schema kommen als neue, additive Migration unter
   `apps/control/prisma/migrations`. Bestehende Migrationen werden nicht verändert.
 - **Harte Regeln beachten.** Kein Codepfad, der Deployments, Datenbanken oder
-  Instanzen löscht (R1). Festgeschriebene Rechnungen bleiben unveränderlich (R2).
+  Instanzen löscht (R1); die einzige Ausnahme ist die automatische Löschung
+  archivierter Instanzen von beendeten Organisationen nach 90 Tagen (`PurgeService`),
+  die Tests wie `coolify/no-delete-path.spec.ts` eng festhalten. Festgeschriebene
+  Rechnungen bleiben unveränderlich (R2).
   Wer einen Schreibpfad hinzufügt, der an diese Regeln rührt, bringt den passenden
   Test mit.
 - **Geheimnisse gehören nie ins Repository.** Keine Zugangsdaten, Tokens oder Schlüssel

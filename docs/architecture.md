@@ -7,11 +7,15 @@ Aufbau von saas-instant, soweit er für Betrieb und Anbindung einer eigenen Soft
 ```
 Repository
 ├── apps/control     Verwaltung: NestJS-API (Prisma, Postgres) + React-Oberfläche (Vite)
-├── apps/portal      Portal: statische Seite (nginx), liest portal/registry/registry.json
-├── apps/backup-agent  Backup-Agent: verschlüsselte Sicherungen, Wiederherstellung (Node/TypeScript, kein NestJS)
+├── apps/portal      Portal (nginx + Oberfläche): Liste der Verwaltungen aus portal/registry/registry.json, Konten und Zugriffe
+├── apps/portal-auth Anmeldedienst des Portals (NestJS, OIDC, eigene Postgres), nur im Modus portal
+├── apps/backup-agent  Backup-Agent: verschlüsselte Sicherungen, Wiederherstellung, Löschung archivierter Instanzen im Speicher (Node/TypeScript, kein NestJS)
 ├── tools/invoice-renderer  Rechnungsdienst: erzeugt das PDF/A-3
-├── packages/shared  gemeinsamer Code (Datum, Mailrahmen, Organisationsname ...)
+├── packages/shared  gemeinsamer Code (Datum, Mailrahmen, Organisationsname, Firmenprofil ...)
+├── packages/auth-core  gemeinsamer Anmeldecode (Passwort, TOTP, Passkey, Wiederherstellungscodes, Sperre)
 ├── packages/ui      gemeinsame UI-Bausteine
+├── ops/             Datenbankrolle des Agents, Allowlist des docker-socket-proxy, nginx-Vorlagen
+├── tests/           Installationstest (install.test.sh) und Ende-zu-Ende-Suiten (tests/e2e)
 ├── docker-compose.yml             Control-Stack einer Verwaltung
 ├── docker-compose.coolify.yml     Vorlage der INSTANZ (Vertrag, nicht Ihre Software)
 ├── saas-instant.manifest.example.yaml
@@ -19,14 +23,16 @@ Repository
 └── reference/                     Vorlagen und Referenz (Coolify-Compose der Verwaltung, Provisionierungsskript)
 ```
 
-Eine laufende Verwaltung besteht aus diesen Containern (dazu der Rechnungsdienst `invoice-renderer`, siehe [operations/billing.md](operations/billing.md)):
+Eine laufende Verwaltung besteht aus diesen Containern:
 
 | Dienst | Aufgabe |
 |---|---|
 | `control-db` | Postgres 16, genau eine Datenbank `control` |
 | `control-api` | NestJS-Anwendung; beim Start `prisma migrate deploy`, dann die API unter dem Präfix `/api` |
 | `control-web` | nginx: liefert die Oberfläche aus und proxyt `/api/` an `control-api:3001`. Er ist der einzige veröffentlichte Dienst. |
+| `invoice-renderer` | Rechnungsdienst: erzeugt das PDF/A-3 (siehe [operations/billing.md](operations/billing.md)), nur im Compose-Netz, ohne Anmeldung |
 | `backup-agent` | Backup-Agent (Abschnitt „Backup-Agent“): Sicherungen und Wiederherstellung, kein veröffentlichter Port |
+| `control-db-roles` | Einmalauftrag bei jedem Start: legt die schreibgeschützte Datenbankrolle `backup_agent` an bzw. gleicht sie an, beendet sich danach |
 | `docker-socket-proxy` | einziger Dienst mit Docker-Socket (nur lesend gemountet), Allowlist, nur für den Agent erreichbar |
 
 Der Compose-Dienstname `control-api` ist fest; eine Prüfung (`timezone.spec.ts`) verlässt sich darauf.
@@ -42,13 +48,17 @@ Jede Verwaltung läuft als eigenes Compose-Projekt (`COMPOSE_PROJECT_NAME=saas-i
 Der Modus wird bei der Erstinstallation festgelegt und in `.saas-instant-mode` festgeschrieben (`install.sh` und `bin/saas-instant` lesen die Datei; sie hat Rechte 444). Er ist danach unveränderlich: `install.sh` verweigert einen abweichenden Modus mit einer Fehlermeldung.
 
 - **`single`:** genau eine Verwaltung. Eine zweite Installation unter demselben Wurzelverzeichnis lehnt `install.sh` ab.
-- **`portal`:** beliebig viele Verwaltungen (`bin/saas-instant add <slug>`) und ein Portal. Das Portal ist eine statische Seite ohne Anmeldung und ohne Kundendaten. Es lädt `registry.json` (Einträge mit `slug`, `name`, `url`), zeigt je Eintrag eine Karte und verlinkt nur auf `http`/`https`-Adressen. Der Container läuft schreibgeschützt, ohne Linux-Capabilities und mit `no-new-privileges`. `install.sh` erzeugt die `registry.json` aus den `.env`-Dateien und den Manifesten der Verwaltungen; die Adressen sind dabei `http://<host>:<port>` (siehe Einschränkungen im README).
+- **`portal`:** beliebig viele Verwaltungen (`bin/saas-instant add <slug>`) und ein Portal ohne Kundendaten. Das Portal lädt `registry.json` (Einträge mit `slug`, `name`, `url`), zeigt je Eintrag eine Karte und verlinkt nur auf `http`/`https`-Adressen. Der Container läuft schreibgeschützt, ohne Linux-Capabilities und mit `no-new-privileges`. `install.sh` erzeugt die `registry.json` aus den `.env`-Dateien und den Manifesten der Verwaltungen; die Adressen stammen aus `CONTROL_APP_URL` (ohne `--app-url`: `http://<host>:<port>`, siehe Einschränkungen im README).
 
-Die Anmeldung gehört der einzelnen Verwaltung. Das Portal ist kein Single-Sign-On.
+Die Anmeldung hängt vom Modus ab. Im Modus `single` gehört sie der einzelnen Verwaltung. Im Modus `portal` melden sich alle Verwaltungen über den Anmeldedienst `portal-auth` an (OpenID Connect mit PKCE; Rollen `admin` und `staff` je Verwaltung, Step-up für sensible Aktionen); lokal gibt es dann nur noch den Notzugang. Ablauf und Betrieb: [operations/sso.md](operations/sso.md).
+
+## Organisationsstatus
+
+Eine Organisation hat einen von fünf Status (`CompanyStatus`): `inquiry` (Anfrage), `trial` (Testphase, 14 Tage ab `instanceStartDate`), `paying` (Zahlend), `exempt` (Beitragsbefreit: keine Rechnungs- und Stufenaufgaben) und `ended` (Beendet). Gewechselt wird von Hand (mit Notiz und Audit-Eintrag) oder vom Zeitplan, der nur `trial` nach `paying` setzt. Der Wechsel auf `ended` setzt `endedAt`; jeder Wechsel weg davon löscht es und setzt damit die Löschfrist zurück. Die Altwerte aus Versionen vor 1.2.0 (`demo`, `pilot_*`, `review_pending`, `dormant`) bildet die Migration auf die fünf ab ([rename-glossary.md](rename-glossary.md)).
 
 ## Provisioner
 
-Die Verwaltung weiß nicht, wie eine Instanz entsteht, nur dass es einen Anbieter gibt, der drei Dinge kann (`apps/control/src/provisioning/provisioner.ts`):
+Die Verwaltung weiß nicht, wie eine Instanz entsteht, nur dass es einen Anbieter gibt, der drei Dinge kann (dazu kommt die eine Löschung, siehe Regel R1) (`apps/control/src/provisioning/provisioner.ts`):
 
 | Operation | Wirkung |
 |---|---|
@@ -77,7 +87,7 @@ Wie das gesichert ist:
 - **Erstellung verwerfen** ist nur unter vier Bedingungen möglich: Status `provisioning`; in Coolify existiert nichts (nie angelegt oder dort von Hand entfernt, ein Ausfall zählt nicht als entfernt); keine Kennzahlen; keine Sicherungen. Sie löscht nur die Zeile in der eigenen Datenbank.
 - Das Coolify-Token **braucht das Löschrecht**, sonst schlägt die automatische Löschung sichtbar fehl (Aufgabe „Löschung fehlgeschlagen“); es geht nichts verloren (siehe [installation.md](installation.md), [operations/coolify-setup.md](operations/coolify-setup.md)).
 
-Weitere Regeln, die im Code genannt und geprüft werden: **R2** der Rechnungsnummernkreis ist lückenlos (Nummer erst beim Festschreiben, in derselben Transaktion, mit Sperre; Format `JJJJ-NNN`); **R4** nichts wird automatisch gelöscht (Ausnahmen: unbestätigte Mail-Eintragungen werden nach 72 Stunden entfernt, mit Audit-Eintrag; archivierte Instanzen werden 90 Tage nach der Archivierung gelöscht, außer Rechnungen); **R5** alles mit Geldfolge wird vorgeschlagen, nicht vollzogen (der Zeitplan vollzieht nur zwei Statuswechsel ohne Geldfolge); **R3** werbliche Mail geht nur durch ein Tor, das die Einwilligung prüft.
+Weitere Regeln, die im Code genannt und geprüft werden: **R2** der Rechnungsnummernkreis ist lückenlos (Nummer erst beim Festschreiben, in derselben Transaktion, mit Sperre; Format `JJJJ-NNN`); **R4** nichts wird automatisch gelöscht (Ausnahmen: unbestätigte Mail-Eintragungen werden nach 72 Stunden entfernt, mit Audit-Eintrag; archivierte Instanzen werden 90 Tage nach der Archivierung gelöscht, außer Rechnungen); **R5** alles mit Geldfolge wird vorgeschlagen, nicht vollzogen (der Zeitplan vollzieht nur einen Statuswechsel ohne Geldfolge: Testphase zu Zahlend); **R3** werbliche Mail geht nur durch ein Tor, das die Einwilligung prüft.
 
 ## Backup-Agent
 
@@ -117,7 +127,7 @@ Nicht deklarierte optionale Endpunkte werden nie aufgerufen. Vollständig: [inst
 
 ## Datenmodell
 
-Die Verwaltung speichert in ihrer eigenen Postgres-Datenbank (Prisma, `apps/control/prisma/schema.prisma`) unter anderem: `User`, `PasskeyCredential`, `RecoveryCode`, `Device`, `Company` (Organisation), `Instance`, `Backup`, `Metric`, `ReconciliationRun`, `InstancePreview`, `Note`, `Invoice`/`InvoiceLine`, `MailTemplate`/`MailDelivery`, `Consent`, `Inquiry`, `IntakeAccess`, `FeatureFlag`, `AuditLog`. Tabellen und Spalten heißen wie Modelle und Felder (kein `@map`). Fachliche Daten sind `@db.Date`, technische Zeitstempel `DateTime`.
+Die Verwaltung speichert in ihrer eigenen Postgres-Datenbank (Prisma, `apps/control/prisma/schema.prisma`) unter anderem: `User`, `PasskeyCredential`, `RecoveryCode`, `EmailLoginCode`, `EmergencyEnrollment`, `Device`, `SsoSession`/`SsoAttempt` (Modus portal), `Vault` (Tresor), `Company` (Organisation), `Instance`, `InstancePreview`, `InstanceRestore`, `Backup`, `BackupTarget`, `Metric`, `ReconciliationRun`, `Note`, `Invoice`/`InvoiceLine`, `PriceList`/`PriceTier`, `IssuerProfile` (Firmendaten), `MailTemplate`/`MailDelivery`, `Consent`, `Inquiry`, `IntakeAccess`, `FeatureFlag`, `Installation` (Bindung an die Software), `AuditLog`. Tabellen und Spalten heißen wie Modelle und Felder (kein `@map`). Fachliche Daten sind `@db.Date`, technische Zeitstempel `DateTime`.
 
 Geheimnisse, die die Verwaltung später braucht (TOTP-Geheimnisse, Setup- und Kennzahlen-Token je Instanz), liegen mit AES-256-GCM verschlüsselt in der Datenbank; der Schlüssel ist `CONTROL_CONFIG_KEY`.
 
@@ -125,7 +135,7 @@ Geheimnisse, die die Verwaltung später braucht (TOTP-Geheimnisse, Setup- und Ke
 
 | Wann | Was | Abschaltbar mit |
 |---|---|---|
-| täglich 03:00 | Zeitplan: zwei Statuswechsel ohne Geldfolge | `CONTROL_SCHEDULE_ENABLED=nein` |
+| täglich 03:00 | Zeitplan: ein Statuswechsel ohne Geldfolge (Testphase zu Zahlend, 14 Tage nach Instanzstart, nur mit hinterlegtem Preis) | `CONTROL_SCHEDULE_ENABLED=nein` |
 | täglich 03:15 | Löschung archivierter Instanzen 90 Tage nach der Archivierung, samt Warnmails (14 und 3 Tage vorher) | `CONTROL_PURGE_ENABLED=nein` |
 | täglich 04:00 | Kennzahlen aller aktiven Instanzen abrufen (nur wenn `metricsPath` deklariert) | `CONTROL_METRICS_FETCH_ENABLED=nein` |
 | täglich 04:30 | Abgleich mit Coolify; Abweichungen erscheinen in der Aufgabenliste | `CONTROL_RECONCILIATION_ENABLED=nein` |

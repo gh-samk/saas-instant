@@ -36,7 +36,7 @@ node scripts/contrast-check.mjs          # Exit 1 bei Verstoß
 node scripts/contrast-check.mjs --table  # zusätzlich als Markdown-Tabelle
 ```
 
-Der Stand beim letzten Lauf: 142 Paare bestanden. Das Skript prüft außerdem, dass beide Dunkel-Blöcke identisch sind.
+Der Stand beim letzten Lauf: 150 Paare bestanden. Das Skript prüft außerdem, dass beide Dunkel-Blöcke identisch sind.
 
 ## Dunkelmodus
 

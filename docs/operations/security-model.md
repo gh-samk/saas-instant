@@ -139,6 +139,7 @@ Im Repository liegen nur Beispieldateien mit Platzhaltern (`.env.example`).
 | `BACKUP_AGENT_SECRET` | signiert die Aufträge der Verwaltung an den Agent (HMAC-SHA256) | von `install.sh` erzeugt; Verwaltung und Agent kennen ihn, sonst niemand |
 | `AGENT_STATE_KEY` | verschlüsselt (AES-256-GCM) die Zugangsdaten zum Sicherungsziel im State-Volume des Agents | nur der Agent kennt ihn; die Verwaltung nicht |
 | `BACKUP_REPORT_KEY` | Umgebungsvariable des Agents für denselben Wert wie `CONTROL_BACKUP_KEY` | siehe oben |
+| `BACKUP_DB_PASSWORD` | Passwort der schreibgeschützten Datenbankrolle `backup_agent` (nur `pg_dump`) | von `install.sh` erzeugt; die Rolle legt der Einmaldienst `control-db-roles` an |
 | `CONTROL_INQUIRY_KEY` | Ausweis des Webserver-Proxys für das öffentliche Anfrageformular | derselbe Wert im Proxy der Webseite, mindestens 32 Zeichen; ungesetzt existiert die Route nicht (404) |
 | `CONTROL_COOLIFY_TOKEN` | Zugriff auf Coolify | eigenes Token, siehe [coolify-setup.md](coolify-setup.md) |
 | `SMTP_PASS`, `CONTROL_INSTANCE_SMTP_PASS` | Postausgang | je Rolle getrennt |
@@ -309,8 +310,9 @@ und verschlüsselte, asymmetrisch gesicherte Backups.
 ## 5. Trennung
 
 - **Eine Verwaltung je Software.** Im Modus `portal` hat jede Verwaltung eigene
-  Datenbank, eigenes Volume, eigenes Netz und eigene Anmeldung. Das Portal ist nur
-  eine Liste mit Links, ohne Kundendaten und ohne Anmeldung. Der Modus ist nach der
+  Datenbank, eigenes Volume und eigenes Netz; die Anmeldung läuft zentral über den
+  Anmeldedienst `portal-auth` (Abschnitt 2a). Das Portal enthält keine Kundendaten,
+  nur Konten, Rollen und die Liste der Verwaltungen. Der Modus ist nach der
   Erstinstallation unveränderlich (`.saas-instant-mode`).
 - **Pull statt Push.** Die Verwaltung fragt Kennzahlen bei den Instanzen ab, keine
   Instanz schickt etwas an die Verwaltung. Fällt die Verwaltung aus, merken die

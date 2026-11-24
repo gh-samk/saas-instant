@@ -34,6 +34,13 @@ terminiert TLS und routet die am Dienst `control-web` gesetzte Domain auf
 `control-web:80`. Der nginx dort liefert die Oberfläche und leitet `/api` an
 `control-api` weiter. `control-db` und `control-api` bleiben intern.
 
+**Die Vorlage ist älter als das mitgelieferte `docker-compose.yml`.** Sie kennt weder
+den Backup-Agent mit `docker-socket-proxy` und `control-db-roles` noch die Namen
+`invoice-renderer` und `CONTROL_COOLIFY_TOKEN` (sie nennt noch `COOLIFY_TOKEN` und einen
+anderen Pfad für den Rechnungsdienst). Gleichen Sie sie vor dem Einsatz mit
+`docker-compose.yml` ab; ohne Backup-Agent gibt es keine Sicherung aus der Oberfläche
+und keine Löschung im Speicherziel.
+
 1. Anwendung in Coolify aus dem Compose-Typ anlegen, Domain am Dienst
    `control-web` setzen.
 2. **Vor dem ersten Ausrollen** alle Geheimnisse selbst setzen (siehe Abschnitt 4,
@@ -106,7 +113,7 @@ hat, und ein Widerruf träfe immer beide.
   nach 90 Tagen löscht. Fehlt es, schlägt die Löschung mit 403 fehl: Die
   Instanz bleibt stehen, es entsteht die Aufgabe „Löschung fehlgeschlagen“, und
   es geht nichts verloren. **Bestandsinstallationen:** das Token in Coolify um
-  das Löschrecht erweitern (oder ein neues ausstellen und `COOLIFY_TOKEN`
+  das Löschrecht erweitern (oder ein neues ausstellen und `CONTROL_COOLIFY_TOKEN`
   tauschen). Coolify-Tokens unterscheiden Schreiben und Löschen nicht fein; dass
   nur archivierte Instanzen nach Ablauf der Frist gelöscht werden, garantiert
   der Code der Verwaltung (`coolify/no-delete-path.spec.ts`), nicht das Token.
@@ -272,7 +279,7 @@ Health-Check danach.
 
 ## 7. Prüfliste
 
-- [ ] Eigenes Token ohne `root` und ohne `read:sensitive`
+- [ ] Eigenes Token ohne `root` und ohne `read:sensitive`, mit Löschrecht (automatische Löschung nach 90 Tagen)
 - [ ] Alle `:?`-Variablen der Verwaltung vor dem ersten Ausrollen überschrieben
 - [ ] `CONTROL_CONFIG_KEY` getrennt vom Datenbank-Dump gesichert
 - [ ] `CONTROL_COOLIFY_API_URL` aus dem Container erreichbar

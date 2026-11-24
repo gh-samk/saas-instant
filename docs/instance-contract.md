@@ -86,5 +86,8 @@ sein („nicht gemessen"). Nur Kennzahlen, keine Personendaten.
   sehen.
 - Alle Aufrufe laufen über HTTPS mit kurzer Zeitgrenze; Antworten, die nicht der
   Form entsprechen, werden verworfen, nicht halb übernommen.
-- Die Verwaltung legt Instanzen nur an oder stoppt sie — sie löscht nie (Regel R1).
-  Das Datenvolumen einer Instanz bleibt beim Stoppen erhalten.
+- Die Verwaltung legt Instanzen an und stoppt sie. Gelöscht wird nur automatisch und
+  nur, wenn die Organisation seit 90 Tagen beendet und die Instanz seit 90 Tagen
+  archiviert ist (Regel R1, [architecture.md](architecture.md)): dann entfernt sie die Anwendung
+  samt Volumes aus Coolify. Das Datenvolumen einer Instanz bleibt beim Stoppen und
+  Archivieren bis dahin erhalten. Eine Software muss dafür nichts tun.
