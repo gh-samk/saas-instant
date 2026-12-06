@@ -18,7 +18,7 @@ export class InquiryNotActiveError extends BusinessError {
   }
 }
 
-/** Falscher oder fehlender Schlüssel im Header. */
+/** Falscher, fehlender oder fremder Schlüssel im Header (auch: App unbekannt, abgeschaltet oder ohne Schlüssel). */
 export class InquiryKeyError extends BusinessError {
   constructor() {
     super(

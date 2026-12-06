@@ -18,7 +18,11 @@ function build(
   const stored: Record<string, unknown>[] = [];
   const registry = registryOf(mockProvisioner(mock));
   // Wie die Datenbank: die Spalte hat eine Vorgabe.
-  const rows = instances.map((i) => ({ provider: registry.defaultName(), ...i }));
+  const rows = instances.map((i) => ({
+    provider: registry.defaultName(),
+    ...i,
+    subscription: { companyId: i.companyId, app: { slug: 'soziolog' } },
+  }));
   const prisma = {
     instance: {
       // Wie die Datenbank: je nach Statusfilter nur die passenden Zeilen.
@@ -42,6 +46,7 @@ function build(
   const config = { get: (_k: string, d?: string) => d };
   const instanceContract = {
     contract: () => ({ ...CONTRACT_PRESET, baseDomain: 'example.com' }),
+    instancePrefixes: () => [CONTRACT_PRESET.instancePrefix],
     ownApplications: () => ownApplications,
   };
   const service = new ReconciliationService(
@@ -133,6 +138,26 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
       crmStatus: 'active',
       providerStatus: 'stopped',
     });
+  });
+
+  it('kennt pausierte Instanzen: gestoppt beim Anbieter ist in Ordnung, laufend dort eine Abweichung, nie verwaist', async () => {
+    const mock = new ProviderMock();
+    const stopped = mock.setUp('instance-pause-ok', 'pause-ok.example.com', 'exited');
+    const running = mock.setUp('instance-pause-laeuft', 'pause-laeuft.example.com', 'running');
+    const { service } = build(
+      [
+        { id: 'i1', companyId: 'o1', subdomain: 'pause-ok', status: 'paused', providerRef: stopped.uuid },
+        { id: 'i2', companyId: 'o2', subdomain: 'pause-laeuft', status: 'paused', providerRef: running.uuid },
+      ],
+      mock,
+    );
+
+    const result = await service.executeFrom(TRIGGER);
+
+    expect(result.orphanedApplications).toEqual([]);
+    expect(result.deviations).toEqual([
+      { instanceId: 'i2', companyId: 'o2', kind: 'statusunterschied', crmStatus: 'paused', providerStatus: 'running' },
+    ]);
   });
 
   it('meldet nichts, wenn beide Seiten übereinstimmen', async () => {

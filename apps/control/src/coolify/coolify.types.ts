@@ -19,7 +19,7 @@
  *                  starteDeploy  (zusammen: „Instanz anlegen")
  *   SCHREIBEND 2 — stoppeAnwendung  („Instanz stoppen/archivieren")
  *   SCHREIBEND 3 — deleteApplication (nur durch die automatische Löschung
- *                  90 Tage nach der Archivierung, siehe unten)
+ *                  14 Tage nach der Archivierung, siehe unten)
  *
  * NICHT GEGEN DIE ECHTE API BELEGT: Die Coolify-API ist ausschliesslich über
  * einen SSH-Tunnel erreichbar, und ein eigenes CRM-Token existiert noch nicht.
@@ -70,6 +70,8 @@ export interface ApplicationCreate {
   name: string;
   /** Nur die Namen und Werte der Umgebung; Werte sind Geheimnisse. */
   environment: Record<string, string>;
+  /** Compose-Quelle der App dieser Instanz (je App verschieden). */
+  source: { repository: string; composePath: string };
 }
 
 export interface CoolifyClient {
@@ -113,8 +115,14 @@ export interface CoolifyClient {
   stopApplication(uuid: string): Promise<void>;
 
   /**
+   * SCHREIBVORGANG 2b: startet eine gestoppte Anwendung wieder (Abo `paused` nach der Zahlung). Legt nichts
+   * an und entfernt nichts; die Daten sind nie angefasst worden.
+   */
+  startApplication(uuid: string): Promise<void>;
+
+  /**
    * SCHREIBVORGANG 3 — DER EINZIGE LÖSCHAUFRUF, und er hat genau einen Aufrufer:
-   * `PurgeService`, 90 Tage nach der Archivierung (`PURGE_DAYS`).
+   * `PurgeService`, 14 Tage nach der Archivierung (`PURGE_DAYS`).
    *
    * Entfernt die Anwendung samt Volumes (`deleteVolumes`). Unwiderruflich.
    * 404 gilt als „schon erledigt" — der Löschlauf ist idempotent.

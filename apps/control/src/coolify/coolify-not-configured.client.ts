@@ -41,6 +41,9 @@ export class CoolifyNotConfiguredClient implements CoolifyClient {
   stopApplication(): Promise<void> {
     throw new CoolifyNotConfiguredError();
   }
+  startApplication(): Promise<void> {
+    throw new CoolifyNotConfiguredError();
+  }
   deleteApplication(): Promise<void> {
     throw new CoolifyNotConfiguredError();
   }

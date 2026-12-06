@@ -31,9 +31,12 @@ import { RobotsMiddleware } from './common/middleware/robots.middleware';
 import { CryptoModule } from './crypto/crypto.module';
 import { NoteModule } from './notes/note.module';
 import { PublicModule } from './public/public.module';
+import { RegistrationModule } from './registration/registration.module';
 import { CompanyModule } from './companies/company.module';
+import { SubscriptionModule } from './subscriptions/subscription.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { InvoiceModule } from './invoices/invoice.module';
+import { MailLogModule } from './mail/mail-log.module';
 import { BroadcastModule } from './broadcast/broadcast.module';
 import { ScheduleModule } from './schedule/schedule.module';
 import { FeatureFlagModule } from './feature-flags/feature-flag.module';
@@ -111,8 +114,10 @@ import { VaultLockGuard } from './vault/vault-lock.guard';
     // Anmeldung über das Portal (nur im Modus `portal` erreichbar).
     SsoModule,
     CompanyModule,
+    SubscriptionModule,
     NoteModule,
     PublicModule,
+    RegistrationModule,
     IntakeModule,
     TasksModule,
     NavigationModule,
@@ -121,6 +126,8 @@ import { VaultLockGuard } from './vault/vault-lock.guard';
     InstanceContractModule,
     InstanceModule,
     InvoiceModule,
+    // Mail-Protokoll: lesende Sicht auf die Systemmails.
+    MailLogModule,
     // Etappe 5: Einwilligung (Double-Opt-in, Sperrliste) und der werbliche
     // Kanal. Die Reihenfolge ist keine Zufälligkeit — RundmailModule
     // importiert EinwilligungModule und bekommt von dort das Tor, ohne das es

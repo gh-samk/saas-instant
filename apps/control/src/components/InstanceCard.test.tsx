@@ -25,7 +25,7 @@ const COMPANY_ID = '11111111-1111-4111-8111-111111111111';
 
 const BASIS: InstanceDetail = {
   id: 'i1',
-  companyId: COMPANY_ID,
+  subscriptionId: COMPANY_ID,
   subdomain: 'musterverein-ostend',
   status: 'active',
   appVersion: '0.5.2',
@@ -34,8 +34,12 @@ const BASIS: InstanceDetail = {
   message: null,
   metrics: {
     activePersons: { current: 34, beforeThreeWeeks: 28 },
-    circles: { current: 5, beforeThreeWeeks: 5 },
-    lastEntryAt: '2026-08-29',
+    declaration: [
+      { key: 'circles', title: 'Kreise', type: 'count' },
+      { key: 'last_entry_at', title: 'Letzter Eintrag', type: 'date' },
+    ],
+    values: { circles: 5, last_entry_at: '2026-08-29' },
+    valuesBeforeThreeWeeks: { circles: 5 },
     lastLoginAt: '2026-08-30',
     lastSuccessfulQueryAt: '2026-08-31',
     sinceDaysFailed: 0,
@@ -291,6 +295,35 @@ describe('Instanz-Karte — laufender Betrieb', () => {
     expect(document.querySelector('canvas')).toBeNull();
   });
 
+  it('zeigt App-Kennzahlen aus der Deklaration: Titel, Typ und Wert', async () => {
+    arrangeFetch({
+      instance: {
+        ...BASIS,
+        metrics: {
+          ...BASIS.metrics!,
+          declaration: [
+            { key: 'books', title: 'Bücher im Regal', type: 'count' },
+            { key: 'share', title: 'Auslastung', type: 'percent' },
+            { key: 'note', title: 'Hinweis der App', type: 'text' },
+            { key: 'seen', title: 'Zuletzt gesehen', type: 'date' },
+          ],
+          values: { books: 12, share: 42.5, note: 'läuft', seen: '2026-08-29' },
+          valuesBeforeThreeWeeks: {},
+        },
+      },
+    });
+    show();
+
+    expect(await screen.findByText('Bücher im Regal')).toBeInTheDocument();
+    expect(screen.getByText('12')).toBeInTheDocument();
+    expect(screen.getByText('Auslastung')).toBeInTheDocument();
+    expect(screen.getByText('42.5 %')).toBeInTheDocument();
+    expect(screen.getByText('läuft')).toBeInTheDocument();
+    expect(screen.getByText('Zuletzt gesehen')).toBeInTheDocument();
+    // Nicht deklarierte Kennzahlen früherer Apps erscheinen nicht.
+    expect(screen.queryByText('Kreise')).toBeNull();
+  });
+
   it('zeigt Zeitpunkt und Größe der letzten Sicherung unauffällig', async () => {
     arrangeFetch();
     show();
@@ -482,9 +515,9 @@ describe('Instanz-Karte — Halbzustände bleiben sichtbar', () => {
     expect(
       screen.getByText(/Die Daten bleiben bis zur automatischen Löschung erhalten/),
     ).toBeInTheDocument();
-    // Archiviert am 31.08.2026 + 90 Tage, als Tagesdatum ohne Uhrzeit.
+    // Archiviert am 31.08.2026 + 14 Tage, als Tagesdatum ohne Uhrzeit.
     expect(screen.getByText('Wird gelöscht am')).toBeInTheDocument();
-    expect(screen.getByText('29.11.2026')).toBeInTheDocument();
+    expect(screen.getByText('14.09.2026')).toBeInTheDocument();
   });
 
   it('meldet einen Ladefehler sichtbar, statt eine leere Karte zu zeigen', async () => {
@@ -516,9 +549,9 @@ describe('Instanz-Karte — Archivieren', () => {
     expect(await screen.findByText('Das passiert:')).toBeInTheDocument();
     expect(screen.getByText('Das passiert nicht:')).toBeInTheDocument();
     expect(
-      screen.getByText(/Es wird nichts sofort gelöscht — die Instanz wird gelöscht, wenn die Organisation 90 Tage beendet ist/),
+      screen.getByText(/Es wird nichts sofort gelöscht — die Instanz wird gelöscht, wenn die Organisation 14 Tage archiviert ist/),
     ).toBeInTheDocument();
-    // Das Löschdatum steht im Dialog (heute + 90 Tage), samt dem, was bleibt.
+    // Das Löschdatum steht im Dialog (heute + 14 Tage), samt dem, was bleibt.
     expect(
       screen.getByText(/Am \d{2}\.\d{2}\.\d{4} werden die Anwendung in Coolify samt Daten.*Rechnungen bleiben erhalten/),
     ).toBeInTheDocument();

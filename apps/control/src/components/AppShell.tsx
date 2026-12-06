@@ -349,7 +349,7 @@ export function AppShell() {
                   onClick={() => setPaletteOpen(true)}
                   aria-label={t('components.appShell.ariaLabel2')}
                   aria-haspopup="dialog"
-                  className="min-h-0 w-full truncate rounded-lg border border-rahmen-ui bg-flaeche-4 py-2 pl-9 pr-14 text-left text-sm text-still"
+                  className="min-h-11 w-full truncate rounded-lg border border-rahmen-ui bg-flaeche-4 py-2 pl-9 pr-14 text-left text-sm text-still lg:min-h-0"
                 >
                   {t('components.appShell.placeholder')}
                 </button>
@@ -390,7 +390,7 @@ export function AppShell() {
                 onClick={() => void logout()}
                 aria-label={t('components.appShell.ariaLabel3')}
                 title={t('components.appShell.title')}
-                className="grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-rahmen-ui text-leise transition-colors duration-150 hover:bg-flaeche-3 hover:text-text sm:h-9 sm:w-9"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-rahmen-ui text-leise transition-colors duration-150 hover:bg-flaeche-3 hover:text-text lg:h-9 lg:w-9"
               >
                 <LogOut className="h-[18px] w-[18px]" aria-hidden="true" />
               </button>

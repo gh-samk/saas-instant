@@ -50,4 +50,26 @@ describe('Umgebung einer neuen Instanz (Instanz-Vertrag)', () => {
   it('wirft ohne Versanddaten, bevor irgendetwas angelegt würde', () => {
     expect(() => buildInstanceEnvironment({ ...BASE, smtp: null })).toThrow(/Versanddaten/);
   });
+
+  it('gibt SETUP_EMAIL und SETUP_NAME aus der Registrierung mit, wenn sie übergeben werden', () => {
+    const env = buildInstanceEnvironment({ ...BASE, registration: { email: ' anna@example.com ', name: 'Anna Muster' } });
+    expect(env['SETUP_EMAIL']).toBe('anna@example.com');
+    expect(env['SETUP_NAME']).toBe('Anna Muster');
+  });
+
+  it('lässt SETUP_EMAIL und SETUP_NAME ohne Registrierung oder bei leeren Werten weg', () => {
+    expect(buildInstanceEnvironment(BASE)).not.toHaveProperty('SETUP_EMAIL');
+    const env = buildInstanceEnvironment({ ...BASE, registration: { email: '  ', name: null } });
+    expect(env).not.toHaveProperty('SETUP_EMAIL');
+    expect(env).not.toHaveProperty('SETUP_NAME');
+  });
+
+  it('lässt eine Vorlage SETUP_EMAIL nicht überschreiben', () => {
+    const env = buildInstanceEnvironment({
+      ...BASE,
+      templates: { SETUP_EMAIL: 'falsch@example.com' },
+      registration: { email: 'anna@example.com', name: null },
+    });
+    expect(env['SETUP_EMAIL']).toBe('anna@example.com');
+  });
 });

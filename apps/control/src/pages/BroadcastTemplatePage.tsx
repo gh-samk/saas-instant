@@ -24,7 +24,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useT } from '../i18n';
 import { errorText } from '../lib/api-client';
-import { TEXT_BUTTON, TEXT_BUTTON_ACTION } from '../lib/styles';
+import { LINK_BUTTON, TEXT_BUTTON_ACTION } from '../lib/styles';
 import {
   updateTemplate,
   fetchTemplate,
@@ -197,7 +197,8 @@ export function BroadcastTemplatePage() {
   if (loadError !== null) {
     return (
       <section>
-        <Link to="/broadcast" className={`text-sm ${TEXT_BUTTON}`}>
+        <Link to="/broadcast" className={`text-sm ${LINK_BUTTON}`}>
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           {t('rundmail.backToList')}
         </Link>
         <Card className="mt-4 p-6">

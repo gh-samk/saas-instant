@@ -8,10 +8,11 @@ import {
   IntakeSendService,
 } from './intake-send.service';
 import { IntakeAccessService } from './intake-access.service';
+import { IntakeCompletionHook } from './intake-completion.hook';
 import { IssuerConfigService } from '../invoices/document/issuer.config';
 
 /**
- * Das Aufnahmeformular der Pilotphase.
+ * Das Aufnahmeformular der Testphase.
  *
  * KEIN `AuthModule`: Der öffentliche Weg hat keine Sitzung. Was die
  * Verwaltung braucht — Link erzeugen, Zustand lesen —, hängt am
@@ -30,6 +31,7 @@ import { IssuerConfigService } from '../invoices/document/issuer.config';
     IntakeSendService,
     IntakeManagementService,
     IntakeAccessService,
+    IntakeCompletionHook,
     IssuerConfigService,
   ],
   exports: [
@@ -37,6 +39,7 @@ import { IssuerConfigService } from '../invoices/document/issuer.config';
     IntakeSendService,
     IntakeManagementService,
     IntakeAccessService,
+    IntakeCompletionHook,
   ],
 })
 export class IntakeModule {}

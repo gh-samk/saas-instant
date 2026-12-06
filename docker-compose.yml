@@ -22,8 +22,8 @@
 # HARTE REGEL R1: Die Verwaltung kennt GENAU EINE Datenbank (`control`). Es gibt
 # keine zweite DATABASE_URL, keinen SQL-Zugang zu Kundeninstanzen und keinen
 # Codepfad, der ein Deployment oder eine Datenbank löscht. Einzige Ausnahme: die
-# automatische Löschung einer archivierten Instanz, wenn die Organisation seit 90
-# Tagen beendet und die Instanz seit 90 Tagen archiviert ist (abschaltbar mit
+# automatische Löschung einer archivierten Instanz, wenn die Organisation seit 14
+# Tagen beendet und die Instanz seit 14 Tagen archiviert ist (abschaltbar mit
 # CONTROL_PURGE_ENABLED=nein).
 #
 # Beim Start wendet control-api die Migrationen an
@@ -111,9 +111,7 @@ services:
       CONTROL_COOLIFY_PROJECT_UUID:
       CONTROL_COOLIFY_SERVER_UUID:
       CONTROL_COOLIFY_DEPLOY_KEY_UUID:
-      CONTROL_COOLIFY_REPO:
       CONTROL_COOLIFY_BRANCH:
-      CONTROL_COOLIFY_COMPOSE:
       CONTROL_COOLIFY_UMGEBUNG:
       CONTROL_COOLIFY_OWN_APPLICATIONS:
       CONTROL_INSTANCE_BASE_DOMAIN:

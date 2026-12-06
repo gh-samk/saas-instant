@@ -121,6 +121,8 @@ async function prot(method, path, body, opts) {
 }
 const get = (path) => sess.api('GET', path);
 
+const APP_SLUG = 'demo-software';
+const INQUIRY_PATH = `/api/public/apps/${APP_SLUG}/inquiry`;
 const publicHeaders = { 'x-inquiry-key': INQUIRY_KEY };
 async function publicPost(path, body) {
   const res = await fetch(`${ctl.url}${path}`, {
@@ -270,8 +272,8 @@ try {
     const c = await get('/api/companies');
     assert(c.status === 423, `GET /api/companies: HTTP ${c.status} statt 423`);
     assert(bodyText(c).includes('vault_locked'), `kein vault_locked im Fehlertext: ${bodyText(c).slice(0, 200)}`);
-    const i = await publicPost('/api/public/inquiry', { inquiryKind: 'demo', email: 'vorher@vault-e2e.example.com' });
-    assert(i.status === 423, `POST /api/public/inquiry: HTTP ${i.status} statt 423`);
+    const i = await publicPost(INQUIRY_PATH, { inquiryKind: 'demo', email: 'vorher@vault-e2e.example.com' });
+    assert(i.status === 423, `POST ${INQUIRY_PATH}: HTTP ${i.status} statt 423`);
     const rows = await db(`SELECT count(*) FROM "Company"`);
     assert(rows.out === '0', `Company-Zeilen ohne Tresor: ${rows.out}`);
   });
@@ -426,7 +428,7 @@ try {
       assert(r.status === 423, `GET ${path}: HTTP ${r.status} statt 423`);
       assert(bodyText(r).includes('vault_locked'), `kein vault_locked bei ${path}`);
     }
-    const i = await publicPost('/api/public/inquiry', { inquiryKind: 'demo', email: ORG.contactEmail });
+    const i = await publicPost(INQUIRY_PATH, { inquiryKind: 'demo', email: ORG.contactEmail });
     assert(i.status === 423, `Anfrageformular bei gesperrtem Tresor: HTTP ${i.status} statt 423`);
     const c = await publicPost('/api/consent/subscription', { email: CONSENT_EMAIL, formText: CONSENT_TEXT });
     assert(c.status === 423, `Newsletter-Formular bei gesperrtem Tresor: HTTP ${c.status} statt 423`);
@@ -482,7 +484,9 @@ try {
   await s.step('(5e) Dublettenprüfung über Blind-Index: Anfrage mit derselben Adresse (anders geschrieben) legt keine zweite Organisation an', async () => {
     const before = await db(`SELECT (SELECT count(*) FROM "Company") || '/' || (SELECT count(*) FROM "Note")`);
     const variant = ` ${ORG.contactEmail.toUpperCase()}`.trim();
-    const r = await publicPost('/api/public/inquiry', { inquiryKind: 'demo', email: variant, message: 'Bitte um Rückruf, Dublettentest.' });
+    // Der Anfrage-Schlüssel gehört der App: gesetzt wird nur sein Hash (die Rotation selbst braucht den zweiten Faktor).
+    await db(`UPDATE "App" SET "inquiryKeyHash" = '${sha256(INQUIRY_KEY)}' WHERE slug = '${APP_SLUG}'`);
+    const r = await publicPost(INQUIRY_PATH, { inquiryKind: 'demo', email: variant, message: 'Bitte um Rückruf, Dublettentest.' });
     assert(r.status === 200, `POST inquiry: HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 200)}`);
     const after = await waitFor(async () => {
       const x = await db(`SELECT (SELECT count(*) FROM "Company") || '/' || (SELECT count(*) FROM "Note")`);

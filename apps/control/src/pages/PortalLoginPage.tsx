@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { AuthCard, Button, Spinner } from '@saas-instant/ui';
 import { useProduct } from '../context/ProductContext';
 import { ssoStartUrl } from '../lib/portal-session';
-import { TEXT_BUTTON } from '../lib/styles';
+import { LINK_BUTTON } from '../lib/styles';
 import { useT } from '../i18n';
 
 interface Props {
@@ -53,7 +53,7 @@ export function PortalLoginPage({ failed, returnPath }: Props) {
         </Button>
       </a>
       <p className="mt-4 text-center text-sm">
-        <Link to="/login?notfall=1" className={TEXT_BUTTON}>
+        <Link to="/login?notfall=1" className={LINK_BUTTON}>
           {t('sso.emergencyLink')}
         </Link>
       </p>

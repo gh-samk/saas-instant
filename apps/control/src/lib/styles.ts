@@ -18,25 +18,17 @@ export const TEXT_BUTTON =
   'text-primaer underline underline-offset-2 hover:text-primaer-hover';
 
 /**
- * Textschaltfläche, die eine EIGENSTÄNDIGE Handlung auslöst — nicht ein Link
- * im Fließtext.
- *
- * Gemessen bei 375 px im Browser: `TEXTKNOPF` allein ergibt eine 20 px hohe
- * Trefferfläche. Für einen Verweis mitten in einem Satz ist das richtig, dort
- * ist die Zeile das Ziel. Für „Entwurf löschen" oder „Vermerken" ist es
- * zu wenig — das sind Schaltflächen, die zufällig wie Text aussehen, und auf
- * einem Telefon trifft man sie schlecht.
- *
- * Die Lösung ändert nur die FLÄCHE, nicht das Aussehen: derselbe unterstrichene
- * Text, aber mit vertikalem Innenabstand auf 44 px Mindesthöhe gebracht. Die
- * optische Zurückhaltung — der Grund, warum hier kein `Knopf` steht — bleibt
- * damit erhalten. Werte aus der Tailwind-Skala, keine rohen Pixel (R7).
+ * Bedienelement mit Knopf-Optik für Stellen, an denen ein `<Link>` oder ein
+ * `<button>` eine Handlung auslöst („Zurück", „Bearbeiten", „Erneut senden").
+ * Gleiches Aussehen wie `Button variant="secondary" size="sm"`; für Links, weil
+ * `Button` nur ein `<button>` rendert. Mindestens 44 px Trefferfläche auf dem
+ * Telefon. Verweise im Fließtext bleiben bei `TEXT_BUTTON`.
  */
-export const TEXT_BUTTON_ACTION = `inline-flex min-h-11 items-center gap-1 py-2 ${TEXT_BUTTON}`;
+export const LINK_BUTTON =
+  'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-rahmen-ui bg-flaeche px-3 py-1 text-sm font-semibold text-text no-underline transition-colors duration-150 hover:bg-flaeche-3 lg:min-h-8';
 
-/**
- * Wie `TEXT_BUTTON`, aber nur auf dem Telefon (unter `sm`) mit 44 px
- * Trefferfläche — ab `sm` bleibt der Text so schlank wie bisher. Für
- * Textschaltflächen in Zeilen, wo die 44 px am Desktop die Zeile aufblähten.
- */
-export const TEXT_BUTTON_TOUCH = `inline-flex min-h-11 items-center ${TEXT_BUTTON} sm:inline-block sm:min-h-0`;
+/** Eigenständige Handlung, auch mit Symbol — Knopf-Optik, nie Fließtext. */
+export const TEXT_BUTTON_ACTION = LINK_BUTTON;
+
+/** Wie `TEXT_BUTTON_ACTION`; Name bleibt für die bestehenden Stellen in Zeilen und Sätzen. */
+export const TEXT_BUTTON_TOUCH = LINK_BUTTON;

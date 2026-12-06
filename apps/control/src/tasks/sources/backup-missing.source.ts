@@ -1,4 +1,6 @@
 import { datePlusDays, dateStringFromDate, toDate } from '@saas-instant/shared';
+import { COMPANY_REF_SELECT } from '../company-ref';
+import { derivedStatus } from '../../subscriptions/subscription.status';
 import { BACKUP_MISSING_AFTER_DAYS } from '../../instances/instance.rules';
 import { urgencyFrom } from '../urgency';
 import type {
@@ -47,7 +49,7 @@ export const backupMissing: TaskSource = {
         id: true,
         subdomain: true,
         createdAt: true,
-        company: { select: { id: true, name: true, status: true } },
+        subscription: { select: { company: { select: COMPANY_REF_SELECT } } },
         backups: { orderBy: { date: 'desc' }, take: 1, select: { date: true } },
       },
       orderBy: { createdAt: 'asc' },
@@ -78,12 +80,12 @@ export const backupMissing: TaskSource = {
         action: {
           kind: 'company_open',
           label: 'Organisation öffnen',
-          target: `/companies/${row.company.id}`,
+          target: `/companies/${row.subscription.company.id}`,
         },
         company: {
-          id: row.company.id,
-          name: row.company.name,
-          status: row.company.status,
+          id: row.subscription.company.id,
+          name: row.subscription.company.name,
+          status: derivedStatus(row.subscription.company.subscriptions),
         },
       };
     });

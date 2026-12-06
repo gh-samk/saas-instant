@@ -199,7 +199,7 @@ export function CompaniesPage() {
                 placeholder={t('organisationen.searchPlaceholder')}
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                className="w-full rounded-lg border border-rahmen-ui bg-flaeche py-2 pl-9 pr-3 text-sm text-text placeholder:text-still focus:border-primaer"
+                className="min-h-11 w-full rounded-lg border border-rahmen-ui bg-flaeche py-2 pl-9 pr-3 text-sm text-text placeholder:text-still focus:border-primaer lg:min-h-0"
               />
             </div>
           </div>

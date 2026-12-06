@@ -3,6 +3,8 @@ import {
   CreditCard,
   Gift,
   Inbox,
+  Pause,
+  Presentation,
   Rocket,
   type LucideIcon,
 } from 'lucide-react';
@@ -52,6 +54,13 @@ export const COMPANY_STATUS: Record<
     border: 'border-vorschlag-rahmen',
     text: 'text-vorschlag-text',
   },
+  demo: {
+    label: t('common.companyStatus.demo'),
+    Icon: Presentation,
+    surface: 'bg-vorschlag-bg',
+    border: 'border-vorschlag-rahmen',
+    text: 'text-vorschlag-text',
+  },
   trial: {
     label: t('common.companyStatus.label2'),
     Icon: Rocket,
@@ -65,6 +74,13 @@ export const COMPANY_STATUS: Record<
     surface: 'bg-beschluss-bg',
     border: 'border-beschluss-rahmen',
     text: 'text-beschluss-text',
+  },
+  paused: {
+    label: t('common.companyStatus.paused'),
+    Icon: Pause,
+    surface: 'bg-bedenken-bg',
+    border: 'border-bedenken-rahmen',
+    text: 'text-bedenken-text',
   },
   exempt: {
     label: t('common.companyStatus.label4'),
@@ -85,13 +101,15 @@ export const COMPANY_STATUS: Record<
 /** Reihenfolge für Filter und Statuswechsel — die des Enums im Schema. */
 export const STATUS_ORDER: CompanyStatus[] = [
   'inquiry',
+  'demo',
   'trial',
   'paying',
+  'paused',
   'exempt',
   'ended',
 ];
 
-/** Ist die Zeichenkette einer der fünf Status? Für Werte aus der URL. */
+/** Ist die Zeichenkette einer der Status? Für Werte aus der URL. */
 export function isCompanyStatus(
   value: string,
 ): value is CompanyStatus {

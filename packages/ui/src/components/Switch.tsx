@@ -25,7 +25,8 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onToggle(!on)}
-      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
+      // Die Trefferfläche reicht per ::before auf 44 px Höhe, der sichtbare Schalter bleibt 24 px.
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full before:absolute before:-inset-y-2.5 before:inset-x-0 before:content-[''] transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
         on ? 'bg-primaer' : 'bg-flaeche-3 ring-1 ring-inset ring-rahmen-ui'
       }`}
     >

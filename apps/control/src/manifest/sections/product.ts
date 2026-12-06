@@ -1,3 +1,4 @@
+import { ICON_PATH_PATTERN } from '../icon';
 import { sectionAsObject, textField, type ErrorList } from '../validation';
 
 export interface ProductManifest {
@@ -5,6 +6,8 @@ export interface ProductManifest {
   name: string;
   /** Kurzname für Dateinamen, Bezeichner und Präfixe (a-z, 0-9, Bindestrich). */
   slug: string;
+  /** Optional: Pfad des App-Icons (png, svg, webp) relativ zu `MANIFEST_DIR`; fehlt er, zeigt die Oberfläche die Initialen. */
+  icon?: string;
 }
 
 /** Name der Verwaltung, solange das Verwaltungs-Manifest keinen eigenen setzt. */
@@ -34,11 +37,16 @@ export function checkProduct(raw: unknown, error: ErrorList): ProductManifest {
   for (const key of ['name', 'slug']) {
     if (o[key] === undefined || o[key] === null) error.push(`product.${key}: fehlt`);
   }
+  const icon = textField(o, 'icon', 'product', '', error, {
+    pattern: ICON_PATH_PATTERN,
+    patternHint: 'muss ein Pfad relativ zu MANIFEST_DIR sein, ohne "..", und auf .png, .svg oder .webp enden',
+  });
   return {
     name: textField(o, 'name', 'product', '', error, { notEmpty: true }),
     slug: textField(o, 'slug', 'product', '', error, {
       pattern: /^[a-z0-9]+(-[a-z0-9]+)*$/,
       patternHint: 'nur Kleinbuchstaben, Ziffern und Bindestriche (z. B. "beispiel-app")',
     }),
+    ...(icon !== '' ? { icon } : {}),
   };
 }

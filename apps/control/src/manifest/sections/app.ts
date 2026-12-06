@@ -1,7 +1,11 @@
 import { isObject, numberField, sectionAsObject, textField, type ErrorList } from '../validation';
 
-/** Kennzahl, die eine App liefert. P2a prüft sie nur; abgerufen wird noch nichts. */
-export const METRIC_TYPES = ['number', 'percent', 'text'] as const;
+/**
+ * Kennzahl, die eine App liefert; der Abruf übernimmt nur deklarierte
+ * Schlüssel mit passendem Typ. `count` = ganze Zahl ≥ 0, `number` = beliebige
+ * endliche Zahl, `percent` = 0 bis 100, `date` = `YYYY-MM-DD`, `text` = kurzer Text.
+ */
+export const METRIC_TYPES = ['count', 'number', 'percent', 'date', 'text'] as const;
 export type MetricType = (typeof METRIC_TYPES)[number];
 
 export interface MetricManifest {

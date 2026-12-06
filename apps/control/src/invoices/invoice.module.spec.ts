@@ -1,8 +1,11 @@
 import { ConfigModule } from '@nestjs/config';
+import { Global, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { AuditModule } from '../audit/audit.module';
 import { ManifestModule } from '../manifest/manifest.module';
 import { CryptoModule } from '../crypto/crypto.module';
+import { ProvisionerRegistry } from '../provisioning/provisioner-registry';
+import { registryOf } from '../test-support/provider-mock';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { SecondFactorGuard } from '../common/guards/second-factor.guard';
@@ -35,6 +38,14 @@ import {
  * Datenbankverbindung aufbauen, und diese Suite läuft ohne Datenbank.
  */
 
+/** Der PauseService stoppt und startet Instanzen über die Registry (im Betrieb global bereitgestellt). */
+@Global()
+@Module({
+  providers: [{ provide: ProvisionerRegistry, useValue: registryOf({} as never) }],
+  exports: [ProvisionerRegistry],
+})
+class ProvisionerTestModule {}
+
 describe('InvoiceModule lässt sich verdrahten', () => {
   async function build(environment: Record<string, string> = {}) {
     const old = { ...process.env };
@@ -47,6 +58,7 @@ describe('InvoiceModule lässt sich verdrahten', () => {
           AuditModule,
           CryptoModule,
           ManifestModule,
+          ProvisionerTestModule,
           InvoiceModule,
         ],
       })

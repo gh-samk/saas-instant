@@ -6,8 +6,13 @@ import {
   toBackup,
 } from './instance.response';
 import { BACKUP_MISSING_AFTER_DAYS } from './instance.rules';
+import type { InstanceMetricDeclaration } from './instance.types';
 
 const TODAY = '2026-08-31';
+const DECL: InstanceMetricDeclaration[] = [
+  { key: 'circles', title: 'Kreise', type: 'count' },
+  { key: 'last_entry_at', title: 'Letzter Eintrag', type: 'date' },
+];
 
 function metric(
   day: string,
@@ -18,8 +23,7 @@ function metric(
     instanceId: 'i1',
     date: new Date(`${day}T00:00:00.000Z`),
     activePersons: 34,
-    circles: 6,
-    lastEntryAt: new Date('2026-08-19T00:00:00.000Z'),
+    values: { circles: 6, last_entry_at: '2026-08-19' },
     lastLoginAt: new Date('2026-08-28T00:00:00.000Z'),
     appVersion: '0.5.2',
     fetchSuccessful: true,
@@ -44,21 +48,35 @@ describe('toMetrics — der feste 21-Tage-Vergleich', () => {
     const values = toMetrics(
       [
         metric('2026-08-31'),
-        metric('2026-08-20', { activePersons: 30, circles: 5 }),
-        metric('2026-08-10', { activePersons: 28, circles: 5 }),
+        metric('2026-08-20', { activePersons: 30, values: { circles: 5 } }),
+        metric('2026-08-10', { activePersons: 28, values: { circles: 5 } }),
       ],
       TODAY,
+      DECL,
     );
 
     expect(values?.activePersons).toEqual({ current: 34, beforeThreeWeeks: 28 });
-    expect(values?.circles).toEqual({ current: 6, beforeThreeWeeks: 5 });
+    expect(values?.values).toEqual({ circles: 6, last_entry_at: '2026-08-19' });
+    expect(values?.valuesBeforeThreeWeeks).toEqual({ circles: 5 });
   });
 
   it('lässt den Vergleich bei einer jungen Instanz WEG statt eine 0 zu erfinden', () => {
     const values = toMetrics([metric('2026-08-31'), metric('2026-08-29')], TODAY);
 
     expect(values?.activePersons.beforeThreeWeeks).toBeNull();
-    expect(values?.circles.beforeThreeWeeks).toBeNull();
+    expect(values?.valuesBeforeThreeWeeks).toEqual({});
+  });
+
+  it('liefert die Werte samt Deklaration — und nur deklarierte Schlüssel', () => {
+    const values = toMetrics(
+      [metric('2026-08-31', { values: { circles: 6, last_entry_at: '2026-08-19', fremd: 1 } })],
+      TODAY,
+      DECL,
+    );
+    expect(values?.declaration).toEqual(DECL);
+    expect(values?.values).toEqual({ circles: 6, last_entry_at: '2026-08-19' });
+    // Ohne Deklaration (App ohne Manifest) bleibt `values` leer.
+    expect(toMetrics([metric('2026-08-31')], TODAY)?.values).toEqual({});
   });
 
   it('gibt null zurück, wenn es gar keine Zeile gibt', () => {
@@ -92,7 +110,7 @@ describe('toMetrics — fehlgeschlagene Abfragen (E3-7)', () => {
         metric('2026-08-31', {
           fetchSuccessful: false,
           activePersons: null,
-          circles: null,
+          values: {},
           errorKind: 'timeout',
         }),
         metric('2026-08-28', { activePersons: 34 }),

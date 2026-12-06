@@ -382,100 +382,35 @@ function stubNarrow() {
 }
 
 describe('Einstellungen — Bereichswahl auf dem Telefon', () => {
-  it('ersetzt die Navigation unter 768 px durch eine Auswahlliste mit allen Bereichen', async () => {
+  it('ersetzt die Navigation unter 768 px durch einen Menüknopf, der ein Panel mit allen Bereichen öffnet', async () => {
     stubNarrow();
     setFetchReady(STATE);
     window.history.pushState({}, '', '/settings');
     renderWithI18n(<App />);
 
-    const select = await screen.findByLabelText('Bereich der Einstellungen');
-    expect(select.tagName).toBe('SELECT');
-    // Navigation und Liste nie zugleich.
+    const trigger = await screen.findByRole('button', { name: /Bereich der Einstellungen/ });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    // Navigation und Menüknopf nie zugleich.
     expect(screen.queryByRole('navigation', { name: 'Bereich der Einstellungen' })).toBeNull();
-    expect(within(select).getAllByRole('option').length).toBeGreaterThanOrEqual(6);
-  });
 
-  it('wechselt den Bereich über die Liste und schreibt ihn in die URL', async () => {
-    stubNarrow();
-    setFetchReady(STATE);
-    window.history.pushState({}, '', '/settings');
-    renderWithI18n(<App />);
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    const panel = screen.getByRole('navigation', { name: 'Bereich der Einstellungen' });
+    expect(within(panel).getAllByRole('button').length).toBeGreaterThanOrEqual(6);
+    for (const group of ['Mein Konto', 'Betrieb']) {
+      expect(within(panel).getByRole('group', { name: group })).toBeInTheDocument();
+    }
 
-    const select = await screen.findByLabelText('Bereich der Einstellungen');
-    fireEvent.change(select, { target: { value: 'user' } });
-    await waitFor(() => expect(window.location.search).toContain('tab=user'));
-    expect(await screen.findByRole('heading', { name: 'Nutzer' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Bereich der Einstellungen')).toHaveValue('user');
-  });
+    // Escape schließt das Panel und gibt den Fokus zurück.
+    fireEvent.keyDown(panel, { key: 'Escape' });
+    expect(screen.queryByRole('navigation', { name: 'Bereich der Einstellungen' })).toBeNull();
+    expect(trigger).toHaveFocus();
 
-  it('zeigt die Bereiche in zwei Gruppen (optgroup), „Mein Konto" vor „Betrieb"', async () => {
-    stubNarrow();
-    setFetchReady(STATE);
-    window.history.pushState({}, '', '/settings');
-    renderWithI18n(<App />);
-
-    const select = await screen.findByLabelText('Bereich der Einstellungen');
-    const groups = Array.from(select.querySelectorAll('optgroup'));
-    expect(groups.map((g) => g.label)).toEqual(['Mein Konto', 'Betrieb']);
-    expect(
-      Array.from(groups[0].querySelectorAll('option')).map((o) => o.value),
-    ).toEqual(['credentials', 'security', 'devices']);
-    expect(
-      Array.from(groups[1].querySelectorAll('option')).map((o) => o.value),
-    ).toEqual(['company', 'prices', 'backup', 'user', 'features']);
-  });
-
-  it('zeigt ab 768 px die Navigation links: zwei Gruppen, offener Bereich markiert', async () => {
-    setFetchReady(STATE);
-    window.history.pushState({}, '', '/settings?tab=prices');
-    renderWithI18n(<App />);
-
-    const nav = await screen.findByRole('navigation', { name: 'Bereich der Einstellungen' });
-    const account = within(nav).getByRole('group', { name: 'Mein Konto' });
-    const operation = within(nav).getByRole('group', { name: 'Betrieb' });
-    expect(within(account).getAllByRole('button').map((b) => b.textContent?.replace(/\d+$/, ''))).toEqual([
-      'Zugangsdaten',
-      'Sicherheit',
-      'Geräte',
-    ]);
-    expect(within(operation).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'Firmendaten',
-      'Preise',
-      'Sicherung',
-      'Nutzer',
-      'Funktionen',
-    ]);
-    expect(within(operation).getByRole('button', { name: 'Preise' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
-    expect(within(account).getByRole('button', { name: 'Sicherheit' })).not.toHaveAttribute(
-      'aria-current',
-    );
-    // Keine Auswahlliste daneben.
-    expect(screen.queryByLabelText('Bereich der Einstellungen', { selector: 'select' })).toBeNull();
-  });
-
-  it('wechselt über die Navigation den Bereich und schreibt ?tab= in die URL', async () => {
-    setFetchReady(STATE);
-    window.history.pushState({}, '', '/settings');
-    renderWithI18n(<App />);
-
-    const nav = await screen.findByRole('navigation', { name: 'Bereich der Einstellungen' });
-    fireEvent.click(within(nav).getByRole('button', { name: 'Nutzer' }));
-    await waitFor(() => expect(window.location.search).toContain('tab=user'));
-    expect(await screen.findByRole('heading', { name: 'Nutzer' })).toBeInTheDocument();
-    expect(within(nav).getByRole('button', { name: 'Nutzer' })).toHaveAttribute('aria-current', 'page');
-
-    // Der erste Bereich ist die Vorgabe und braucht keinen Parameter.
-    fireEvent.click(within(nav).getByRole('button', { name: 'Zugangsdaten' }));
-    await waitFor(() => expect(window.location.search).not.toContain('tab='));
-  });
-
-  it('nennt im Untertitel auch Firmendaten, Preise und Sicherung', async () => {
-    setFetchReady(STATE);
-    window.history.pushState({}, '', '/settings');
-    renderWithI18n(<App />);
+    // Auswahl wechselt den Bereich und schließt das Panel.
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Sicherheit' }));
+    expect(screen.queryByRole('navigation', { name: 'Bereich der Einstellungen' })).toBeNull();
+    expect(window.location.search).toContain('tab=security');
 
     const intro = await screen.findByText(/Unter „Mein Konto"/);
     for (const word of ['Firmendaten', 'Preise', 'Sicherung', 'Nutzer', 'Geräte']) {
@@ -500,8 +435,7 @@ describe('Einstellungen — Bereichswahl auf dem Telefon', () => {
     renderWithI18n(<App />);
 
     await screen.findByRole('navigation', { name: 'Bereich der Einstellungen' });
-    expect(screen.queryByRole('combobox', { name: 'Bereich der Einstellungen' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Bereich der Einstellungen' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Bereich der Einstellungen/ })).toBeNull();
   });
 });
 

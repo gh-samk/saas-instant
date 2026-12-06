@@ -9,6 +9,7 @@ import {
   Landmark,
   MailWarning,
   MailX,
+  PauseCircle,
   ShieldAlert,
   ReceiptText,
   RefreshCw,
@@ -63,8 +64,14 @@ export const TASK_ICON: Record<TaskKind, LucideIcon> = {
   document_tampered: ShieldAlert,
   // Sicherung der Verwaltung (Datenbank, Rechnungsarchiv) überfällig.
   control_backup_missing: DatabaseBackup,
-  // Löschung nach 90 Tagen hängt.
+  // Löschung nach 14 Tagen hängt.
   purge_failed: Trash2,
+  // Pausieren oder Wiederaufnehmen beim Anbieter misslungen.
+  pause_failed: PauseCircle,
+  // Buchung prüfen / Bestätigung ausstehend.
+  registration_review: Building2,
+  confirmation_pending: Clock,
+  registration_no_instance: Building2,
 };
 
 /**
@@ -96,6 +103,10 @@ export const TASK_LABEL: Record<TaskKind, string> = {
   document_tampered: t('common.tasks.documentTampered'),
   control_backup_missing: t('common.tasks.controlBackupMissing'),
   purge_failed: t('common.tasks.purgeFailed'),
+  pause_failed: t('common.tasks.pauseFailed'),
+  registration_review: t('common.tasks.registrationReview'),
+  confirmation_pending: t('common.tasks.confirmationPending'),
+  registration_no_instance: t('common.tasks.registrationNoInstance'),
 };
 
 /**

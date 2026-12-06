@@ -239,7 +239,7 @@ function IntegrityCard({
   return (
     <Card className="mt-6 p-4 sm:p-6">
       <details open={problem || undefined} className="group">
-        <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-2 rounded-md text-lg font-semibold text-text sm:min-h-0 [&::-webkit-details-marker]:hidden">
+        <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-2 rounded-md text-lg font-semibold text-text lg:min-h-0 [&::-webkit-details-marker]:hidden">
           <ChevronRight
             className="h-4 w-4 shrink-0 text-leise transition-transform group-open:rotate-90"
             aria-hidden="true"

@@ -106,7 +106,7 @@ describe('PricesCard', () => {
     await loaded();
     // Gespeicherte Stufe umbenennen: Schlüssel bleibt „klein".
     fireEvent.change(screen.getAllByLabelText('Bezeichnung')[0]!, { target: { value: 'Winzig' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Stufe hinzufügen' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preisstufe hinzufügen' }));
     fireEvent.change(screen.getAllByLabelText('Bezeichnung')[2]!, { target: { value: 'Klein' } });
     // Der Name „Klein" ist frei (die alte Stufe heißt jetzt anders), der Schlüssel „klein" aber vergeben.
     fireEvent.click(screen.getByRole('button', { name: 'Preise speichern' }));
@@ -281,7 +281,7 @@ describe('PricesCard', () => {
 
   it('fügt eine Stufe vor der offenen ein und verlangt eine Bezeichnung', async () => {
     await loaded();
-    fireEvent.click(screen.getByRole('button', { name: 'Stufe hinzufügen' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preisstufe hinzufügen' }));
     expect(await screen.findByText(/Stufe 3: Die Bezeichnung fehlt/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Preise speichern' }));
     expect(savePrices).not.toHaveBeenCalled();
@@ -291,6 +291,48 @@ describe('PricesCard', () => {
     expect(labels[3]).toHaveValue('Groß');
     fireEvent.change(labels[2]!, { target: { value: 'Neu' } });
     expect(screen.queryByText(/Stufe 3: Die Bezeichnung fehlt/)).not.toBeInTheDocument();
+  });
+
+  it('nennt in Fehlern die Bezeichnung, markiert das Feld und setzt den Fokus dorthin', async () => {
+    await loaded();
+    fireEvent.change(screen.getAllByLabelText('Bezeichnung')[0]!, { target: { value: 'Winzig' } });
+    fireEvent.change(screen.getAllByLabelText(/^Monat/)[0]!, { target: { value: 'abc' } });
+    expect(await screen.findByText(/Winzig: Beträge bitte als Euro/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Preise speichern' }));
+    const monthly = screen.getAllByLabelText(/^Monat/)[0]!;
+    await waitFor(() => expect(monthly).toHaveFocus());
+    expect(monthly).toHaveAttribute('aria-invalid', 'true');
+    expect(monthly).toHaveAccessibleDescription(/Beträge bitte als Euro/);
+  });
+
+  it('setzt den Fokus nach dem Archivieren auf die nächste Zeile, zuletzt auf die Überschrift', async () => {
+    await loaded();
+    const archive = () => screen.getAllByRole('button', { name: /^Archivieren/ })[0]!;
+    fireEvent.click(archive());
+    expect(screen.getAllByLabelText('Bezeichnung')[0]).toHaveFocus();
+    fireEvent.click(archive());
+    fireEvent.click(archive());
+    expect(screen.getByRole('heading', { name: 'Preisstufen' })).toHaveFocus();
+  });
+
+  it('erklärt den Unterschied zwischen Entfernen und Archivieren', async () => {
+    await loaded();
+    fireEvent.click(screen.getByRole('button', { name: 'Preisstufe hinzufügen' }));
+    expect(screen.getByRole('button', { name: /^Entfernen/ })).toHaveAttribute('title', expect.stringMatching(/noch nicht gespeichert/));
+    expect(screen.getAllByRole('button', { name: /^Archivieren/ })[0]).toHaveAttribute('title', expect.stringMatching(/nie gelöscht/));
+  });
+
+  it('zeigt ohne aktive Stufe einen neutralen Hinweis statt eines Fehlers und lässt das Speichern zu', async () => {
+    await loaded();
+    for (let n = 0; n < 3; n += 1) fireEvent.click(screen.getAllByRole('button', { name: /^Archivieren/ })[0]!);
+    expect(screen.getByText(/Noch keine aktive Preisstufe/)).toBeInTheDocument();
+    expect(screen.queryByText(/Bitte zuerst beheben/)).toBeNull();
+    expect(screen.queryByText(/mindestens eine aktive/i)).toBeNull();
+    savePrices.mockResolvedValue({ ...LIST, tiers: LIST.tiers.map((x) => ({ ...x, archived: true })) });
+    fireEvent.click(screen.getByRole('button', { name: 'Preise speichern' }));
+    await waitFor(() => expect(savePrices).toHaveBeenCalled());
+    const sent = savePrices.mock.calls[0]![0] as PriceList;
+    expect(sent.tiers.every((x) => x.archived)).toBe(true);
   });
 
   it('meldet einen Ladefehler', async () => {

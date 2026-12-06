@@ -1,9 +1,11 @@
 import { randomUUID } from 'crypto';
 import { PrismaClient } from '.prisma/control-client';
-import type { CompanyStatus, Prisma } from '.prisma/control-client';
-import { toDate } from '@saas-instant/shared';
+import type { PaymentInterval, Prisma, SubscriptionPhase } from '.prisma/control-client';
+import { datePlusDays, dateStringFromDate, toDate } from '@saas-instant/shared';
+import { derivedStatus } from '../subscriptions/subscription.status';
 import { withFieldEncryption } from '../prisma/field-encryption';
 import type { PrismaService } from '../prisma/prisma.service';
+import { PRICE_PRESETS } from '../invoices/pricing.config';
 import {
   truncateAuditLog as truncateAuditLogOn,
   truncateInvoices as truncateInvoicesOn,
@@ -29,13 +31,57 @@ export const prisma = withFieldEncryption(
 const truncateAuditLog = () => truncateAuditLogOn(prisma);
 const truncateInvoices = () => truncateInvoicesOn(prisma);
 
-/** Legt (oder aktiviert) eine App an, damit eine Preisliste einen Besitzer hat. */
+/**
+ * Legt (oder aktiviert) eine App an, damit eine Preisliste einen Besitzer hat. Die Prüf-App bekommt die neutralen
+ * Vorgabestufen als Preisliste (Prüfdaten; die Verwaltung selbst übernimmt keine Vorgaben für Apps ohne Manifest-Stufen).
+ */
 export async function ensureApp(slug: string) {
-  return prisma.app.upsert({
+  const app = await prisma.app.upsert({
     where: { slug },
     update: { active: true },
     create: { slug, name: slug, manifestText: '', manifestHash: '', demoEnabled: false, trialDays: 14 },
   });
+  if ((await prisma.priceList.count({ where: { appId: app.id } })) === 0) {
+    await prisma.priceList.createMany({
+      data: [
+        {
+          appId: app.id,
+          taxRatePercent: PRICE_PRESETS.taxRate,
+          paymentTermDays: PRICE_PRESETS.paymentDueDays,
+          averageDays: PRICE_PRESETS.averageDays,
+          currency: 'EUR',
+        },
+      ],
+      skipDuplicates: true,
+    });
+    await prisma.priceTier.createMany({
+      data: PRICE_PRESETS.tiers.map((t, index) => ({ appId: app.id, ...t, sortOrder: index })),
+      skipDuplicates: true,
+    });
+  }
+  return app;
+}
+
+/**
+ * Räumt ALLE Apps samt Preislisten, Abos, Instanzen und Vorschauen weg — für
+ * Suiten, die eine leere App-Tabelle brauchen. Die Suiten laufen seriell; was
+ * andere Suiten an Organisationen stehen lassen, hängt sonst per Fremdschlüssel
+ * an `App`. Die Organisationen selbst bleiben stehen. Apps mit Rechnungsposten
+ * bleiben (festgeschriebene Rechnungen sind unveränderlich).
+ */
+export async function clearApps(): Promise<void> {
+  const instances = await prisma.instance.findMany({ select: { id: true } });
+  const ids = instances.map((i) => i.id);
+  await prisma.metric.deleteMany({ where: { instanceId: { in: ids } } });
+  await prisma.backup.deleteMany({ where: { instanceId: { in: ids } } });
+  await prisma.instance.deleteMany();
+  await prisma.instancePreview.deleteMany();
+  await prisma.subscription.deleteMany();
+  const unused = { invoiceLines: { none: {} } };
+  await prisma.appMailTemplate.deleteMany({ where: { app: unused } });
+  await prisma.priceTier.deleteMany({ where: { app: unused } });
+  await prisma.priceList.deleteMany({ where: { app: unused } });
+  await prisma.app.deleteMany({ where: unused });
 }
 
 /** Ein Präfix, das nur dieser Suite gehört. */
@@ -46,18 +92,69 @@ export function newPrefix(label: string): string {
 export interface TestCompany {
   id: string;
   name: string;
+  /** Das Abo der Organisation an der Standard-App (Status, Preis und Rhythmus stehen dort). */
+  subscriptionId: string;
 }
 
-/** Legt eine Organisation mit sinnvollen Vorgaben an. */
+/** Felder, die früher an der Organisation standen und jetzt am Abo hängen. */
+export interface TestSubscription {
+  status?: SubscriptionPhase;
+  priceTier?: string | null;
+  customAmount?: Prisma.Decimal | number | string | null;
+  paymentInterval?: PaymentInterval | null;
+  /** Beginn der Testphase; das Ende folgt aus der Testdauer der Test-App. */
+  instanceStartDate?: Date | null;
+  endedAt?: Date | null;
+  lastStatusChangeAt?: Date | null;
+}
+
+export const TEST_APP = 'test-app';
+
+/** Legt eine Organisation samt Abo an der festen Test-App an. */
 export async function createCompany(
   prefix: string,
-  store: Partial<Prisma.CompanyUncheckedCreateInput> = {},
+  store: Partial<Prisma.CompanyUncheckedCreateInput> & TestSubscription = {},
 ): Promise<TestCompany> {
   const name = `${prefix} ${randomUUID().slice(0, 6)}`;
-  return prisma.company.create({
-    data: { name, ...store },
+  const { status, priceTier, customAmount, paymentInterval, instanceStartDate, endedAt, lastStatusChangeAt, ...company } = store;
+  // Immer die feste Test-App (Stufen `stufe1` bis `stufe3`), nie „die erste aktive App": die hängt vom DB-Zustand ab.
+  const app = await ensureApp(TEST_APP);
+  const created = await prisma.company.create({
+    data: { name, ...company },
     select: { id: true, name: true },
   });
+  const subscription = await prisma.subscription.create({
+    data: {
+      companyId: created.id,
+      appId: app.id,
+      phase: status ?? 'inquiry',
+      priceTier: priceTier ?? null,
+      customAmount: customAmount ?? null,
+      paymentInterval: paymentInterval ?? null,
+      startedAt: instanceStartDate ?? null,
+      trialEndsAt:
+        instanceStartDate == null
+          ? null
+          : toDate(datePlusDays(dateStringFromDate(instanceStartDate), app.trialDays)),
+      endedAt: endedAt ?? null,
+      lastPhaseChangeAt: lastStatusChangeAt ?? undefined,
+    },
+    select: { id: true },
+  });
+  return { ...created, subscriptionId: subscription.id };
+}
+
+/** Legt einer bestehenden Organisation ein Abo an der Standard-App der Suite an. */
+export async function addSubscription(
+  companyId: string,
+  phase: SubscriptionPhase = 'inquiry',
+): Promise<string> {
+  const app = await ensureApp(TEST_APP);
+  const row = await prisma.subscription.create({
+    data: { companyId, appId: app.id, phase },
+    select: { id: true },
+  });
+  return row.id;
 }
 
 /** Tagesdatum als `@db.Date`-Wert. */
@@ -85,12 +182,13 @@ export async function auditFrom(companyId: string, action?: string) {
   });
 }
 
-export async function statusFrom(id: string): Promise<CompanyStatus> {
-  const row = await prisma.company.findUniqueOrThrow({
-    where: { id },
-    select: { status: true },
+/** Der abgeleitete Status der Organisation (höchster Rang ihrer Abos). */
+export async function statusFrom(id: string): Promise<SubscriptionPhase> {
+  const subscriptions = await prisma.subscription.findMany({
+    where: { companyId: id },
+    select: { phase: true },
   });
-  return row.status;
+  return derivedStatus(subscriptions);
 }
 
 /**
@@ -116,7 +214,7 @@ export async function cleanUp(prefix: string): Promise<void> {
   // Kennzahlen und Sicherungen ebenso an der Instanz. Die Reihenfolge ist
   // deshalb von innen nach aussen.
   const instances = await prisma.instance.findMany({
-    where: { companyId: { in: identifiers } },
+    where: { subscription: { companyId: { in: identifiers } } },
     select: { id: true },
   });
   const instanceIdentifiers = instances.map((i) => i.id);
@@ -145,8 +243,9 @@ export async function cleanUp(prefix: string): Promise<void> {
     await prisma.instance.deleteMany({ where: { id: { in: instanceIdentifiers } } });
   }
   await prisma.instancePreview.deleteMany({
-    where: { companyId: { in: identifiers } },
+    where: { subscription: { companyId: { in: identifiers } } },
   });
+  await prisma.subscription.deleteMany({ where: { companyId: { in: identifiers } } });
   await prisma.note.deleteMany({ where: { companyId: { in: identifiers } } });
   // Etappe 5: MailVersand haengt mit `onDelete: Restrict` an der Organisation
   // UND an der Einwilligung. Erst die Versandzeilen, dann die Einwilligungen,

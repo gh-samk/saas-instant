@@ -4,6 +4,7 @@ import {
   domainFrom,
   quotaKey,
   quotaParts,
+  registrableDomain,
 } from './quota-key';
 
 /** Regressionstests zu A.14. */
@@ -89,5 +90,24 @@ describe('domainFrom', () => {
     // Leerer lokaler Teil ist keine Adresse — auch dafür kein Schlüssel.
     expect(domainFrom('@nichts')).toBeNull();
     expect(domainFrom('anna@')).toBeNull();
+  });
+});
+
+describe('registrableDomain', () => {
+  it('vereinheitlicht Schreibweise, Schlusspunkt, Unicode und Subdomains', () => {
+    expect(registrableDomain('Mail.Evil.COM.')).toBe('evil.com');
+    expect(registrableDomain('evil.com')).toBe('evil.com');
+    expect(registrableDomain('bücher.de')).toBe('xn--bcher-kva.de');
+    expect(registrableDomain('shop.bücher.de')).toBe('xn--bcher-kva.de');
+    expect(registrableDomain('a.b.evil.co.uk')).toBe('evil.co.uk');
+    expect(registrableDomain('evil.co.uk')).toBe('evil.co.uk');
+    // Endungen, die keine feste Liste kannte: jede Organisation unter co.at bzw. com.mx hat ihre eigene Domäne.
+    expect(registrableDomain('mail.firma.co.at')).toBe('firma.co.at');
+    expect(registrableDomain('firma.com.mx')).toBe('firma.com.mx');
+    expect(registrableDomain('x.firma.or.at')).toBe('firma.or.at');
+    // Private Suffixe zählen nicht: github.io ist hier eine gewöhnliche Domain.
+    expect(registrableDomain('meins.github.io')).toBe('github.io');
+    // Unbekannte Eingabe: voller Hostname.
+    expect(registrableDomain('localhost')).toBe('localhost');
   });
 });

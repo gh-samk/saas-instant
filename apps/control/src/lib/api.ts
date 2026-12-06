@@ -463,11 +463,17 @@ export function revokeDevice(
 // angefasst.
 // ---------------------------------------------------------------------------
 
-/** Die fünf Status einer Organisation, wortgleich mit dem Prisma-Enum. */
+/**
+ * Der Status einer Organisation, wortgleich mit der Phase eines Abos
+ * (`SubscriptionPhase`). Der Status der Organisation ist abgeleitet: die
+ * höchste Phase ihrer Abos (zahlend > befreit > Testphase > Demo > Anfrage > beendet).
+ */
 export type CompanyStatus =
   | 'inquiry'
+  | 'demo'
   | 'trial'
   | 'paying'
+  | 'paused'
   | 'exempt'
   | 'ended';
 
@@ -520,6 +526,38 @@ export interface CompanyShort {
 /** Art der Rechnungsempfängerin: Unternehmen, Behörde (Leitweg-ID Pflicht) oder Privatperson. */
 export type BuyerType = 'business' | 'authority' | 'consumer';
 
+/** Ein Abo: Organisation x App mit Phase, Preisstufe, Rhythmus und Testphase. */
+export interface Subscription {
+  id: string;
+  companyId: string;
+  appId: string;
+  appSlug: string;
+  appName: string;
+  phase: CompanyStatus;
+  startedAt: string | null;
+  trialEndsAt: string | null;
+  priceTier: string | null;
+  /** Bezeichnung der Stufe in der Preisliste der App; fehlt bei älteren Antworten. */
+  priceTierLabel?: string | null;
+  /** Ist die Stufe des Abos in der Preisliste noch aktiv? `null` ohne Stufe; fehlt bei älteren Antworten. */
+  priceTierActive?: boolean | null;
+  paymentInterval: PaymentInterval | null;
+  /** Der abweichende Betrag selbst kommt nur hinter dem zweiten Faktor (`fetchSubscriptionAmount`). */
+  customAmountSet: boolean;
+  lastPhaseChangeAt: string | null;
+  endedAt: string | null;
+  awaitingApproval: boolean;
+  /** Wartet auf die Bestätigung der Adresse durch den Kunden. */
+  awaitingConfirmation: boolean;
+  instanceStatus: InstanceStatus | null;
+  /** Subdomain der Instanz; `null` ohne Instanz oder wenn sie gelöscht ist. Die volle Adresse steht in `fetchInstances`. */
+  instanceSubdomain: string | null;
+  /** Tag, an dem die Instanz endgültig gelöscht wurde; sonst `null`. */
+  instanceDeletedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** Das vollständige Organisationsobjekt der Detailseite. */
 export interface Company {
   id: string;
@@ -554,6 +592,14 @@ export interface Company {
   status: CompanyStatus;
   lastStatusChangeAt: string | null;
 
+  /** Die Abos der Organisation (je App höchstens eines). */
+  subscriptions: Subscription[];
+
+  /**
+   * UI 2.0: Preisstufe, Rhythmus und Instanzstart stehen am Abo. Bis die
+   * Oberfläche je App wählt, zeigt sie die Werte des ersten Abos; `fetchCompany`
+   * und die übrigen Antworten füllen die drei Felder daraus.
+   */
   priceTier: string | null;
 
   /** E-Rechnung: Art der Empfängerin und ihre Kennungen (ZUGFeRD / XRechnung). */
@@ -729,8 +775,14 @@ export type TaskKind =
   | 'document_tampered'
   // Ziel eingerichtet, aber seit 3 Tagen keine Sicherung der Verwaltung gemeldet.
   | 'control_backup_missing'
-  // Archivierte Instanz über die Löschfrist (90 Tage) hinaus noch da.
-  | 'purge_failed';
+  // Archivierte Instanz über die Löschfrist (14 Tage) hinaus noch da.
+  | 'purge_failed'
+  // Abo pausiert/wieder aktiv, die Instanz steht aber noch anders: Stoppen oder Starten beim Anbieter misslungen.
+  | 'pause_failed'
+  // Zahlende Buchung wartet auf Freigabe / Bestätigungslink abgelaufen.
+  | 'registration_review'
+  | 'confirmation_pending'
+  | 'registration_no_instance';
 
 export type Urgency = 'high' | 'medium' | 'low';
 
@@ -766,6 +818,10 @@ export interface Task {
   action: Action;
   /** Die Rechnung hinter einer Rechnungsaufgabe; sie wird beim Klick nachgeladen. */
   invoiceId?: string;
+  /** Das Abo hinter einer Registrierungsaufgabe (`registration_review`), samt App. */
+  subscriptionId?: string;
+  appId?: string;
+  appSlug?: string;
   /**
    * Bezug zur Organisation — OPTIONAL.
    *
@@ -859,6 +915,10 @@ export interface InstanceListEntry {
   url: string;
   status: InstanceStatus;
   createdAt: string;
+  /** Tag der Archivierung (`YYYY-MM-DD`), `null` = nicht archiviert. */
+  archivedAt: string | null;
+  /** Tag der Löschung (`YYYY-MM-DD`); gesetzt = „Gelöscht" (Eckdatensatz ohne Daten). */
+  deletedAt: string | null;
   company: { id: string; name: string };
   /** Zuletzt gemeldete Version, `null` = unbekannt. */
   appVersion: string | null;
@@ -866,24 +926,309 @@ export interface InstanceListEntry {
   activePersons: number | null;
   /** Tag der letzten Sicherung (`YYYY-MM-DD`), `null` = noch nie. */
   lastBackupAt: string | null;
+  appSlug: string;
   /** Fertig vom Server berechnet (laufende Instanz, Sicherung älter als die Frist oder nie). */
   backupMissing: boolean;
 }
 
-/** Alle Instanzen, sortiert nach Subdomain. */
-export function fetchInstances(): Promise<InstanceListEntry[]> {
-  return apiFetch<InstanceListEntry[]>('/api/instances');
+/** Gelöschte Instanzen: ausblenden (Vorgabe), mitzeigen oder nur sie. */
+export type DeletedFilter = 'exclude' | 'include' | 'only';
+
+/** Alle Instanzen, sortiert nach Subdomain; optional gelöschte mit oder nur gelöschte. */
+export function fetchInstances(
+  deleted: DeletedFilter = 'exclude',
+  companyId?: string,
+): Promise<InstanceListEntry[]> {
+  const p = new URLSearchParams({ deleted });
+  if (companyId !== undefined) p.set('companyId', companyId);
+  return apiFetch<InstanceListEntry[]>(`/api/instances?${p.toString()}`);
+}
+
+export type MailLogStatus = 'sent' | 'pending' | 'failed';
+
+/** Eine Zeile des Mail-Protokolls (Systemmails, nur Admin). */
+export interface MailLogEntry {
+  id: string;
+  createdAt: string;
+  sentAt: string | null;
+  recipient: string;
+  subject: string;
+  status: MailLogStatus;
+  /** Fehlerklasse des letzten Versuchs, nie der Wortlaut des Relays. */
+  errorClass: string | null;
+  errorCount: number;
+  company: { id: string; name: string } | null;
+  app: { id: string; slug: string; name: string } | null;
+}
+
+/** `text` ist reiner Text mit maskierten Links — nie als HTML darstellen. */
+export interface MailLogDetail extends MailLogEntry {
+  text: string;
+}
+
+export interface MailLogFilter {
+  status?: MailLogStatus;
+  appId?: string;
+  companyId?: string;
+  page?: number;
+  perPage?: number;
+}
+
+export interface MailLogPage {
+  entries: MailLogEntry[];
+  total: number;
+  page: number;
+  perPage: number;
+}
+
+export function fetchMailLog(filter: MailLogFilter = {}): Promise<MailLogPage> {
+  const p = new URLSearchParams();
+  for (const [key, value] of Object.entries(filter)) {
+    if (value !== undefined && value !== '') p.set(key, String(value));
+  }
+  const text = p.toString();
+  return apiFetch<MailLogPage>(`/api/mail-log${text === '' ? '' : `?${text}`}`);
+}
+
+export function fetchMailLogDetail(id: string): Promise<MailLogDetail> {
+  return apiFetch<MailLogDetail>(`/api/mail-log/${encodeURIComponent(id)}`);
+}
+
+/** Entscheidung über eine Registrierung (Admin, zweiter Faktor). `reason` gilt nur bei „reject" und landet im Audit, nie beim Kunden. */
+export function decideRegistration(
+  subscriptionId: string,
+  decision: 'approve' | 'reject',
+  evidence?: SecondFactorEvidence,
+  reason?: string,
+  priceTierKey?: string,
+): Promise<Subscription> {
+  const text = reason?.trim() ?? '';
+  return apiFetch<Subscription>(
+    `/api/subscriptions/${encodeURIComponent(subscriptionId)}/${decision}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        ...evidence,
+        ...(decision === 'reject' && text !== '' ? { reason: text } : {}),
+        ...(decision === 'approve' && priceTierKey ? { priceTierKey } : {}),
+      }),
+    },
+  );
+}
+
+/** Angaben der Registrierung zur Prüfung (`GET /api/registrations/:id`, nur Admin). */
+export interface RegistrationDetail {
+  subscriptionId: string;
+  companyId: string;
+  appId: string;
+  appSlug: string;
+  /** Freitext der Kundschaft; reiner Text, nie als HTML setzen. */
+  message: string | null;
+  terms: { version: string; wording: string; acceptedAt: string } | null;
+  paidTerms: { accepted: string[]; acceptedAt: string } | null;
+}
+
+export function fetchRegistration(subscriptionId: string): Promise<RegistrationDetail> {
+  return apiFetch<RegistrationDetail>(`/api/registrations/${encodeURIComponent(subscriptionId)}`);
+}
+
+/** Was der Server liefert: Preisstufe, Rhythmus und Instanzstart stehen nur an den Abos. */
+type CompanyResponse = Omit<Company, 'priceTier' | 'paymentInterval' | 'instanceStartDate'>;
+
+/**
+ * UI 2.0: Die Oberfläche kennt noch keine App-Auswahl. Sie zeigt Preisstufe,
+ * Rhythmus und Instanzstart des ERSTEN Abos der Organisation und schreibt auch
+ * dorthin (`firstSubscription`).
+ */
+function withFirstSubscription(raw: CompanyResponse): Company {
+  const first = raw.subscriptions[0];
+  return {
+    ...raw,
+    priceTier: first?.priceTier ?? null,
+    paymentInterval: first?.paymentInterval ?? null,
+    instanceStartDate: first?.startedAt ?? null,
+  };
 }
 
 export function fetchCompany(id: string): Promise<Company> {
-  return apiFetch<Company>(
+  return apiFetch<CompanyResponse>(
     `/api/companies/${encodeURIComponent(id)}`,
+  ).then(withFirstSubscription);
+}
+
+export function fetchSubscriptions(companyId: string): Promise<Subscription[]> {
+  return apiFetch<Subscription[]>(
+    `/api/companies/${encodeURIComponent(companyId)}/subscriptions`,
   );
+}
+
+/** Legt ein Abo an (ohne `appSlug` an der Standard-App). */
+export function createSubscription(
+  companyId: string,
+  data: { appSlug?: string; phase?: CompanyStatus } = {},
+): Promise<Subscription> {
+  return apiFetch<Subscription>(
+    `/api/companies/${encodeURIComponent(companyId)}/subscriptions`,
+    { method: 'POST', body: JSON.stringify(data) },
+  );
+}
+
+/** Ändert Phase, Preisstufe, Rhythmus und Testphase eines Abos; `null` leert ein Feld. */
+export interface SubscriptionChange {
+  phase?: CompanyStatus;
+  priceTier?: string | null;
+  paymentInterval?: PaymentInterval | null;
+  startedAt?: string | null;
+  trialEndsAt?: string | null;
+}
+
+export function updateSubscription(
+  id: string,
+  change: SubscriptionChange,
+): Promise<Subscription & { intakeLink: IntakeLinkSend | null }> {
+  return apiFetch<Subscription & { intakeLink: IntakeLinkSend | null }>(
+    `/api/subscriptions/${encodeURIComponent(id)}`,
+    { method: 'PATCH', body: JSON.stringify(change) },
+  );
+}
+
+/** Warum die Kundin trotz Häkchen keine Mail bekam. */
+export type TrialNotifyReason =
+  | 'no_address'
+  | 'daily_limit'
+  | 'already_sent'
+  | 'send_failed'
+  | 'not_configured';
+
+/** Antwort der Verlängerung: das Abo plus, ob die gewünschte Mail an die Kundin hinausging. */
+export type TrialExtensionResult = Subscription & {
+  notified?: boolean;
+  notifyReason?: TrialNotifyReason | null;
+};
+
+/** Verlängert die laufende Testphase; die Begründung ist Pflicht und steht im Verlauf. */
+export function extendTrial(
+  id: string,
+  trialEndsAt: string,
+  note: string,
+  notifyCustomer = false,
+): Promise<TrialExtensionResult> {
+  return apiFetch<TrialExtensionResult>(
+    `/api/subscriptions/${encodeURIComponent(id)}/trial-extension`,
+    { method: 'POST', body: JSON.stringify({ trialEndsAt, note, ...(notifyCustomer ? { notifyCustomer } : {}) }) },
+  );
+}
+
+/** Einstellungen einer App samt Zugangsweg „Webseite" (`GET /api/settings/apps`). Nie der Schlüssel selbst. */
+export interface AppSettings {
+  /** Kennung der App, z. B. als `appId`-Filter im Mail-Protokoll. */
+  id: string;
+  slug: string;
+  name: string;
+  demoEnabled: boolean;
+  trialDays: number;
+  /** Adresse des App-Icons; `null`, solange die App keins hat. */
+  iconUrl: string | null;
+  /** Abos der App ohne archivierte, insgesamt und je Phase (nur Phasen mit Abo). */
+  subscriptionCount: number;
+  subscriptionsByPhase: Partial<Record<CompanyStatus, number>>;
+  /** Aktive Preisstufen der App; fehlt, solange der Server die Zahl nicht liefert. */
+  priceTierCount?: number;
+  inquiry: {
+    method: 'POST';
+    path: string;
+    url: string;
+    keyHeader: string;
+    keySet: boolean;
+    keyRotatedAt: string | null;
+  };
+}
+
+export function fetchAppSettings(): Promise<AppSettings[]> {
+  return apiFetch<AppSettings[]>('/api/settings/apps');
+}
+
+export function saveAppSettings(
+  slug: string,
+  change: { demoEnabled?: boolean; trialDays?: number },
+): Promise<AppSettings> {
+  return apiFetch<AppSettings>(`/api/settings/apps/${encodeURIComponent(slug)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(change),
+  });
+}
+
+/** Erzeugt oder rotiert den Anfrage-Schlüssel; der Klartext steht nur in dieser Antwort. */
+/** Eine Kundenmail einer App (`GET /api/settings/apps/:slug/mails`). */
+export interface AppMail {
+  kind: string;
+  /** Phase beziehungsweise Anlass. */
+  label: string;
+  subject: string;
+  text: string;
+  standardSubject: string;
+  standardText: string;
+  customized: boolean;
+  placeholders: string[];
+  subjectPlaceholders: string[];
+  requiredPlaceholders: string[];
+}
+
+const mailPath = (slug: string, kind?: string) =>
+  `/api/settings/apps/${encodeURIComponent(slug)}/mails${kind ? `/${encodeURIComponent(kind)}` : ''}`;
+
+export function fetchAppMails(slug: string): Promise<AppMail[]> {
+  return apiFetch<AppMail[]>(mailPath(slug));
+}
+
+/** Speichern und Zurücksetzen liegen hinter dem zweiten Faktor; der Nachweis geht im Kopf mit. */
+export function saveAppMail(
+  slug: string,
+  kind: string,
+  mail: { subject: string; text: string },
+  evidence?: SecondFactorEvidence,
+): Promise<AppMail> {
+  return apiFetch<AppMail>(mailPath(slug, kind), {
+    method: 'PUT',
+    body: JSON.stringify(mail),
+    headers: evidenceHeaders(evidence),
+  });
+}
+
+export function resetAppMail(
+  slug: string,
+  kind: string,
+  evidence?: SecondFactorEvidence,
+): Promise<AppMail> {
+  return apiFetch<AppMail>(mailPath(slug, kind), {
+    method: 'DELETE',
+    headers: evidenceHeaders(evidence),
+  });
+}
+
+export function rotateInquiryKey(
+  slug: string,
+  evidence?: SecondFactorEvidence,
+): Promise<{ slug: string; key: string; rotatedAt: string }> {
+  return apiFetch<{ slug: string; key: string; rotatedAt: string }>(
+    `/api/apps/${encodeURIComponent(slug)}/inquiry-key`,
+    { method: 'POST', body: JSON.stringify(evidence ?? {}) },
+  );
+}
+
+/**
+ * UI 2.0: Das Abo, an das die Oberfläche Status- und Preisänderungen
+ * weiterreicht — das erste der Organisation; hat sie keins, entsteht eines an
+ * der Standard-App.
+ */
+async function firstSubscription(companyId: string): Promise<Subscription> {
+  const existing = await fetchSubscriptions(companyId);
+  return existing[0] ?? createSubscription(companyId);
 }
 
 /** Eine Anfrage über das Formular der Webseite und was darauf passierte. */
 export interface CompanyInquiry {
-  kind: 'demo' | 'pilot';
+  kind: 'demo' | 'trial' | 'paid';
   /** `null` = vor dem 15.09.2026 eingegangen, Ergebnis nicht erfasst. */
   outcome:
     | 'credentials_sent'
@@ -903,13 +1248,36 @@ export function fetchInquiries(
   );
 }
 
-export function createCompany(
+export async function createCompany(
   data: CompanyCreation,
 ): Promise<Company> {
-  return apiFetch<Company>('/api/companies', {
+  const { priceTier, paymentInterval, instanceStartDate, ...company } = data;
+  const created = await apiFetch<CompanyResponse>('/api/companies', {
     method: 'POST',
-    body: JSON.stringify(data),
+    body: JSON.stringify(company),
   });
+  // UI 2.0: Preis, Rhythmus und Start gehören zum Abo.
+  const subscription = subscriptionPart({ priceTier, paymentInterval, instanceStartDate });
+  if (subscription !== null) {
+    const first = await firstSubscription(created.id);
+    await updateSubscription(first.id, subscription);
+    return fetchCompany(created.id);
+  }
+  return withFirstSubscription(created);
+}
+
+/** Die Felder einer Organisations-Änderung, die am Abo stehen; `null`, wenn keins dabei ist. */
+function subscriptionPart(change: {
+  priceTier?: string | null;
+  paymentInterval?: PaymentInterval | null;
+  instanceStartDate?: string | null;
+}): SubscriptionChange | null {
+  const part: SubscriptionChange = {
+    ...(change.priceTier !== undefined ? { priceTier: change.priceTier } : {}),
+    ...(change.paymentInterval !== undefined ? { paymentInterval: change.paymentInterval } : {}),
+    ...(change.instanceStartDate !== undefined ? { startedAt: change.instanceStartDate } : {}),
+  };
+  return Object.keys(part).length === 0 ? null : part;
 }
 
 /* --- Funktionsschalter (Einstellungen → Funktionen) ---------------------- */
@@ -940,14 +1308,33 @@ export function setFeatureFlag(
 }
 
 /** Ändert NUR die mitgeschickten Felder — bewusst je Karte, nie die ganze Seite. */
-export function updateCompany(
+export async function updateCompany(
   id: string,
   change: CompanyChange,
 ): Promise<Company> {
-  return apiFetch<Company>(
-    `/api/companies/${encodeURIComponent(id)}`,
-    { method: 'PATCH', body: JSON.stringify(change) },
-  );
+  const { priceTier, paymentInterval, instanceStartDate, ...company } = change;
+  const subscription = subscriptionPart({ priceTier, paymentInterval, instanceStartDate });
+  const saveCompany = () =>
+    Object.keys(company).length === 0
+      ? Promise.resolve(null)
+      : apiFetch<CompanyResponse>(`/api/companies/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(company),
+        });
+  const saveSubscription = async () => {
+    if (subscription === null) return;
+    await updateSubscription((await firstSubscription(id)).id, subscription);
+  };
+  // Der Server prüft Rhythmus gegen Zahlungsart (monatlich nur per Lastschrift).
+  // Lastschrift zuerst setzen, alles andere erst nach dem Rhythmus — so ist jeder Zwischenstand gültig.
+  if (company.paymentMethod === 'direct_debit') {
+    await saveCompany();
+    await saveSubscription();
+  } else {
+    await saveSubscription();
+    await saveCompany();
+  }
+  return fetchCompany(id);
 }
 
 /**
@@ -969,14 +1356,14 @@ export interface IntakeLinkSend {
  * geht der Aufnahmelink automatisch hinaus, und die Oberflaeche sagt danach
  * EINMAL, ob er ankam. `null` heisst: bei diesem Wechsel war nichts zu tun.
  */
-export function changeCompanyStatus(
+export async function changeCompanyStatus(
   id: string,
   status: CompanyStatus,
 ): Promise<Company & { intakeLink: IntakeLinkSend | null }> {
-  return apiFetch<Company & { intakeLink: IntakeLinkSend | null }>(
-    `/api/companies/${encodeURIComponent(id)}/status`,
-    { method: 'POST', body: JSON.stringify({ status }) },
-  );
+  // UI 2.0: der Status ist die Phase des Abos; ohne App-Auswahl das erste Abo.
+  const first = await firstSubscription(id);
+  const changed = await updateSubscription(first.id, { phase: status });
+  return { ...(await fetchCompany(id)), intakeLink: changed.intakeLink };
 }
 
 /** Ebenfalls eigener Endpunkt: der Datensatz wird ersetzt, nicht ergänzt. */
@@ -984,10 +1371,10 @@ export function changeContactPerson(
   id: string,
   data: ContactPersonChange,
 ): Promise<Company> {
-  return apiFetch<Company>(
+  return apiFetch<CompanyResponse>(
     `/api/companies/${encodeURIComponent(id)}/contact-person`,
     { method: 'POST', body: JSON.stringify(data) },
-  );
+  ).then(withFirstSubscription);
 }
 
 export function fetchHistory(
@@ -1095,14 +1482,39 @@ export interface PaymentDetailsChange {
   customAmount?: number;
 }
 
-export function fetchPaymentDetails(
+/** Was der Server an der Organisation liefert: der abweichende Betrag steht am Abo. */
+type CompanyPaymentDetails = Omit<PaymentDetails, 'customAmount'>;
+
+function revealCompanyPaymentDetails(
   id: string,
   evidence?: SecondFactorEvidence,
-): Promise<PaymentDetails> {
-  return apiFetch<PaymentDetails>(
+): Promise<CompanyPaymentDetails> {
+  return apiFetch<CompanyPaymentDetails>(
     `/api/companies/${encodeURIComponent(id)}/payment-details/reveal`,
     { method: 'POST', body: JSON.stringify(evidence ?? {}) },
   );
+}
+
+/** UI 2.0: der abweichende Betrag des ersten Abos (hinter dem zweiten Faktor). */
+async function firstSubscriptionAmount(
+  companyId: string,
+  evidence?: SecondFactorEvidence,
+): Promise<string | null> {
+  const [first] = await fetchSubscriptions(companyId);
+  if (!first?.customAmountSet) return null;
+  const amount = await apiFetch<{ customAmount: string | null }>(
+    `/api/subscriptions/${encodeURIComponent(first.id)}/payment-details/reveal`,
+    { method: 'POST', body: JSON.stringify(evidence ?? {}) },
+  );
+  return amount.customAmount;
+}
+
+export async function fetchPaymentDetails(
+  id: string,
+  evidence?: SecondFactorEvidence,
+): Promise<PaymentDetails> {
+  const details = await revealCompanyPaymentDetails(id, evidence);
+  return { ...details, customAmount: await firstSubscriptionAmount(id, evidence) };
 }
 
 /**
@@ -1243,15 +1655,29 @@ export function discardInstanceCreation(
   );
 }
 
-export function setPaymentDetails(
+export async function setPaymentDetails(
   id: string,
   data: PaymentDetailsChange,
   evidence?: SecondFactorEvidence,
 ): Promise<PaymentDetails> {
-  return apiFetch<PaymentDetails>(
-    `/api/companies/${encodeURIComponent(id)}/payment-details`,
-    { method: 'PATCH', body: JSON.stringify({ ...data, ...(evidence ?? {}) }) },
+  const { customAmount, ...company } = data;
+  const details =
+    Object.keys(company).length === 0
+      ? await revealCompanyPaymentDetails(id, evidence)
+      : await apiFetch<CompanyPaymentDetails>(
+          `/api/companies/${encodeURIComponent(id)}/payment-details`,
+          { method: 'PATCH', body: JSON.stringify({ ...company, ...(evidence ?? {}) }) },
+        );
+  if (customAmount === undefined) {
+    return { ...details, customAmount: await firstSubscriptionAmount(id, evidence) };
+  }
+  // UI 2.0: Der abweichende Betrag gehört zum Abo; ohne App-Auswahl zum ersten.
+  const first = await firstSubscription(id);
+  await apiFetch<Subscription>(
+    `/api/subscriptions/${encodeURIComponent(first.id)}/payment-details`,
+    { method: 'PATCH', body: JSON.stringify({ customAmount, ...(evidence ?? {}) }) },
   );
+  return { ...details, customAmount: customAmount.toFixed(2) };
 }
 
 /** Was die Löschung tatsächlich angefasst hat — für die Rückmeldung. */
@@ -1341,7 +1767,7 @@ export function deleteCompany(
 // ---------------------------------------------------------------------------
 
 /** Die vier Zustände einer Instanz, wortgleich mit dem Prisma-Enum. */
-export type InstanceStatus = 'provisioning' | 'active' | 'stopped' | 'archived';
+export type InstanceStatus = 'provisioning' | 'active' | 'stopped' | 'paused' | 'archived';
 
 export interface InstanceMetricsPoint {
   current: number;
@@ -1351,9 +1777,11 @@ export interface InstanceMetricsPoint {
 
 export interface InstanceMetrics {
   activePersons: InstanceMetricsPoint;
-  circles: InstanceMetricsPoint;
-  lastEntryAt: string | null;
   lastLoginAt: string | null;
+  /** App-Kennzahlen: Deklaration (Titel, Typ) und Werte je Schlüssel; Daten als `YYYY-MM-DD`. */
+  declaration: { key: string; title: string; type: 'count' | 'number' | 'percent' | 'date' | 'text' }[];
+  values: Record<string, number | string>;
+  valuesBeforeThreeWeeks: Record<string, number>;
   /** Tag der letzten ERFOLGREICHEN Abfrage, nicht des letzten Versuchs. */
   lastSuccessfulQueryAt: string | null;
   /** 0 = die letzte Abfrage war erfolgreich. */
@@ -1373,13 +1801,15 @@ export interface InstanceBackup {
 
 export interface InstanceDetail {
   id: string;
-  companyId: string;
+  subscriptionId: string;
   subdomain: string;
   status: InstanceStatus;
   appVersion: string | null;
   /** Technischer Zeitstempel (ISO) — daraus wird die Laufzeit gerechnet. */
   createdAt: string;
   archivedAt: string | null;
+  /** Tag der Löschung (`YYYY-MM-DD`); gesetzt = nur noch Eckdatensatz. */
+  deletedAt?: string | null;
   /**
    * Klartext-Zwischenstand ODER Fehlschlag.
    *
@@ -1597,6 +2027,8 @@ export interface InvoiceLine {
   /** Preisstufe, aus der der Posten stammt (Preisvorschlag), sonst `null`. */
   priceTierKey?: string | null;
   priceTierLabel?: string | null;
+  /** App des Abos, das der Posten berechnet; `null` bei freien Posten. */
+  appId?: string | null;
 }
 
 export interface Invoice {
@@ -1673,6 +2105,8 @@ export interface InvoiceLineInput {
   unit?: string;
   /** Preisstufe des Postens (aus dem Vorschlag); das Etikett setzt der Server. */
   priceTierKey?: string;
+  /** App des Abos, dessen Preisliste die Stufe gehört; ohne Angabe gilt das einzige Abo. */
+  appId?: string;
 }
 
 export interface InvoiceDraft {
@@ -1737,6 +2171,7 @@ export interface PriceSuggestion {
     tierKey: string | null;
     tier: PriceTier | null;
     paymentInterval: PaymentInterval | null;
+    appId?: string;
   };
 }
 
@@ -2612,8 +3047,13 @@ export interface PriceList {
   updatedAt: string | null;
 }
 
-export function fetchPrices(): Promise<PriceList> {
-  return apiFetch<PriceList>('/api/settings/prices');
+/** Ohne `appSlug` die Preisliste der Standard-App, sonst die der genannten App. */
+function pricesPath(appSlug?: string): string {
+  return appSlug ? `/api/settings/prices?app=${encodeURIComponent(appSlug)}` : '/api/settings/prices';
+}
+
+export function fetchPrices(appSlug?: string): Promise<PriceList> {
+  return apiFetch<PriceList>(pricesPath(appSlug));
 }
 
 /**
@@ -2624,8 +3064,9 @@ export function fetchPrices(): Promise<PriceList> {
 export function savePrices(
   list: Omit<PriceList, 'updatedAt'>,
   evidence?: SecondFactorEvidence,
+  appSlug?: string,
 ): Promise<PriceList> {
-  return apiFetch<PriceList>('/api/settings/prices', {
+  return apiFetch<PriceList>(pricesPath(appSlug), {
     method: 'PUT',
     body: JSON.stringify({
       taxRatePercent: list.taxRatePercent,

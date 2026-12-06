@@ -15,7 +15,6 @@ import {
   cleanUp,
   cleanUpConsents,
   disconnect,
-  sendDouble,
 } from '../test-support/company-provisioning';
 import { ConsentService } from './consent.service';
 import { MarketingApproval } from './consent.gate';
@@ -53,7 +52,7 @@ const mailMock = {
 
 const audit = new AuditService(prisma);
 const consents = new ConsentService(prisma, audit, mailMock, config);
-const companies = new CompanyService(prisma, audit, sendDouble());
+const companies = new CompanyService(prisma, audit);
 
 /** Organisation mit bestätigter Einwilligung und einer versendeten Mail. */
 async function provisioning(label: string) {
@@ -82,6 +81,7 @@ async function provisioning(label: string) {
       channel: 'marketing',
       subject: 'Neues aus Beispielprodukt',
       contentSnapshot: `Hallo Anna Berg,\n\nHier steht ihr Name.`,
+      contentSnapshotHtml: '<p>Hallo Anna Berg</p>',
       deliveryStatus: 'sent',
       sentAt: new Date(),
       lastAttemptAt: new Date(),
@@ -121,8 +121,27 @@ describe('Kontaktdaten löschen räumt den Mailbereich mit', () => {
     // Tatsache des Versands nicht.
     expect(row.recipientAddress).toBe(ADDRESS_AFTER_DELETION);
     expect(row.contentSnapshot).not.toContain('Anna Berg');
+    expect(row.contentSnapshotHtml).toBeNull();
+    // Der Blind-Index zeigt nicht mehr auf die alte Adresse.
+    expect(row.recipientIdx).not.toBe(mailRecipientIndex(caseName.email));
     expect(row.deliveryStatus).toBe('sent');
     expect(row.consentId).toBeNull();
+  });
+
+  it('räumt auch Kontoinhaber, BIC und die Angaben zum SEPA-Mandat', async () => {
+    const company = await createCompany(PREFIX, {
+      accountHolder: 'Anna Berg',
+      bic: 'GENODEF1XXX',
+      sepaMandateText: 'Mandat von Anna Berg',
+      sepaMandateIp: '203.0.113.9',
+      sepaMandateDate: new Date('2026-05-01'),
+      sepaMandateGrantedAt: new Date(),
+    });
+    await companies.contactDataDelete(company.id, company.name, ACTOR, SOURCE);
+    const row = await prisma.company.findUniqueOrThrow({ where: { id: company.id } });
+    expect([row.accountHolder, row.bic, row.sepaMandateText, row.sepaMandateIp, row.sepaMandateDate, row.sepaMandateGrantedAt]).toEqual([
+      null, null, null, null, null, null,
+    ]);
   });
 
   it('löscht eine bestätigte Einwilligung vollständig', async () => {

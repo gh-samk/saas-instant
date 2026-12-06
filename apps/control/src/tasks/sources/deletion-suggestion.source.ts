@@ -1,5 +1,6 @@
 import { dateStringFromDate, toDate } from '@saas-instant/shared';
 import { datePlusMonths } from '../../common/calendar';
+import { derivedStatus, lastChange } from '../../subscriptions/subscription.status';
 import { urgencyFrom } from '../urgency';
 import type {
   Task,
@@ -20,7 +21,7 @@ export const RETENTION_MONTHS = 24;
  * Endpunkt, der die Löschung ausführen würde — eine automatische Frist darf
  * niemals unmittelbar Daten entfernen.
  *
- * „Ohne Abschluss" heißt: der Status steht immer noch auf `inquiry`. Wer je
+ * „Ohne Abschluss" heißt: der abgeleitete Status steht immer noch auf `inquiry`. Wer je
  * eine Demo bekommen oder einen Piloten beschlossen hat, fällt nicht hierunter.
  */
 export const deletionSuggestion: TaskSource = {
@@ -29,13 +30,10 @@ export const deletionSuggestion: TaskSource = {
   async collect(context: TasksContext): Promise<SourceResult> {
     const limitDay = datePlusMonths(context.todayDay, -RETENTION_MONTHS);
     const limit = toDate(limitDay);
+    // Abgeleiteter Status `inquiry`: kein Abo jenseits der Anfrage, und keine Phase jünger als die Frist.
     const where = {
-      status: 'inquiry' as const,
+      subscriptions: { none: { OR: [{ phase: { not: 'inquiry' as const } }, { lastPhaseChangeAt: { gt: limit } }] } },
       createdAt: { lt: limit },
-      OR: [
-        { lastStatusChangeAt: null },
-        { lastStatusChangeAt: { lte: limit } },
-      ],
       noteEntries: { none: { date: { gt: limit } } },
     };
 
@@ -46,9 +44,8 @@ export const deletionSuggestion: TaskSource = {
       select: {
         id: true,
         name: true,
-        status: true,
+        subscriptions: { select: { phase: true, lastPhaseChangeAt: true } },
         createdAt: true,
-        lastStatusChangeAt: true,
         noteEntries: {
           select: { date: true },
           orderBy: { date: 'desc' },
@@ -69,9 +66,9 @@ export const deletionSuggestion: TaskSource = {
             ),
           ),
         ),
-        row.lastStatusChangeAt === null
+        lastChange(row.subscriptions) === null
           ? null
-          : dateStringFromDate(row.lastStatusChangeAt),
+          : dateStringFromDate(lastChange(row.subscriptions) as Date),
         row.noteEntries[0]
           ? dateStringFromDate(row.noteEntries[0].date)
           : null,
@@ -92,7 +89,7 @@ export const deletionSuggestion: TaskSource = {
           label: 'Löschung prüfen',
           target: `/companies/${row.id}`,
         },
-        company: { id: row.id, name: row.name, status: row.status },
+        company: { id: row.id, name: row.name, status: derivedStatus(row.subscriptions) },
       };
     });
     return { tasks, total };

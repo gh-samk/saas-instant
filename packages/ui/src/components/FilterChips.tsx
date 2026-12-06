@@ -51,7 +51,8 @@ export function FilterChips<T extends string>({
             type="button"
             aria-pressed={selected}
             onClick={() => onSelect(chip.value)}
-            className={`min-h-11 rounded-lg px-3 py-1.5 text-sm sm:min-h-0 font-semibold transition-colors ${
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })}
+            className={`min-h-11 rounded-lg px-3 py-1.5 text-sm lg:min-h-0 font-semibold transition-colors ${
               selected
                 ? 'bg-flaeche text-text shadow-segment'
                 : 'text-leise hover:text-text'

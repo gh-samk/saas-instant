@@ -8,7 +8,7 @@ sie Coolify bedient, um Kundeninstanzen anzulegen.
 Die Anbindung spricht Coolify über die HTTP-API an und kennt nur diese Aufrufe:
 Anwendungen und Version lesen, Anwendung anlegen, Umgebungsvariablen setzen,
 Domäne setzen, ausrollen, Deployment abfragen, Anwendung stoppen. Genau **ein**
-Aufruf löscht: `DELETE /applications/{uuid}` samt Volumes, 90 Tage nach der
+Aufruf löscht: `DELETE /applications/{uuid}` samt Volumes, 14 Tage nach der
 Archivierung einer Instanz (Regel R1/R4, siehe [security-model.md](security-model.md)).
 Die Pfade stammen aus `reference/provision-tenant.py`, dem Referenzskript für den
 Ablauf. Die automatischen Tests laufen gegen eine Attrappe von Coolify. **Das
@@ -84,9 +84,8 @@ nichts zu tun.
 | `CONTROL_COOLIFY_PROJECT_UUID` | Projekt, in dem Instanzen entstehen (keine Vorgabe) |
 | `CONTROL_COOLIFY_SERVER_UUID` | Server der Instanzen (keine Vorgabe) |
 | `CONTROL_COOLIFY_DEPLOY_KEY_UUID` | Deploy-Key des Compose-Repositories (keine Vorgabe) |
-| `CONTROL_COOLIFY_REPO` | Git-Adresse der Instanz-Compose, alternativ `provisioning.repository` im Manifest |
-| `CONTROL_COOLIFY_COMPOSE` | Pfad der Compose-Datei, alternativ `provisioning.composePath` |
-| `CONTROL_COOLIFY_BRANCH` | Branch, Vorgabe `main` |
+| (Manifest) `provisioning.repository`, `provisioning.composePath` | Git-Adresse und Compose-Pfad der Instanz-Compose, **je App**; es gibt keine Umgebungsvariable und keinen Rückfall auf eine andere App. Fehlt das Repository, scheitert der Aufbau mit Meldung. |
+| `CONTROL_COOLIFY_BRANCH` | Branch, Vorgabe `main`, für alle Apps |
 | `CONTROL_COOLIFY_UMGEBUNG` | Coolify-Umgebung, üblicherweise `production` |
 | `CONTROL_INSTANCE_BASE_DOMAIN` | Basisdomäne der Instanzen, alternativ `provisioning.instanceDomainBase` |
 | `CONTROL_INSTANCE_PREFIX` | Präfix der Coolify-Anwendungen: `<präfix>-<subdomain>` |
@@ -110,7 +109,7 @@ hat, und ein Widerruf träfe immer beide.
   Anwendungen. Die Verwaltung ist darauf eingerichtet (siehe unten, „Das Token
   sieht die Compose-Datei nicht“).
 - **Das Token braucht das Löschrecht**, weil die Verwaltung archivierte Instanzen
-  nach 90 Tagen löscht. Fehlt es, schlägt die Löschung mit 403 fehl: Die
+  nach 14 Tagen löscht. Fehlt es, schlägt die Löschung mit 403 fehl: Die
   Instanz bleibt stehen, es entsteht die Aufgabe „Löschung fehlgeschlagen“, und
   es geht nichts verloren. **Bestandsinstallationen:** das Token in Coolify um
   das Löschrecht erweitern (oder ein neues ausstellen und `CONTROL_COOLIFY_TOKEN`
@@ -251,7 +250,7 @@ nicht. Dagegen helfen die Pflicht-Vorschau (zeigt Subdomain, Datenbankname,
 Umgebungsvariablen und Kennzahlen-Token **bevor** etwas passiert und gilt
 15 Minuten) und die sichtbare Fehlerführung. Wer das Risiko klein halten will,
 legt beim ersten Mal bewusst eine Wegwerf-Instanz an und archiviert sie danach.
-Archivieren heißt stoppen und Status setzen; gelöscht wird erst 90 Tage später,
+Archivieren heißt stoppen und Status setzen; gelöscht wird erst 14 Tage später,
 automatisch. Bis dahin kostet es einen belegten Namen im Register, und es ist der
 einzige Weg, den ganzen Pfad zu sehen, ohne einen echten Kunden zu benutzen.
 
@@ -279,7 +278,7 @@ Health-Check danach.
 
 ## 7. Prüfliste
 
-- [ ] Eigenes Token ohne `root` und ohne `read:sensitive`, mit Löschrecht (automatische Löschung nach 90 Tagen)
+- [ ] Eigenes Token ohne `root` und ohne `read:sensitive`, mit Löschrecht (automatische Löschung nach 14 Tagen)
 - [ ] Alle `:?`-Variablen der Verwaltung vor dem ersten Ausrollen überschrieben
 - [ ] `CONTROL_CONFIG_KEY` getrennt vom Datenbank-Dump gesichert
 - [ ] `CONTROL_COOLIFY_API_URL` aus dem Container erreichbar

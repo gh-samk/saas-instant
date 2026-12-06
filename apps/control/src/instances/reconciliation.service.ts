@@ -70,8 +70,7 @@ export class ReconciliationService {
     actor: string;
     userId: string | null;
   }): Promise<ReconciliationResult> {
-    const contract = this.instanceContract.contract();
-    const prefix = `${contract.instancePrefix}-`;
+    const prefixes = this.instanceContract.instancePrefixes().map((p) => `${p}-`);
     const own = new Set(this.instanceContract.ownApplications());
     const todayDay = today();
 
@@ -99,10 +98,11 @@ export class ReconciliationService {
     }
 
     const instances = await this.prisma.instance.findMany({
-      where: { status: { in: ['provisioning', 'active', 'stopped'] } },
+      // `paused`: pausierte Instanzen sind bekannt (gestoppt beim Anbieter, Daten bleiben), nicht verwaist.
+      where: { status: { in: ['provisioning', 'active', 'paused', 'stopped'] } },
       select: {
         id: true,
-        companyId: true,
+        subscription: { select: { companyId: true, app: { select: { slug: true } } } },
         subdomain: true,
         status: true,
         provider: true,
@@ -114,7 +114,10 @@ export class ReconciliationService {
     const assigned = new Set<string>();
 
     for (const instance of instances) {
-      const fqdn = instanceHost(contract, instance.subdomain);
+      const fqdn = instanceHost(
+        this.instanceContract.contract(instance.subscription.app.slug),
+        instance.subdomain,
+      );
       const theirs = byProvider.get(instance.provider) ?? [];
       const found =
         (instance.providerRef !== null
@@ -128,7 +131,7 @@ export class ReconciliationService {
         if (instance.status === 'provisioning') continue;
         deviations.push({
           instanceId: instance.id,
-          companyId: instance.companyId,
+          companyId: instance.subscription.companyId,
           kind: 'without_provider_application',
           crmStatus: instance.status,
           providerStatus: null,
@@ -142,7 +145,7 @@ export class ReconciliationService {
       if (runningThere !== shouldRun) {
         deviations.push({
           instanceId: instance.id,
-          companyId: instance.companyId,
+          companyId: instance.subscription.companyId,
           kind: 'statusunterschied',
           crmStatus: instance.status,
           providerStatus: found.status,
@@ -173,7 +176,7 @@ export class ReconciliationService {
     // Anwendung existiert in Coolify aber bis zur Löschung (90 Tage) weiter und
     // ist nicht verwaist. Nach der Löschung gibt es sie nicht mehr.
     const archived = await this.prisma.instance.findMany({
-      where: { status: 'archived' },
+      where: { status: 'archived', deletedAt: null },
       select: { subdomain: true },
     });
     const knownSubdomains = new Set(
@@ -181,12 +184,12 @@ export class ReconciliationService {
     );
     const candidates = applications
       .filter((a) => !assigned.has(a.ref))
-      .filter((a) => a.name.startsWith(prefix));
+      .filter((a) => prefixes.some((p) => a.name.startsWith(p)));
     const hidden = candidates.filter((a) => own.has(a.name)).length;
     const orphaned: OrphanedApplication[] = candidates
       .filter((a) => !own.has(a.name))
       .map((a) => ({
-        subdomain: a.name.slice(prefix.length),
+        subdomain: a.name.slice((prefixes.find((p) => a.name.startsWith(p)) ?? '').length),
         providerUrl: a.domains[0] ? `https://${a.domains[0]}` : null,
         detectedAt: todayDay,
       }))

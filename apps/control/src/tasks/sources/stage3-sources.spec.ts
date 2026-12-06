@@ -8,7 +8,11 @@ import { companyNameMismatch } from './company-name-mismatch.source';
 import { NO_ENTRY_DAYS } from '../../instances/instance.rules';
 
 const Today = '2026-08-31';
-const Company = { id: 'o1', name: 'Musterverein Ostend e. V.', status: 'paying' };
+const Company = {
+  id: 'o1',
+  name: 'Musterverein Ostend e. V.',
+  subscriptions: [{ phase: 'paying' }],
+};
 
 function contextWith(prisma: unknown): TasksContext {
   return {
@@ -19,7 +23,7 @@ function contextWith(prisma: unknown): TasksContext {
     limit: 25,
     // Keine dieser fuenf Quellen liest die Preistafel; sie steht hier, weil
     // der Kontext sie verlangt.
-    priceTable: PRICE_PRESETS,
+    priceTables: new Map([['app-1', PRICE_PRESETS]]),
     outbox: [],
   };
 }
@@ -35,7 +39,7 @@ describe('backup_ausgeblieben — die Stille ist das Signal', () => {
     id: 'i1',
     subdomain: 'musterverein',
     createdAt: day('2026-01-01'),
-    company: Company,
+    subscription: { company: Company },
     backups,
   });
 
@@ -109,7 +113,7 @@ describe('metrics_query_failed', () => {
           {
             id: 'i1',
             subdomain: 'musterverein',
-            company: Company,
+            subscription: { company: Company },
             metrics: [{ date: day('2026-08-28') }],
           },
         ]),
@@ -131,7 +135,7 @@ describe('metrics_query_failed', () => {
           {
             id: 'i1',
             subdomain: 'neu',
-            company: Company,
+            subscription: { company: Company },
             metrics: [],
           },
         ]),
@@ -149,8 +153,8 @@ describe('kein_eintrag_lange — die geschäftlich wichtigste Zeile', () => {
   const instanceWith = (lastEntry: Date | null) => ({
     id: 'i1',
     subdomain: 'musterverein',
-    company: Company,
-    metrics: lastEntry === null ? [] : [{ lastEntryAt: lastEntry }],
+    subscription: { company: Company, app: { slug: 'soziolog' } },
+    metrics: lastEntry === null ? [] : [{ values: { last_entry_at: lastEntry.toISOString().slice(0, 10) } }],
   });
 
   it('meldet eine Instanz, in der seit 45 Tagen nichts protokolliert wurde', async () => {
@@ -181,6 +185,17 @@ describe('kein_eintrag_lange — die geschäftlich wichtigste Zeile', () => {
     expect(tasks[0].dueAt <= Today).toBe(true);
   });
 
+  it('meldet nichts für eine App, die last_entry_at nicht (mehr) deklariert', async () => {
+    const prisma = {
+      instance: { findMany: jest.fn().mockResolvedValue([instanceWith(day('2026-06-01'))]) },
+    };
+    const context = {
+      ...contextWith(prisma),
+      declaresMetric: (slug: string, key: string) => slug === 'andere' && key === 'last_entry_at',
+    };
+    expect((await noEntryForLong.collect(context)).tasks).toEqual([]);
+  });
+
   it('meldet nichts, solange die Instanz benutzt wird', async () => {
     const prisma = {
       instance: { findMany: jest.fn().mockResolvedValue([instanceWith(day('2026-08-25'))]) },
@@ -202,8 +217,8 @@ describe('kein_eintrag_lange — die geschäftlich wichtigste Zeile', () => {
     const many = Array.from({ length: 30 }, (_unused, nr) => ({
       id: `i${nr}`,
       subdomain: `verein-${nr}`,
-      company: { ...Company, id: `o${nr}` },
-      metrics: [{ lastEntryAt: day('2026-06-01') }],
+      subscription: { company: { ...Company, id: `o${nr}` }, app: { slug: 'soziolog' } },
+      metrics: [{ values: { last_entry_at: '2026-06-01' } }],
     }));
     const prisma = { instance: { findMany: jest.fn().mockResolvedValue(many) } };
 
@@ -298,7 +313,7 @@ describe('reconciliation_deviation', () => {
 describe('organisationsname_abweichung — gemessen IN DER INSTANZ ([W3])', () => {
   const instanceWith = (matches: boolean | null, name = 'Musterverein Ostend e. V.') => ({
     subdomain: 'musterverein',
-    company: { id: 'o1', name, status: 'paying' },
+    subscription: { company: { id: 'o1', name, subscriptions: [{ phase: 'paying' }] } },
     metrics:
       matches === null
         ? []
@@ -339,7 +354,7 @@ describe('organisationsname_abweichung — gemessen IN DER INSTANZ ([W3])', () =
           instanceWith(null),
           {
             subdomain: 'alt',
-            company: { id: 'o2', name: 'Alt e. V.', status: 'paying' },
+            subscription: { company: { id: 'o2', name: 'Alt e. V.', subscriptions: [{ phase: 'paying' }] } },
             metrics: [{ date: day('2026-08-30'), companyNameMatches: null }],
           },
         ]),
@@ -358,7 +373,7 @@ describe('organisationsname_abweichung — gemessen IN DER INSTANZ ([W3])', () =
         findMany: jest.fn().mockResolvedValue([
           {
             subdomain: 'kurz',
-            company: { id: 'o1', name: 'Wohnprojekt Grünzug', status: 'paying' },
+            subscription: { company: { id: 'o1', name: 'Wohnprojekt Grünzug', subscriptions: [{ phase: 'paying' }] } },
             metrics: [{ date: day('2026-08-30'), companyNameMatches: true }],
           },
         ]),

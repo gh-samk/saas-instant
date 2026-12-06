@@ -131,10 +131,11 @@ describe('PricingConfigService', () => {
     expect(configWith().tier(null)).toBeNull();
   });
 
-  it('liest keine Umgebungsvariable: Preise kommen aus dem App-Manifest', () => {
-    process.env['CONTROL_PRICE_TABLE'] = JSON.stringify({ tiers: [] });
+  it('bricht den Start ab, wenn CONTROL_PRICE_TABLE gesetzt ist, ohne den Wert zu nennen', () => {
+    process.env['CONTROL_PRICE_TABLE'] = 'geheimer-wert';
     try {
-      expect(configWith().read()).toBe(PRICE_PRESETS);
+      expect(() => configWith().onModuleInit()).toThrow(/CONTROL_PRICE_TABLE wird seit 2\.0 nicht mehr unterstützt/);
+      expect(() => configWith().onModuleInit()).not.toThrow(/geheimer-wert/);
     } finally {
       delete process.env['CONTROL_PRICE_TABLE'];
     }

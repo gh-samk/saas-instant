@@ -70,10 +70,10 @@ export class CoolifyHttpClient implements CoolifyClient {
       server_uuid: this.coolifyConfig.serverUuid,
       environment_name: this.coolifyConfig.environmentName,
       private_key_uuid: this.coolifyConfig.deployKeyUuid,
-      git_repository: this.coolifyConfig.repository,
+      git_repository: data.source.repository,
       git_branch: this.coolifyConfig.branch,
       build_pack: 'dockercompose',
-      docker_compose_location: this.coolifyConfig.composePath,
+      docker_compose_location: data.source.composePath,
       name: data.name,
       // Erst Umgebung und Domäne setzen, dann ausrollen — sonst startet die
       // Anwendung einmal ohne Geheimnisse und ohne TLS.
@@ -148,6 +148,11 @@ export class CoolifyHttpClient implements CoolifyClient {
     // erlaubte Schreiboperation gegen eine Kundeninstanz — waere damit still
     // gescheitert. Gemessen am laufenden Server.
     await this.call('POST', `/applications/${uuid}/stop`, {});
+  }
+
+  async startApplication(uuid: string): Promise<void> {
+    // Startet die gestoppten Container mit dem vorhandenen Datenvolumen (kein neues Deployment, kein Löschen).
+    await this.call('POST', `/applications/${encodeURIComponent(uuid)}/start`, {});
   }
 
   async deleteApplication(uuid: string, deleteVolumes: boolean): Promise<void> {

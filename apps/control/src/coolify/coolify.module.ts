@@ -26,7 +26,7 @@ import { COOLIFY_CLIENT, type CoolifyClient } from './coolify.types';
       provide: COOLIFY_CLIENT,
       inject: [ConfigService, { token: ManifestService, optional: true }],
       useFactory: (config: ConfigService, manifest?: ManifestService): CoolifyClient => {
-        const coolifyConfig = new CoolifyConfigService(config, manifest).read();
+        const coolifyConfig = new CoolifyConfigService(config).read();
         return coolifyConfig === null
           ? new CoolifyNotConfiguredClient()
           : new CoolifyHttpClient(coolifyConfig);

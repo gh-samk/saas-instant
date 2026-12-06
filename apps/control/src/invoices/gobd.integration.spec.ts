@@ -241,6 +241,13 @@ describe('Datenbank-Trigger: Entwurf und AuditLog', () => {
     expect(await prisma.auditLog.count({ where: { id: entry.id } })).toBe(1);
   });
 
+  it('AuditLog: auch ueber den Prisma-Client (deleteMany/updateMany) wird abgelehnt', async () => {
+    const before = await prisma.auditLog.count();
+    await expect(prisma.auditLog.deleteMany({})).rejects.toThrow(/append-only/);
+    await expect(prisma.auditLog.updateMany({ data: { actor: 'x' } })).rejects.toThrow(/append-only/);
+    expect(await prisma.auditLog.count()).toBe(before);
+  });
+
   it('jeder legitime Schreibpfad nach dem Festschreiben passt zu den Triggern', async () => {
     // Vergangenes Jahr, damit ein Zahlungsdatum zwischen Rechnungsdatum und heute liegen kann.
     const created = await draft('pfade', 2024);
@@ -337,7 +344,7 @@ describe('Integritaetspruefung', () => {
       now: new Date(),
       since: '2026-01-01',
       limit: 25,
-      priceTable: PRICE_PRESETS,
+      priceTables: new Map([['app-1', PRICE_PRESETS]]),
       outbox: [],
     });
     const mine = tasks.tasks.find((t) => t.company?.id === bad.companyId);

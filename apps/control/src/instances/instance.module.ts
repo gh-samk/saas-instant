@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { CompanyModule } from '../companies/company.module';
+import { SubscriptionModule } from '../subscriptions/subscription.module';
 import { MailModule } from '../mail/mail.module';
 import { PurgeService } from './purge.service';
 import { ReconciliationService } from './reconciliation.service';
@@ -43,7 +44,7 @@ import { SETUP_STATUS_FETCH, getSetupStatusViaHttp } from './setup-status';
 @Module({
   // `MailModule` für den Versand des Einrichtungslinks. Es ist nicht global,
   // also steht es hier — an der Stelle, an der die Abhängigkeit besteht.
-  imports: [AuthModule, MailModule, BackupSettingsModule, CompanyModule],
+  imports: [AuthModule, MailModule, BackupSettingsModule, CompanyModule, SubscriptionModule],
   controllers: [
     InstanceController,
     InstancesController,
@@ -77,6 +78,6 @@ import { SETUP_STATUS_FETCH, getSetupStatusViaHttp } from './setup-status';
     // Die vierte: die öffentliche Einrichtungsauskunft der Instanz.
     { provide: SETUP_STATUS_FETCH, useValue: getSetupStatusViaHttp },
   ],
-  exports: [InstanceService, ReconciliationService, MetricsFetchService],
+  exports: [InstanceService, ReconciliationService, MetricsFetchService, InvitationSendService],
 })
 export class InstanceModule {}

@@ -282,7 +282,7 @@ describe('Anmeldung über das Portal (Modus portal)', () => {
       // Ein unbekannter Abmeldelink erreicht den Handler (404-Seite), die Bestätigung bleibt gesperrt.
       expect((await call('GET', '/api/consent/unsubscribe/gibt-es-nicht', jar)).status).toBe(404);
       expect((await call('POST', '/api/consent/confirmation/gibt-es-nicht', jar)).status).toBe(423);
-      expect((await call('POST', '/api/public/inquiry', jar, {})).status).toBe(423);
+      expect((await call('POST', '/api/public/apps/demo-software/inquiry', jar, {})).status).toBe(423);
     } finally {
       await vault.unlock(TEST_VAULT_PASSPHRASE, { userId: null, actor: 'test' }, 'test');
     }

@@ -19,8 +19,11 @@ import { NoAccessPage } from './pages/NoAccessPage';
 import { StepUpDonePage } from './pages/StepUpDonePage';
 import { DashboardPage } from './pages/DashboardPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { AppDetailPage } from './pages/AppDetailPage';
 import { ConsentsPage } from './pages/ConsentsPage';
 import { InstancesPage } from './pages/InstancesPage';
+import { MailLogPage } from './pages/MailLogPage';
+import { RegistrationReviewPage } from './pages/RegistrationReviewPage';
 import { FirstSetupPage } from './pages/FirstSetupPage';
 import { NewPasswordPage } from './pages/NewPasswordPage';
 import { NewsletterBlockPage } from './pages/NewsletterBlockPage';
@@ -158,6 +161,10 @@ export default function App() {
               <Route path="/companies" element={<CompaniesPage />} />
               <Route path="/instances" element={<InstancesPage />} />
               <Route
+                path="/registrations/:subscriptionId"
+                element={<RegistrationReviewPage />}
+              />
+              <Route
                 path="/companies/:id"
                 element={<CompanyDetailPage />}
               />
@@ -199,6 +206,7 @@ export default function App() {
                 path="/broadcast/blocklist"
                 element={<NewsletterBlockPage />}
               />
+              <Route path="/broadcast/mail-log" element={<MailLogPage />} />
               <Route path="/broadcast/:id" element={<BroadcastTemplatePage />} />
               {/* DIE ALTEN ADRESSEN — sie leiten weiter statt zu verschwinden.
                   Beide standen in Lesezeichen und in der Fusszeile eigener
@@ -213,6 +221,7 @@ export default function App() {
                 element={<Navigate to="/broadcast/blocklist" replace />}
               />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/settings/apps/:slug" element={<AppDetailPage />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

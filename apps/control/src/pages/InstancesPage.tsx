@@ -9,11 +9,19 @@ import {
   Skeleton,
   Table,
 } from '@saas-instant/ui';
+import { AppIcon } from '../components/AppIcon';
 import { CardList, CardListItem, useWideList } from '../components/CardList';
 import { CompanyPicker } from '../components/CompanyPicker';
 import { useT } from '../i18n';
 import { errorText } from '../lib/api-client';
-import { fetchInstances, type InstanceListEntry, type InstanceStatus } from '../lib/api';
+import {
+  fetchAppSettings,
+  fetchInstances,
+  type AppSettings,
+  type DeletedFilter,
+  type InstanceListEntry,
+  type InstanceStatus,
+} from '../lib/api';
 import { tableText, tableRow } from '../lib/density';
 import { INSTANCE_STATUS } from '../lib/instance-status';
 import { formatDate } from '../utils/date';
@@ -56,6 +64,8 @@ function statusLabel(t: ReturnType<typeof useT>, status: InstanceStatus): string
       return t('instanzen.statusActive');
     case 'stopped':
       return t('instanzen.statusStopped');
+    case 'paused':
+      return t('instanzen.statusPaused');
     case 'archived':
       return t('instanzen.statusArchived');
     default:
@@ -96,6 +106,103 @@ function BackupCell({ entry }: { entry: InstanceListEntry }) {
 type Filter = 'all' | 'problems';
 
 /**
+ * Gelöschte Instanzen: nur noch Eckdaten, ohne Daten und ohne Aktionen
+ * (kein Link in die Organisation, keine Knöpfe).
+ */
+function DeletedInstances({
+  entries,
+  apps,
+  wide,
+}: {
+  entries: InstanceListEntry[];
+  apps: AppSettings[];
+  wide: boolean;
+}) {
+  const t = useT();
+  const appOf = (slug: string) => {
+    const found = apps.find((a) => a.slug === slug);
+    return { name: found?.name ?? slug, iconUrl: found?.iconUrl ?? null };
+  };
+  const day = (value: string | null) => (value === null ? t('instanzen.unknown') : formatDate(value));
+  const app = (slug: string) => {
+    const a = appOf(slug);
+    return (
+      <span className="inline-flex items-center gap-2">
+        <AppIcon name={a.name} iconUrl={a.iconUrl} size="sm" />
+        <span>{a.name}</span>
+      </span>
+    );
+  };
+  if (!wide) {
+    return (
+      <CardList label={t('instanzen.deletedFilterLabel')}>
+        {entries.map((i) => (
+          <CardListItem key={i.id}>
+            <div className="min-w-0 flex-1">
+              <span className="block break-words text-sm font-semibold text-text">
+                <BreakableHost text={hostFrom(i.url)} />
+              </span>
+              <span className={`block break-words ${tableText.compact.secondary}`}>{i.company.name}</span>
+              <div className="mt-1.5 text-sm text-text">{app(i.appSlug)}</div>
+              <dl className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-text ziffern-tabellarisch">
+                <div className="flex gap-1.5">
+                  <dt className="text-leise">{t('instanzen.columnCreated')}</dt>
+                  <dd>{formatDate(i.createdAt)}</dd>
+                </div>
+                <div className="flex gap-1.5">
+                  <dt className="text-leise">{t('instanzen.columnArchived')}</dt>
+                  <dd>{day(i.archivedAt)}</dd>
+                </div>
+                <div className="flex gap-1.5">
+                  <dt className="text-leise">{t('instanzen.columnDeleted')}</dt>
+                  <dd>{day(i.deletedAt)}</dd>
+                </div>
+              </dl>
+            </div>
+          </CardListItem>
+        ))}
+      </CardList>
+    );
+  }
+  return (
+    <Table
+      columns={[
+        t('instanzen.columnInstance'),
+        t('instanzen.columnApp'),
+        t('instanzen.columnCompany'),
+        t('instanzen.columnCreated'),
+        t('instanzen.columnArchived'),
+        t('instanzen.columnDeleted'),
+      ]}
+      variant="list"
+      minWidth="min-w-[860px]"
+      label={t('instanzen.deletedFilterLabel')}
+    >
+      {entries.map((i) => (
+        <tr key={i.id}>
+          <td className={`${tableRow.compact} min-w-0 break-words ${tableText.compact.primary}`}>
+            <BreakableHost text={hostFrom(i.url)} />
+          </td>
+          <td className={`${tableRow.compact} ${tableText.compact.secondary}`}>{app(i.appSlug)}</td>
+          <td className={`${tableRow.compact} min-w-0 break-words ${tableText.compact.primary}`}>
+            {i.company.name}
+          </td>
+          <td className={`${tableRow.compact} whitespace-nowrap ${tableText.compact.secondary}`}>
+            {formatDate(i.createdAt)}
+          </td>
+          <td className={`${tableRow.compact} whitespace-nowrap ${tableText.compact.secondary}`}>
+            {day(i.archivedAt)}
+          </td>
+          <td className={`${tableRow.compact} whitespace-nowrap ${tableText.compact.secondary}`}>
+            {day(i.deletedAt)}
+          </td>
+        </tr>
+      ))}
+    </Table>
+  );
+}
+
+/**
  * Die Betriebsübersicht aller Instanzen.
  *
  * Jede Zeile führt in den Reiter „Instanz" der jeweiligen Organisation; dort
@@ -114,25 +221,34 @@ export function InstancesPage() {
   const [list, setList] = useState<InstanceListEntry[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
+  const [deleted, setDeleted] = useState<DeletedFilter>('exclude');
+  // Name und Icon der Apps für die gelöschten Einträge; ohne sie bleibt der Kurzname.
+  const [apps, setApps] = useState<AppSettings[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoadError(null);
     setList(null);
     try {
-      setList(await fetchInstances());
+      setList(await fetchInstances(deleted));
     } catch (error) {
       setLoadError(errorText(error, t('instanzen.loadError')));
     }
-  }, [t]);
+  }, [t, deleted]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const problemCount = list?.filter((i) => i.backupMissing).length ?? 0;
-  const shown =
-    list === null ? [] : filter === 'problems' ? list.filter((i) => i.backupMissing) : list;
+  useEffect(() => {
+    // Beiwerk: schlägt es fehl, bleibt der App-Kurzname.
+    fetchAppSettings().then(setApps, () => undefined);
+  }, []);
+
+  const active = list?.filter((i) => !i.deletedAt) ?? [];
+  const gone = list?.filter((i) => !!i.deletedAt) ?? [];
+  const problemCount = active.filter((i) => i.backupMissing).length;
+  const shown = filter === 'problems' ? active.filter((i) => i.backupMissing) : active;
 
   return (
     <section aria-labelledby="instances-title" className="space-y-6">
@@ -145,6 +261,17 @@ export function InstancesPage() {
           {t('instanzen.add')}
         </Button>
       </div>
+
+      <FilterChips
+        label={t('instanzen.deletedFilterLabel')}
+        active={deleted}
+        onSelect={setDeleted}
+        chips={[
+          { value: 'exclude', label: t('instanzen.deletedActive') },
+          { value: 'only', label: t('instanzen.deletedOnly') },
+          { value: 'include', label: t('instanzen.deletedAll') },
+        ]}
+      />
 
       {loadError !== null ? (
         <Card className="p-6">
@@ -163,24 +290,30 @@ export function InstancesPage() {
         </div>
       ) : list.length === 0 ? (
         <Card>
-          <EmptyState
-            Icon={Server}
-            title={t('instanzen.emptyTitle')}
-            notice={t('instanzen.emptyHint')}
-          />
+          {deleted === 'exclude' ? (
+            <EmptyState
+              Icon={Server}
+              title={t('instanzen.emptyTitle')}
+              notice={t('instanzen.emptyHint')}
+            />
+          ) : (
+            <p className="p-6 text-sm text-leise">{t('instanzen.noDeleted')}</p>
+          )}
         </Card>
       ) : (
         <>
-          <FilterChips
-            label={t('instanzen.filterLabel')}
-            active={filter}
-            onSelect={setFilter}
-            chips={[
-              { value: 'all', label: t('instanzen.filterAll'), count: list.length },
-              { value: 'problems', label: t('instanzen.filterProblems'), count: problemCount },
-            ]}
-          />
-          {shown.length === 0 ? (
+          {active.length > 0 && (
+            <FilterChips
+              label={t('instanzen.filterLabel')}
+              active={filter}
+              onSelect={setFilter}
+              chips={[
+                { value: 'all', label: t('instanzen.filterAll'), count: active.length },
+                { value: 'problems', label: t('instanzen.filterProblems'), count: problemCount },
+              ]}
+            />
+          )}
+          {active.length === 0 ? null : shown.length === 0 ? (
             <Card>
               <p className="p-6 text-sm text-leise">{t('instanzen.noProblems')}</p>
             </Card>
@@ -308,6 +441,17 @@ export function InstancesPage() {
                 </CardListItem>
               ))}
             </CardList>
+          )}
+
+          {gone.length > 0 && (
+            <div className="space-y-2">
+              <h2 className="text-base font-semibold text-text">
+                {t('instanzen.deletedOnly')}{' '}
+                <span className="font-normal text-leise ziffern-tabellarisch">({gone.length})</span>
+              </h2>
+              <p className="text-sm text-leise">{t('instanzen.deletedHint')}</p>
+              <DeletedInstances entries={gone} apps={apps} wide={wide} />
+            </div>
           )}
         </>
       )}

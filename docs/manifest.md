@@ -33,6 +33,7 @@ Eine Verwaltung betreut **viele Apps** (z. B. SozioLog, Termind) und **alle Kund
 |---|---|---|
 | `name` | Text, nicht leer, **Pflicht** | Anzeigename der App (Mails, Rechnungen, Portal-Eintrag; `install.sh` liest ihn mit einer einfachen Heuristik aus der Datei). `install.sh --name "<Name>"` setzt ihn. |
 | `slug` | Text, `a-z`, `0-9`, Bindestriche (nicht am Rand, nicht doppelt), **Pflicht** | Kurzname für Bezeichner und Dateiname (`apps/<slug>.yaml`). `install.sh` setzt ihn auf Ihre `--software`-Kennung. |
+| `icon` | Pfad, optional | App-Icon, relativ zu `MANIFEST_DIR` (z. B. `icons/beispiel-app.svg`), ohne `..`, nur `.png`, `.svg`, `.webp`, höchstens 256 KiB. Symbolische Verknüpfungen werden nicht gefolgt; ein SVG mit Skript oder Ereignis-Attributen wird abgelehnt. Ein Fehler hier verhindert das Laden des Manifests. Die Verwaltung liefert das Icon unter `GET /api/apps/<slug>/icon` (SVG nur als Bild, mit `Content-Type` und `Content-Security-Policy`); ohne Angabe zeigt die Oberfläche die Initialen. |
 
 Eine Verwaltung ist **nicht** an eine App gebunden: Die Tabelle `Installation` trägt nur den Namen der Verwaltung (`ui.productName`), keine Kennung einer Software.
 
@@ -43,8 +44,8 @@ Startwerte für den Ablauf dieser App. Alles optional.
 | Feld | Typ | Vorgabe | Bedeutung |
 |---|---|---|---|
 | `demo.enabled` | `true`/`false` | `false` | Ob die App eine Demo anbietet. Nur Startwert, siehe oben. |
-| `trial.days` | ganze Zahl >= 1 | 14 | Dauer der Testphase in Tagen. Nur Startwert, siehe oben. |
-| `metrics` | Liste aus `key`, `title`, `type` | leer | Kennzahlen, die die App liefert (`key`: Kleinbuchstaben, Ziffern, Unterstrich, eindeutig; `type`: `number`, `percent` oder `text`). **Wird bisher nur geprüft, nicht genutzt.** |
+| `trial.days` | ganze Zahl >= 1 | 14 | Dauer der Testphase in Tagen (`App.trialDays`); das Ende der Testphase eines Abos ist sein Beginn plus diese Dauer. Nur Startwert, siehe oben. |
+| `metrics` | Liste aus `key`, `title`, `type` | leer | App-spezifische Kennzahlen (`key`: Kleinbuchstaben, Ziffern, Unterstrich, eindeutig; `title`: Anzeigename; `type`: `count`, `number`, `percent`, `date` oder `text`). Der Kennzahlen-Abruf übernimmt aus `werte` der Instanz nur diese Schlüssel mit passendem Typ ([instance-contract.md](instance-contract.md), 2.3); die Oberfläche kann sie über Titel und Typ generisch anzeigen. Der Schlüssel `last_entry_at` (Typ `date`) speist die Aufgabe „Seit 45 Tagen kein Eintrag". |
 
 ## `mail`
 
@@ -125,12 +126,13 @@ Wie Instanzen einer App angelegt, benannt und angesprochen werden (App-Manifest;
 
 | Feld | Typ | Vorgabe | Bedeutung |
 |---|---|---|---|
-| `instanceDomainBase` | Domain | `example.com` | Basisdomain der Instanzen. Überschreibbar mit `CONTROL_INSTANCE_BASE_DOMAIN`. |
+| `instanceDomainBase` | Domain | `example.com` | Basisdomain der Instanzen. Überschreibbar mit `CONTROL_INSTANCE_BASE_DOMAIN` (gilt dann für alle Apps). |
 | `subdomainPattern` | Text, muss `{slug}` enthalten; nur `{slug}` und `{base}` erlaubt | `{slug}.{base}` | Hostname der Instanz; `{slug}` = gewählte Subdomain, `{base}` = `instanceDomainBase`. |
 | `composeSource` | Text | leer | Compose-Quelle: eine Git-URL (wirkt wie `repository`) oder ein Dateipfad (wirkt wie `composePath`). `repository` und `composePath` haben Vorrang, wenn beides angegeben ist. |
-| `repository` | Text | leer | Git-URL des Repositories mit der Instanz-Compose (Coolify-Quelle). Leer = per `CONTROL_COOLIFY_REPO` setzen. |
+| `repository` | Text | leer | Git-URL des Repositories mit der Instanz-Compose (Coolify-Quelle). Gilt je App; ohne Repository (und ohne Git-URL in `composeSource`) lässt sich keine Instanz der App anlegen. |
 | `composePath` | Text, nicht leer | `/docker-compose.coolify.yml` | Pfad der Compose-Datei im Repository. |
 | `instanceEnv` | Zuordnung Name zu Text | leer | Umgebungsvariablen, die jede Instanz bekommt. Platzhalter: `{subdomain}`, `{domain}` (voller Hostname), `{setupToken}`, `{metricsToken}`. Namen müssen gültige Variablennamen sein; `SETUP_TOKEN` und `METRICS_TOKEN` setzt die Verwaltung selbst und sind hier verboten; unbekannte Platzhalter sind ein Fehler. Werte aus `instanceEnv` überschreiben die Grundwerte der Verwaltung (`APP_URL`, `COOKIE_SECURE`, `NODE_ENV`, Zufallsgeheimnisse, SMTP). |
+| `passRegistrationData` | `true` oder `false` | `false` | Instanz-Vertrag, optional: Gibt die Verwaltung die Angaben aus der Registrierung der Instanz mit, als Umgebungsvariablen `SETUP_EMAIL` (E-Mail-Adresse der Ansprechperson) und `SETUP_NAME` (ihr Name, falls bekannt)? Nie in der URL; wie die übrige Umgebung verschlüsselt abgelegt. `SETUP_EMAIL` und `SETUP_NAME` sind in `instanceEnv` verboten. |
 | `healthPath` | Pfad mit `/` am Anfang | `/api/health` | Instanz-Vertrag: Gesundheitsprüfung (Pflicht-Endpunkt). Nicht in der Beispieldatei, aber im Code vorhanden. |
 | `setupPath` | Pfad mit `/` | `/api/setup/start` | Instanz-Vertrag: Pfad des Einladungslinks `<Pfad>?token=<SETUP_TOKEN>`. Überschreibbar mit `CONTROL_INSTANCE_SETUP_PATH`. |
 | `setupStatusPath` | Pfad mit `/` | keiner | Instanz-Vertrag, optional: Einrichtungsstand. Ohne Angabe wird er nie abgefragt. Überschreibbar mit `CONTROL_INSTANCE_SETUP_STATUS_PATH`. |

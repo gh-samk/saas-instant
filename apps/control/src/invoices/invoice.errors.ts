@@ -147,6 +147,18 @@ export class PriceConfigurationInvalidError extends BusinessError {
   }
 }
 
+/** Für diese Organisation und diesen Leistungszeitraum gibt es schon eine Rechnung aus dem Rechnungslauf. */
+export class BillingRunAlreadyDoneError extends BusinessError {
+  constructor(invoiceId: string) {
+    super(
+      'billing_run_already_done',
+      'Für diesen Leistungszeitraum gibt es schon eine Rechnung (Entwurf oder festgeschrieben, nicht storniert).',
+      HttpStatus.CONFLICT,
+      { invoiceId },
+    );
+  }
+}
+
 /** Für die App gibt es keine Preisliste: Es wird nichts mit Vorgabepreisen berechnet. */
 export class PriceListMissingError extends BusinessError {
   constructor(reason: string) {

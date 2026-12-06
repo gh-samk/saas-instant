@@ -1,9 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import type { InvoiceStatus } from '.prisma/control-client';
 import { dateStringFromDate, today, toDate } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import type { InquirySource } from '../common/inquiry-source';
 import { PrismaService } from '../prisma/prisma.service';
+import { PauseService } from '../subscriptions/pause.service';
 import { getInvoice, lockInvoice } from './invoice.query';
 import { centAsDecimal, decimalAsCent } from './invoice.amount';
 import {
@@ -46,6 +47,8 @@ export class PaymentService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    /** Hebt nach einer Zahlung die Pause eines Abos auf; ohne ihn (Prüfläufe) entfällt das. */
+    @Optional() private readonly pause?: PauseService,
   ) {}
 
   /**
@@ -73,11 +76,13 @@ export class PaymentService {
     source: InquirySource,
     expectedPaidCent?: number,
   ): Promise<InvoiceResponse> {
+    let paidNow: string | null = null;
     await this.prisma.$transaction(async (tx) => {
       await lockInvoice(tx, id);
       const invoice = await tx.invoice.findUnique({
         where: { id },
         select: {
+          companyId: true,
           status: true,
           invoiceNumber: true,
           invoiceDate: true,
@@ -188,6 +193,7 @@ export class PaymentService {
         newStatus = invoice.status;
       }
 
+      paidNow = newStatus === 'paid' ? invoice.companyId : null;
       await tx.invoice.update({
         where: { id },
         data: {
@@ -232,6 +238,8 @@ export class PaymentService {
       );
     });
 
+    // NACH der Transaktion: ein bezahlter Betrag kann ein pausiertes Abo wieder freigeben (`PauseService`).
+    if (paidNow !== null) await this.pause?.resumeAfterPayment(paidNow, actor, source);
     return this.get(id);
   }
 

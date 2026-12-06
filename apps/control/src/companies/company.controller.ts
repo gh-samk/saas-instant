@@ -11,7 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import type { CompanyStatus } from '.prisma/control-client';
+import type { SubscriptionPhase } from '.prisma/control-client';
 import type { Request } from 'express';
 import type { SessionUser } from '../auth/session.service';
 import { sourceFrom } from '../common/inquiry-source';
@@ -21,10 +21,7 @@ import type {
   CompanyResponse,
   CompanyShort,
 } from './company.response';
-import {
-  IntakeManagementService,
-  type IntakeLinkSend,
-} from '../intake/intake-send.service';
+import { IntakeManagementService } from '../intake/intake-send.service';
 import { CompanyService, type Actor } from './company.service';
 import type { InquiriesResponse } from './company.response';
 import {
@@ -32,7 +29,6 @@ import {
   CompanyCreateDto,
   CompanyUpdateDto,
   CompanyListDto,
-  StatusChangeDto,
 } from './dto/company.dto';
 
 /**
@@ -70,7 +66,7 @@ export class CompanyController {
     total: number;
     page: number;
     perPage: number;
-    countPerStatus: Record<CompanyStatus, number>;
+    countPerStatus: Record<SubscriptionPhase, number>;
   }> {
     return this.companies.list(filter);
   }
@@ -106,30 +102,6 @@ export class CompanyController {
     return this.companies.update(
       id,
       dto,
-      asActor(user),
-      sourceFrom(req),
-    );
-  }
-
-  /**
-   * Statuswechsel — eigener Endpunkt, weil jeder Wechsel Spuren hinterlässt.
-   *
-   * DIE ANTWORT TRÄGT DAS VERSANDERGEBNIS mit: Beim Wechsel auf
-   * `trial` geht der Aufnahmelink automatisch hinaus, und die
-   * Oberfläche soll EINMAL sagen können, ob er ankam und an welche Adresse.
-   * `null` heisst: Bei diesem Wechsel war nichts zu versenden.
-   */
-  @Post(':id/status')
-  @HttpCode(200)
-  async statusChange(
-    @LoggedInUser() user: SessionUser,
-    @Param('id') id: string,
-    @Body() dto: StatusChangeDto,
-    @Req() req: Request,
-  ): Promise<CompanyResponse & { intakeLink: IntakeLinkSend | null }> {
-    return this.companies.statusChange(
-      id,
-      dto.status,
       asActor(user),
       sourceFrom(req),
     );

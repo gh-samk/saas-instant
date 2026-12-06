@@ -1,0 +1,70 @@
+import type { ConfigService } from '@nestjs/config';
+import * as nodemailer from 'nodemailer';
+import type { ManifestService } from '../manifest/manifest.service';
+import { setTestBrand } from './layout/test-brand';
+import { MailService } from './mail.service';
+
+beforeAll(() => setTestBrand());
+
+jest.mock('nodemailer', () => ({ createTransport: jest.fn() }));
+const createTransport = nodemailer.createTransport as unknown as jest.Mock;
+
+const CONFIG: Record<string, string> = {
+  SMTP_HOST: 'mailpit',
+  SMTP_PORT: '1025',
+  SMTP_TLS_ERZWINGEN: '0',
+  SMTP_FROM: 'Verwaltung <noreply@example.com>',
+};
+const APPS: Record<string, { product: { name: string }; mail: { senderName: string } }> = {
+  alpha: { product: { name: 'Alpha' }, mail: { senderName: 'Alpha Team' } },
+  beta: { product: { name: 'Beta' }, mail: { senderName: 'Beta Büro' } },
+};
+const service = () =>
+  new MailService(
+    { get: (name: string, fallback?: string) => CONFIG[name] ?? fallback } as unknown as ConfigService,
+    { app: (slug: string) => APPS[slug] } as unknown as ManifestService,
+  );
+
+describe('Absender und Produktname je App', () => {
+  let mailbox: Record<string, unknown>[];
+  beforeEach(() => {
+    mailbox = [];
+    createTransport.mockReturnValue({
+      sendMail: async (message: Record<string, unknown>) => void mailbox.push(message),
+    });
+  });
+
+  it('Aufnahmelink und Einrichtungslink tragen Absendername und Produktname der App', async () => {
+    const mail = service();
+    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, 'alpha');
+    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, 'beta');
+    await mail.sendSetupLink('a@example.com', 'Verein', 'https://x/s', 'https://i.example.com', 'beta');
+
+    expect(mailbox.map((m) => m['from'])).toEqual([
+      { name: 'Alpha Team', address: 'noreply@example.com' },
+      { name: 'Beta Büro', address: 'noreply@example.com' },
+      { name: 'Beta Büro', address: 'noreply@example.com' },
+    ]);
+    expect(String(mailbox[0]!['text'])).toContain('Testphase von Alpha');
+    expect(String(mailbox[1]!['text'])).toContain('Testphase von Beta');
+    expect(String(mailbox[2]!['text'])).toContain('die Beta-Instanz');
+    expect(String(mailbox[0]!['text'])).not.toContain('Beta');
+  });
+
+  it('ein Absendername mit Sonderzeichen bleibt Anzeigename und ändert nie die Adresse', async () => {
+    APPS['evil'] = { product: { name: 'Evil' }, mail: { senderName: 'Foo <spy@evil.example>' } };
+    await service().sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, 'evil');
+    expect(mailbox[0]!['from']).toEqual({ name: 'Foo <spy@evil.example>', address: 'noreply@example.com' });
+    delete APPS['evil'];
+  });
+
+  it('ohne App oder mit unbekannter App bleibt der Absender der Verwaltung', async () => {
+    const mail = service();
+    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14);
+    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, 'gibt-es-nicht');
+    expect(mailbox.map((m) => m['from'])).toEqual([
+      'Verwaltung <noreply@example.com>',
+      'Verwaltung <noreply@example.com>',
+    ]);
+  });
+});

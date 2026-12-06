@@ -70,7 +70,7 @@ describe('Ohne Preisliste', () => {
     const company = await createCompany(Prefix, { status: 'inquiry', createdAt: beforeHours(30) });
     const paying = await createCompany(Prefix, { status: 'paying', priceTier: 'basic' });
     await prisma.instance.create({
-      data: { companyId: paying.id, subdomain: `${Prefix}-kp`.toLowerCase().slice(0, 30), status: 'active' },
+      data: { subscriptionId: paying.subscriptionId, subdomain: `${Prefix}-kp`.toLowerCase().slice(0, 30), status: 'active' },
     });
     const { tasks } = await bare.collect();
     expect(tasks.some((a) => a.company?.id === company.id && a.kind === 'inquiry_unanswered')).toBe(true);
@@ -157,7 +157,7 @@ describe('Beendet, aber Instanz noch da', () => {
     const company = await createCompany(Prefix, { status: 'ended' });
     await prisma.instance.create({
       data: {
-        companyId: company.id,
+        subscriptionId: company.subscriptionId,
         subdomain: `${Prefix}-akt`.toLowerCase().slice(0, 30),
         status: 'active',
       },
@@ -175,7 +175,7 @@ describe('Beendet, aber Instanz noch da', () => {
     const archived = await createCompany(Prefix, { status: 'ended' });
     await prisma.instance.create({
       data: {
-        companyId: archived.id,
+        subscriptionId: archived.subscriptionId,
         subdomain: `${Prefix}-arc`.toLowerCase().slice(0, 30),
         status: 'archived',
       },
@@ -190,7 +190,7 @@ describe('Beendet, aber Instanz noch da', () => {
     const company = await createCompany(Prefix, { status: 'paying' });
     await prisma.instance.create({
       data: {
-        companyId: company.id,
+        subscriptionId: company.subscriptionId,
         subdomain: `${Prefix}-run`.toLowerCase().slice(0, 30),
         status: 'active',
       },
@@ -209,11 +209,11 @@ describe('Beitragsbefreit erzeugt keine Rechnungs- oder Stufenaufgabe', () => {
       status: 'exempt',
       instanceStartDate: day(datePlusDays(today(), -400)),
       paymentInterval: 'monthly',
-      priceTier: 'klein',
+      priceTier: 'stufe1',
     });
     await prisma.instance.create({
       data: {
-        companyId: company.id,
+        subscriptionId: company.subscriptionId,
         subdomain: `${Prefix}-exe`.toLowerCase().slice(0, 30),
         status: 'active',
       },
@@ -396,11 +396,58 @@ describe('[H1] Preisangabe fehlt', () => {
     expect(hit).toHaveLength(1);
   });
 
+  it('meldet auch ein zahlendes Abo ohne Stufe und ohne abweichenden Betrag (Altbestand)', async () => {
+    const company = await createCompany(Prefix, { status: 'paying' });
+    const hit = (await tasksTo(company.id)).filter((a) => a.kind === 'price_info_missing');
+    expect(hit).toHaveLength(1);
+    expect(hit[0]!.title).toContain('Preisstufe');
+    expect(hit[0]!.action.target).toBe(`/companies/${company.id}`);
+
+    // Mit Stufe oder mit abweichendem Betrag ist die Aufgabe weg.
+    await prisma.subscription.update({ where: { id: company.subscriptionId }, data: { customAmount: '10.00' } });
+    expect((await tasksTo(company.id)).filter((a) => a.kind === 'price_info_missing')).toHaveLength(0);
+  });
+
+  it('meldet ein zahlendes Abo mit fremder Stufe; eine archivierte eigene Stufe ist Bestandsschutz, bei abgelaufener Testphase aber ein Befund', async () => {
+    const company = await createCompany(Prefix, { status: 'paying' });
+    const sub = await prisma.subscription.findUniqueOrThrow({ where: { id: company.subscriptionId } });
+    const other = await prisma.app.create({
+      data: { slug: `${Prefix}-fremd`, name: 'Fremd', manifestText: '', manifestHash: '', demoEnabled: false, trialDays: 14, active: false },
+    });
+    const tier = { label: 'T', monthlyCent: 1, halfYearlyCent: 5, yearlyCent: 10, setupCent: 0, sortOrder: 80 };
+    await prisma.priceTier.createMany({
+      data: [
+        { appId: sub.appId, key: `${Prefix}-alt`, archivedAt: new Date(), ...tier },
+        { appId: other.id, key: `${Prefix}-fremd`, ...tier },
+        { appId: sub.appId, key: `${Prefix}-aktiv`, ...tier },
+      ],
+    });
+    try {
+      const found = async () => (await tasksTo(company.id)).filter((a) => a.kind === 'price_info_missing').length;
+      await prisma.subscription.update({ where: { id: sub.id }, data: { priceTier: `${Prefix}-fremd` } });
+      expect(await found()).toBe(1);
+      await prisma.subscription.update({ where: { id: sub.id }, data: { priceTier: `${Prefix}-alt` } });
+      expect(await found()).toBe(0);
+      // Abgelaufene Testphase: archivierte Stufe reicht nicht, eine aktive schon.
+      await prisma.subscription.update({
+        where: { id: sub.id },
+        data: { phase: 'trial', trialEndsAt: day(datePlusDays(today(), -1)) },
+      });
+      expect(await found()).toBe(1);
+      await prisma.subscription.update({ where: { id: sub.id }, data: { priceTier: `${Prefix}-aktiv` } });
+      expect(await found()).toBe(0);
+    } finally {
+      await prisma.subscription.update({ where: { id: sub.id }, data: { priceTier: null } });
+      await prisma.priceTier.deleteMany({ where: { key: { startsWith: Prefix } } });
+      await prisma.app.delete({ where: { id: other.id } });
+    }
+  });
+
   it('meldet nichts, sobald eine Preisstufe hinterlegt ist', async () => {
     const company = await createCompany(Prefix, {
       status: 'trial',
       instanceStartDate: day(datePlusDays(today(), -100)),
-      priceTier: 'klein',
+      priceTier: 'stufe1',
     });
 
     const hit = (await tasksTo(company.id)).filter(
@@ -442,12 +489,9 @@ describe('[W7] Obergrenze der Liste', () => {
   it('kappt je Art und nennt, wie viele weitere es gäbe', async () => {
     const identifier = `${Prefix}-viele`;
     for (let i = 0; i < LIMIT_PER_KIND + 3; i += 1) {
-      await prisma.company.create({
-        data: {
-          name: `${identifier} ${i}`,
-          status: 'inquiry',
-          createdAt: new Date(Date.now() - 30 * 60 * 60 * 1000),
-        },
+      await createCompany(identifier, {
+        status: 'inquiry',
+        createdAt: new Date(Date.now() - 30 * 60 * 60 * 1000),
       });
     }
 
@@ -466,6 +510,7 @@ describe('[W7] Obergrenze der Liste', () => {
     const mine = (
       await prisma.company.findMany({ select: { id: true, name: true } })
     ).filter((c) => c.name.startsWith(identifier));
+    await prisma.subscription.deleteMany({ where: { companyId: { in: mine.map((c) => c.id) } } });
     await prisma.company.deleteMany({
       where: { id: { in: mine.map((c) => c.id) } },
     });

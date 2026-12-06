@@ -12,8 +12,8 @@ import {
   ValidateIf,
 } from 'class-validator';
 
-/** Demo-Zugang anfragen oder Interesse an der Pilotphase melden. */
-export const INQUIRY_KINDS = ['demo', 'pilot'] as const;
+/** Demo-Zugang anfragen, die Testphase anfragen oder zahlend buchen. */
+export const INQUIRY_KINDS = ['demo', 'trial', 'paid'] as const;
 export type InquiryKind = (typeof INQUIRY_KINDS)[number];
 
 /**
@@ -22,7 +22,7 @@ export type InquiryKind = (typeof INQUIRY_KINDS)[number];
  * Die Feldnamen `art`, `groesse`, `nachricht` und `webseite` sind ABSICHTLICH
  * die aus `apps/api/src/anfrage/dto/anfrage.dto.ts`: Die Webseite schickt
  * genau diese Felder, und der Umzug soll sie nicht umbenennen müssen. Die
- * Unterscheidung Demo/Pilot heißt deshalb `anfrageArt` — `art` war schon
+ * Unterscheidung Demo/Testphase heißt deshalb `inquiryKind` — `art` war schon
  * vergeben (die Art der Organisation).
  *
  * `webseite` ist der HONEYPOT: ein für Menschen unsichtbares Feld. Ist es
@@ -30,7 +30,7 @@ export type InquiryKind = (typeof INQUIRY_KINDS)[number];
  */
 export class PublicInquiryDto {
   @IsIn(INQUIRY_KINDS as readonly string[], {
-    message: 'anfrageArt muss „demo" oder „pilot" sein.',
+    message: 'inquiryKind muss „demo", „trial" oder „paid" sein.',
   })
   inquiryKind!: InquiryKind;
 
@@ -39,18 +39,18 @@ export class PublicInquiryDto {
   email!: string;
 
   /**
-   * Bei einer Pilot-Anfrage Pflicht, bei einer Demo-Anfrage freiwillig — aber
+   * Bei einer Testphase- oder Buchungsanfrage Pflicht, bei einer Demo-Anfrage freiwillig — aber
    * WENN mitgeschickt, dann in jedem Fall geprüft.
    *
    * Bewusst über `@ValidateIf` und NICHT über `@IsOptional`: beide Dekoratoren
    * schreiben dieselbe Bedingungsliste, und `class-validator` verlangt, dass
-   * ALLE Bedingungen zutreffen. Zusammen hieße das „prüfe nur, wenn Pilot UND
-   * ein Wert da ist" — ein fehlender Name bei einer Pilot-Anfrage rutschte
+   * ALLE Bedingungen zutreffen. Zusammen hieße das „prüfe nur, wenn Testphase UND
+   * ein Wert da ist" — ein fehlender Name bei einer Testphase-Anfrage rutschte
    * dann stillschweigend durch.
    */
   @ValidateIf(
     (dto: PublicInquiryDto) =>
-      dto.inquiryKind === 'pilot' || dto.name !== undefined,
+      dto.inquiryKind !== 'demo' || dto.name !== undefined,
   )
   @IsString()
   @IsNotEmpty({ message: 'Ansprechperson ist erforderlich.' })
@@ -59,7 +59,7 @@ export class PublicInquiryDto {
 
   @ValidateIf(
     (dto: PublicInquiryDto) =>
-      dto.inquiryKind === 'pilot' || dto.company !== undefined,
+      dto.inquiryKind !== 'demo' || dto.company !== undefined,
   )
   @IsString()
   @IsNotEmpty({ message: 'Organisation ist erforderlich.' })
@@ -138,10 +138,10 @@ export class PublicInquiryDto {
 
   /**
    * ===================================================================
-   * DIE ZUSTIMMUNG ZU DEN AGB – Pflicht bei der Pilot-Anfrage
+   * DIE ZUSTIMMUNG ZU DEN AGB – Pflicht bei der Testphase-Anfrage
    * ===================================================================
    *
-   * Die Pilotphase ist der Weg in einen Vertrag, und der richtet sich nach
+   * Die Testphase ist der Weg in einen Vertrag, und der richtet sich nach
    * den AGB (§ 3 der AGB). Das Häkchen im Formular ist nur Komfort;
    * VERLANGT wird die Zustimmung hier. Bei einer Demo-Anfrage nicht – der
    * Demo-Zugang ist ausdrücklich ohne Vertragsbindung (§ 3 Abs. 3).
@@ -154,14 +154,14 @@ export class PublicInquiryDto {
    * `@ValidateIf` statt `@IsOptional` aus demselben Grund wie bei `name`.
    */
   @ValidateIf(
-    (dto: PublicInquiryDto) => dto.inquiryKind === 'pilot' || dto.terms !== undefined,
+    (dto: PublicInquiryDto) => dto.inquiryKind !== 'demo' || dto.terms !== undefined,
   )
-  @Equals(true, { message: 'Für eine Pilot-Anfrage bitte den AGB zustimmen.' })
+  @Equals(true, { message: 'Für eine Testphase- oder Buchungsanfrage bitte den AGB zustimmen.' })
   terms?: boolean;
 
   @ValidateIf(
     (dto: PublicInquiryDto) =>
-      dto.inquiryKind === 'pilot' || dto.termsWording !== undefined,
+      dto.inquiryKind !== 'demo' || dto.termsWording !== undefined,
   )
   @IsString()
   @IsNotEmpty({ message: 'Zur AGB-Zustimmung gehört ihr Wortlaut.' })
@@ -170,7 +170,7 @@ export class PublicInquiryDto {
   termsWording?: string;
 
   @ValidateIf(
-    (dto: PublicInquiryDto) => dto.inquiryKind === 'pilot' || dto.termsVersion !== undefined,
+    (dto: PublicInquiryDto) => dto.inquiryKind !== 'demo' || dto.termsVersion !== undefined,
   )
   @Matches(/^\d{2}\.\d{2}\.\d{4}$/, {
     message: 'agbStand muss ein Datum im Format TT.MM.JJJJ sein.',

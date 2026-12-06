@@ -4,8 +4,8 @@ import { validateSync } from 'class-validator';
 import {
   CompanyCreateDto,
   CompanyUpdateDto,
-  StatusChangeDto,
 } from './company.dto';
+import { SubscriptionUpdateDto } from '../../subscriptions/dto/subscription.dto';
 
 /** Prüft wie die globale ValidationPipe: fremde Felder sind verboten. */
 function check<T extends object>(
@@ -27,27 +27,11 @@ describe('OrganisationAnlegenDto', () => {
     expect(error.map((f) => f.property)).toContain('name');
   });
 
-  it('nimmt Tagesdaten an und weist Zeitstempel ab', () => {
-    expect(
-      check(CompanyCreateDto, {
-        name: 'Solawi',
-        instanceStartDate: '2026-03-12',
-      }),
-    ).toHaveLength(0);
-
-    const error = check(CompanyCreateDto, {
-      name: 'Solawi',
-      instanceStartDate: '2026-03-12T00:00:00.000Z',
-    });
-    expect(error.map((f) => f.property)).toContain('instanceStartDate');
-  });
-
-  it('weist ein unmögliches Datum ab, statt es später als 500 zu zeigen', () => {
-    const error = check(CompanyCreateDto, {
-      name: 'Solawi',
-      instanceStartDate: '2026-02-30',
-    });
-    expect(error.map((f) => f.property)).toContain('instanceStartDate');
+  it('nimmt Status-, Preis- und Startfelder nicht mehr an — sie gehören zum Abo', () => {
+    for (const field of ['status', 'priceTier', 'paymentInterval', 'instanceStartDate', 'customAmount']) {
+      const error = check(CompanyCreateDto, { name: 'Solawi', [field]: 'x' });
+      expect(error.map((f) => f.property)).toContain(field);
+    }
   });
 
   it('nimmt den früheren PILOTBESCHLUSS nicht mehr entgegen', () => {
@@ -84,14 +68,27 @@ describe('OrganisationBearbeitenDto', () => {
   });
 });
 
-describe('StatusWechselnDto', () => {
-  it('kennt nur die fünf Status des Datenmodells', () => {
-    for (const status of ['inquiry', 'trial', 'paying', 'exempt', 'ended']) {
-      expect(check(StatusChangeDto, { status })).toHaveLength(0);
+describe('SubscriptionUpdateDto', () => {
+  it('kennt nur die sechs Phasen des Datenmodells', () => {
+    for (const phase of ['inquiry', 'demo', 'trial', 'paying', 'exempt', 'ended']) {
+      expect(check(SubscriptionUpdateDto, { phase })).toHaveLength(0);
     }
-    for (const status of ['demo', 'pilot_approved', 'pilot_running', 'review_pending', 'dormant', 'erfunden']) {
-      expect(check(StatusChangeDto, { status })).not.toHaveLength(0);
+    for (const phase of ['pilot_approved', 'pilot_running', 'review_pending', 'dormant', 'erfunden']) {
+      expect(check(SubscriptionUpdateDto, { phase })).not.toHaveLength(0);
     }
+  });
+
+  it('nimmt Tagesdaten an und weist Zeitstempel und unmögliche Daten ab', () => {
+    expect(check(SubscriptionUpdateDto, { startedAt: '2026-03-12' })).toHaveLength(0);
+    for (const startedAt of ['2026-03-12T00:00:00.000Z', '2026-02-30']) {
+      expect(check(SubscriptionUpdateDto, { startedAt }).map((f) => f.property)).toContain(
+        'startedAt',
+      );
+    }
+  });
+
+  it('lässt den abweichenden Betrag nicht durch — er liegt hinter dem zweiten Faktor', () => {
+    expect(check(SubscriptionUpdateDto, { customAmount: 10 })).not.toHaveLength(0);
   });
 });
 

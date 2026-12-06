@@ -16,7 +16,7 @@ describe('OeffentlicheAnfrageDto', () => {
   });
 
   it('verlangt bei einer PILOT-Anfrage Organisation und Ansprechperson', () => {
-    const error = check({ inquiryKind: 'pilot', email: 'alex@example.com' });
+    const error = check({ inquiryKind: 'trial', email: 'alex@example.com' });
     const fields = error.map((f) => f.property);
     expect(fields).toContain('company');
     expect(fields).toContain('name');
@@ -32,7 +32,7 @@ describe('OeffentlicheAnfrageDto', () => {
     expect(error.map((f) => f.property)).toContain('name');
   });
 
-  it('kennt nur „demo" und „pilot"', () => {
+  it('kennt nur „demo" und „trial"', () => {
     expect(
       check({ inquiryKind: 'sonstiges', email: 'gast@example.com' }),
     ).not.toHaveLength(0);
@@ -41,7 +41,7 @@ describe('OeffentlicheAnfrageDto', () => {
   it('nimmt genau die Felder an, die die Webseite heute schickt', () => {
     expect(
       check({
-        inquiryKind: 'pilot',
+        inquiryKind: 'trial',
         company: 'Solawi Beispiel',
         name: 'Alex',
         email: 'alex@example.com',
@@ -59,7 +59,7 @@ describe('OeffentlicheAnfrageDto', () => {
 
   describe('AGB-Zustimmung', () => {
     const pilot = {
-      inquiryKind: 'pilot',
+      inquiryKind: 'trial',
       company: 'Solawi Beispiel',
       name: 'Alex',
       email: 'alex@example.com',

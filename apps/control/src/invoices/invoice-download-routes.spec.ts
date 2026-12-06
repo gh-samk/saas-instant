@@ -12,6 +12,7 @@ import { InvoiceService } from './invoice.service';
 import { PricingService } from './pricing.service';
 import { IntegrityService } from './integrity.service';
 import { InvoiceHistoryService } from './invoice-history.service';
+import { BillingRunService } from './billing-run.service';
 
 /**
  * DIE DREI DOWNLOAD-ROUTEN — bisher ohne jeden Test.
@@ -80,6 +81,7 @@ describe('Download-Routen einer Rechnung', () => {
         // Integritaetspruefung noch Verlauf.
         { provide: IntegrityService, useValue: {} },
         { provide: InvoiceHistoryService, useValue: {} },
+        { provide: BillingRunService, useValue: {} },
       ],
     })
       .overrideGuard(SessionGuard)

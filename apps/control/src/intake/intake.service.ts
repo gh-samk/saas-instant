@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { today, toDate } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import type { InquirySource } from '../common/inquiry-source';
@@ -14,7 +14,9 @@ import {
 import type { IntakeDetails } from './dto/intake.dto';
 import { IntakeSendService } from './intake-send.service';
 import { IntakeAccessService } from './intake-access.service';
+import { IntakeCompletionHook } from './intake-completion.hook';
 import { mandateText } from './mandate-text';
+import { PaidTerms } from './steps';
 
 /** Was beim Absenden herauskommt. */
 export type IntakeResult =
@@ -38,6 +40,8 @@ export class IntakeService {
     private readonly accesses: IntakeAccessService,
     private readonly issuer: IssuerConfigService,
     private readonly send: IntakeSendService,
+    /** Meldet einen abgeschickten Bogen einer Registrierung weiter; ohne ihn (Tests) bleibt es beim Speichern. */
+    @Optional() private readonly completion?: IntakeCompletionHook,
   ) {}
 
   /**
@@ -88,6 +92,12 @@ export class IntakeService {
     };
 
     const error = missingDetails(draft);
+    // ZAHLENDE BUCHUNG: AGB und AVV müssen angenommen sein — serverseitig, nicht nur im Formular.
+    if (checked.paid) {
+      for (const term of PaidTerms) {
+        if (details[term.name] !== 'ja') error.push({ field: term.name, label: term.label });
+      }
+    }
     if (error.length > 0) return { kind: 'incomplete', error };
 
     // Die Website wird in der Verwaltung als Link gerendert. Ohne diese
@@ -126,10 +136,19 @@ export class IntakeService {
             })
           : null;
 
+      // Der Rhythmus gehört den Abos: Er gilt für alle laufenden Abos der
+      // Organisation (UI 2.0: Rhythmus je App). Ohne Abo bleibt er ungespeichert.
+      const { paymentInterval, ...companyData } = draft;
+      if (paymentInterval !== null) {
+        await tx.subscription.updateMany({
+          where: { companyId: checked.companyId, phase: { not: 'ended' } },
+          data: { paymentInterval },
+        });
+      }
       await tx.company.update({
         where: { id: checked.companyId },
         data: {
-          ...draft,
+          ...companyData,
           website: details['website'] || null,
           contactRole: details['contactRole'] || null,
           deputyName: details['deputyName'] || null,
@@ -181,6 +200,8 @@ export class IntakeService {
             paymentMethod: draft.paymentMethod,
             bankDetailsStored: perDirectDebit,
             ...(mandateReference ? { mandateReference } : {}),
+            // Der Wortlaut, dem zugestimmt wurde: vom Server, nicht aus dem Formular.
+            ...(checked.paid ? { accepted: PaidTerms.map((f) => f.label) } : {}),
           },
           ...source,
         },
@@ -203,6 +224,9 @@ export class IntakeService {
       draft.name,
       result.mandateReference,
     );
+
+    // Gehört der Zugang zu einer Registrierung, geht es dort weiter (Testphase starten bzw. Freigabe anfordern).
+    if (checked.subscriptionId !== null) await this.completion?.run(checked.subscriptionId);
 
     return { kind: 'saved' };
   }

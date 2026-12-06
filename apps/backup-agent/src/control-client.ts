@@ -5,7 +5,7 @@ import { isRecord, parseInstanceSpec, parseSubdomain } from './validate.js';
 
 export interface BackupReport {
   subdomain?: string;
-  /** `purged`: `instances/<subdomain>/` im Ziel geloescht (Bestaetigung der Loeschung nach 90 Tagen). */
+  /** `purged`: `instances/<subdomain>/` im Ziel geloescht (Bestaetigung der Loeschung nach 14 Tagen). */
   kind: BackupKind | 'purged';
   date: string;
   sizeBytes: number;

@@ -156,7 +156,7 @@ describe('monthFromDate()', () => {
 });
 
 describe('deletionDay', () => {
-  it('liegt 90 Tage nach der Archivierung', () => {
-    expect(deletionDay('2027-01-01')).toBe('2027-04-01');
+  it('liegt 14 Tage nach der Archivierung', () => {
+    expect(deletionDay('2027-01-01')).toBe('2027-01-15');
   });
 });

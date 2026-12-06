@@ -1,6 +1,8 @@
 import type { InvoiceStatus } from '.prisma/control-client';
 import { dateStringFromDate, toDate } from '@saas-instant/shared';
 import { decimalAsCent } from '../../invoices/invoice.amount';
+import { derivedStatus } from '../../subscriptions/subscription.status';
+import { COMPANY_REF_SELECT } from '../company-ref';
 import { urgencyFrom } from '../urgency';
 import type {
   TasksContext,
@@ -64,7 +66,7 @@ export const invoiceOverdue: TaskSource = {
         id: true,
         invoiceNumber: true,
         dueDate: true,
-        company: { select: { id: true, name: true, status: true } },
+        company: { select: COMPANY_REF_SELECT },
         lines: { select: { grossAmount: true } },
         paidAmount: true,
       },
@@ -129,7 +131,7 @@ export const invoiceOverdue: TaskSource = {
           company: {
             id: row.company.id,
             name: row.company.name,
-            status: row.company.status,
+            status: derivedStatus(row.company.subscriptions),
           },
         };
       }),

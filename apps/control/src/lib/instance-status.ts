@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   HelpCircle,
   Loader2,
+  PauseCircle,
   type LucideIcon,
 } from 'lucide-react';
 import type { InstanceStatus } from './api';
@@ -65,6 +66,15 @@ export const INSTANCE_STATUS: Record<InstanceStatus, InstanceStatusStyle> = {
     border: 'border-rahmen',
     text: 'text-leise',
     spinning: true,
+  },
+  // Abo pausiert (unbezahlte Rechnung): Instanz gestoppt, Daten bleiben. Neutral wie „archiviert":
+  // ein Wartezustand, keine Störung.
+  paused: {
+    label: t('common.instanceStatus.paused'),
+    Icon: PauseCircle,
+    surface: 'bg-flaeche-3',
+    border: 'border-rahmen',
+    text: 'text-leise',
   },
   archived: {
     label: t('common.instanceStatus.label4'),

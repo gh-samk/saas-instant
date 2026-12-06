@@ -112,13 +112,19 @@ export class InstanceBackupService {
   ): Promise<{ jobId: string }> {
     const instance = await this.prisma.instance.findUnique({
       where: { id: instanceId },
-      select: { id: true, subdomain: true, status: true, providerRef: true },
+      select: {
+        id: true,
+        subdomain: true,
+        status: true,
+        providerRef: true,
+        subscription: { select: { app: { select: { slug: true } } } },
+      },
     });
     if (instance === null) throw new InstanceNotFoundError();
     if (instance.status !== 'active') {
       throw new InstanceStatusMismatchError(instance.status, 'active');
     }
-    const declaration = this.manifest.provisioning.backup;
+    const declaration = this.manifest.app(instance.subscription.app.slug)?.provisioning.backup ?? null;
     if (declaration === null) throw new BackupNotDeclaredError();
     const target = agentInstanceFor(declaration, instance);
     if (target === null) throw new BackupPlanIncompleteError();

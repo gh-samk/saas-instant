@@ -41,7 +41,7 @@ import {
 } from '../lib/api-client';
 import { asMinutesSeconds, useCountdown } from '../lib/countdown';
 import { emailCodeMessageFrom } from '../lib/email-code-error';
-import { TEXT_BUTTON } from '../lib/styles';
+import { LINK_BUTTON } from '../lib/styles';
 import {
   newPasswordValid,
   passwordStrength,
@@ -695,7 +695,7 @@ export function FirstSetupPage() {
                   />{t('ersteinrichtung.passwordSet')}</div>
                 <button
                   type="button"
-                  className={`mt-2 text-sm ${TEXT_BUTTON}`}
+                  className={`mt-2 text-sm ${LINK_BUTTON}`}
                   onClick={() => {
                     setPassword('');
                     setRepeat('');
@@ -773,7 +773,7 @@ export function FirstSetupPage() {
                 {factorsPresent && (
                   <button
                     type="button"
-                    className={`mt-3 text-sm ${TEXT_BUTTON}`}
+                    className={`mt-3 text-sm ${LINK_BUTTON}`}
                     onClick={() => setSelectionForced(false)}
                   >{t('ersteinrichtung.cancel')}</button>
                 )}
@@ -791,7 +791,7 @@ export function FirstSetupPage() {
                   {t('ersteinrichtung.setUpFactors', { names: nameFactors(state.setUpFactors) })}</div>
                 <button
                   type="button"
-                  className={`mt-2 text-sm ${TEXT_BUTTON}`}
+                  className={`mt-2 text-sm ${LINK_BUTTON}`}
                   onClick={() => setSelectionForced(true)}
                 >{t('ersteinrichtung.setUpAnotherMethod')}</button>
               </>
@@ -810,7 +810,7 @@ export function FirstSetupPage() {
                       />{t('ersteinrichtung.totpSetUp')}</div>
                     <button
                       type="button"
-                      className={`mt-2 text-sm ${TEXT_BUTTON}`}
+                      className={`mt-2 text-sm ${LINK_BUTTON}`}
                       onClick={() => void startTotp()}
                     >{t('ersteinrichtung.setUpAgain')}</button>
                   </>
@@ -822,7 +822,7 @@ export function FirstSetupPage() {
                       </p>
                       <button
                         type="button"
-                        className={`mt-2 text-sm ${TEXT_BUTTON}`}
+                        className={`mt-2 text-sm ${LINK_BUTTON}`}
                         onClick={retryTotpAgain}
                       >{t('ersteinrichtung.retry')}</button>
                     </>
@@ -845,7 +845,7 @@ export function FirstSetupPage() {
                       type="button"
                       aria-expanded={manualOpen}
                       onClick={() => setManualOpen((open) => !open)}
-                      className={`mb-2 flex items-center gap-1 text-sm ${TEXT_BUTTON}`}
+                      className={`mb-2 flex items-center gap-1 text-sm ${LINK_BUTTON}`}
                     >
                       <ChevronDown
                         className={`h-4 w-4 transition-transform duration-150 ${
@@ -904,7 +904,7 @@ export function FirstSetupPage() {
                       />{t('ersteinrichtung.emailCodeSetUp')}</div>
                     <button
                       type="button"
-                      className={`mt-2 text-sm ${TEXT_BUTTON}`}
+                      className={`mt-2 text-sm ${LINK_BUTTON}`}
                       onClick={() => void sendSetupCode()}
                     >{t('ersteinrichtung.confirmAgain')}</button>
                   </>
@@ -958,7 +958,7 @@ export function FirstSetupPage() {
                       ) : (
                         <button
                           type="button"
-                          className={TEXT_BUTTON}
+                          className={LINK_BUTTON}
                           onClick={() => void sendSetupCode()}
                         >
                           {newCodeRequired
@@ -1046,7 +1046,7 @@ export function FirstSetupPage() {
                 </p>
                 <button
                   type="button"
-                  className={`mt-2 text-sm ${TEXT_BUTTON}`}
+                  className={`mt-2 text-sm ${LINK_BUTTON}`}
                   onClick={retryCodesAgain}
                 >{t('ersteinrichtung.retry')}</button>
               </>
@@ -1136,7 +1136,7 @@ function OtherMethod({ onChoose }: { onChoose: () => void }) {
   return (
     <button
       type="button"
-      className={`mt-3 block text-sm ${TEXT_BUTTON}`}
+      className={`mt-3 text-sm ${LINK_BUTTON}`}
       onClick={onChoose}
     >{t('ersteinrichtung.chooseOtherMethod')}</button>
   );

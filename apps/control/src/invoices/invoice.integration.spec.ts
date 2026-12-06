@@ -9,7 +9,6 @@ import {
   prisma,
   cleanUp,
   disconnect,
-  sendDouble,
 } from '../test-support/company-provisioning';
 import { IssuerConfigService } from './document/issuer.config';
 import { formatNumber, splitNumber } from './number-sequence';
@@ -127,7 +126,7 @@ const serviceWithWindow = new InvoiceService(
   emptyEnvironment,
 );
 const payments = new PaymentService(prisma, audit);
-const companies = new CompanyService(prisma, audit, sendDouble());
+const companies = new CompanyService(prisma, audit);
 
 /**
  * DAS JAHR DIESER SUITE.

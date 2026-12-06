@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { disconnect, prisma } from '../test-support/company-provisioning';
+import { clearApps, disconnect, prisma } from '../test-support/company-provisioning';
 import { appManifestText, manifestDir, manifestServiceFor } from '../test-support/manifest-dir';
 import { AppsService } from './apps.service';
 
@@ -16,9 +16,7 @@ const settings = (demo: boolean, days: number) =>
   `app:\n  demo:\n    enabled: ${demo}\n  trial:\n    days: ${days}\n`;
 
 async function clear(): Promise<void> {
-  await prisma.priceTier.deleteMany();
-  await prisma.priceList.deleteMany();
-  await prisma.app.deleteMany();
+  await clearApps();
 }
 
 function serviceFor(files: Record<string, string>): AppsService {

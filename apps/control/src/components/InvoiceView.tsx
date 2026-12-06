@@ -317,7 +317,7 @@ export function InvoiceView({
 
   const sendButton = !cancelled && (
     <Button
-      variant={sendIsPrimary ? 'primary' : 'ghost'}
+      variant={sendIsPrimary ? 'primary' : 'secondary'}
       loading={sendFlow.loadingPurpose === 'send'}
       onClick={() => sendFlow.start('send')}
     >
@@ -360,7 +360,8 @@ export function InvoiceView({
           {!sendIsPrimary && sendButton}
           {canReminder && !cancelled && (
             <Button
-              variant="ghost"
+              variant="secondary"
+              className="h-auto max-w-full whitespace-normal text-left"
               loading={sendFlow.loadingPurpose === 'reminder'}
               onClick={() => sendFlow.start('reminder')}
             >
@@ -535,7 +536,7 @@ export function InvoiceView({
               <td
                 className={`${tableRow.compact} ziffern-tabellarisch font-medium`}
               >
-                {formatAmount(p.grossAmount)}
+                {formatAmount(p.netAmount)}
               </td>
             </tr>
           ))}
@@ -552,7 +553,7 @@ export function InvoiceView({
                   {p.label}
                 </span>
                 <span className="shrink-0 text-sm font-semibold text-text ziffern-tabellarisch">
-                  {formatAmount(p.grossAmount)}
+                  {formatAmount(p.netAmount)}
                 </span>
               </div>
               <p className="text-sm text-leise ziffern-tabellarisch">

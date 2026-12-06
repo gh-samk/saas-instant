@@ -237,7 +237,6 @@ try {
         CONTROL_COOLIFY_PROJECT_UUID: 'mock-project',
         CONTROL_COOLIFY_SERVER_UUID: 'mock-server',
         CONTROL_COOLIFY_DEPLOY_KEY_UUID: 'mock-key',
-        CONTROL_COOLIFY_REPO: 'git@git.example.invalid:e2e/instance-compose.git',
         CONTROL_INSTANCE_SMTP_HOST: 'smtp.e2e-test.invalid',
         CONTROL_INSTANCE_SMTP_FROM: 'noreply@e2e-test.invalid',
         E2E_MOCK_COOLIFY_URL: mock.url,

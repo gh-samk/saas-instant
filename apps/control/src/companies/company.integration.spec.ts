@@ -1,11 +1,15 @@
 import { today, toDate } from '@saas-instant/shared';
 import { AuditService, AUDIT_ACTION, REMOVED } from '../audit/audit.service';
+import type { AppsService } from '../apps/apps.service';
+import { SubscriptionService } from '../subscriptions/subscription.service';
+import type { SubscriptionPhase } from '.prisma/control-client';
 import { StatusUnchangedError } from './company.errors';
 import {
   NAME_AFTER_DELETION,
   CompanyService,
 } from './company.service';
 import {
+  addSubscription,
   auditFrom,
   createCompany,
   newPrefix,
@@ -37,7 +41,17 @@ const Prefix = newPrefix('etappe2-org');
 const Source = { ip: '203.0.113.7', userAgent: 'Jest-Integration' };
 
 const audit = new AuditService(prisma);
-const service = new CompanyService(prisma, audit, sendDouble());
+const service = new CompanyService(prisma, audit);
+const subscriptionsWith = (send = sendDouble()) =>
+  new SubscriptionService(prisma, audit, send, { ready: async () => undefined } as unknown as AppsService);
+const subscriptions = subscriptionsWith();
+
+/** Der frühere Statuswechsel: jetzt ein Phasenwechsel des Abos der Organisation. */
+const phaseChange = (
+  company: { subscriptionId: string },
+  phase: SubscriptionPhase,
+  subs = subscriptions,
+) => subs.update(company.subscriptionId, { phase }, actor, Source);
 
 /**
  * Akteur ohne Konto: Der Fremdschlüssel auf `Benutzer` verlangt sonst ein
@@ -116,24 +130,11 @@ describe('Anlegen und Bearbeiten', () => {
   });
 
   it('gibt Geldbeträge als Zeichenkette heraus, nicht als Gleitkommazahl', async () => {
-    const created = await service.create(
-      { name: `${Prefix} Betrag` },
-      actor,
-      Source,
-    );
-    await service.paymentDetailsSet(
-      created.id,
-      { customAmount: 1234.5 },
-      actor,
-      Source,
-    );
+    const company = await createCompany(Prefix);
+    await subscriptions.setAmount(company.subscriptionId, { customAmount: 1234.5 }, actor, Source);
 
-    const paymentDetails = await service.paymentDetails(
-      created.id,
-      actor,
-      Source,
-    );
-    expect(paymentDetails.customAmount).toBe('1234.50');
+    const amount = await subscriptions.amount(company.subscriptionId, actor, Source);
+    expect(amount.customAmount).toBe('1234.50');
   });
 });
 
@@ -146,16 +147,13 @@ describe('Liste', () => {
         city: 'Marburg',
         contactName: 'Anna Berg',
         contactEmail: `anna.${identifier}@example.com`,
-        status: 'trial',
       },
       actor,
       Source,
     );
-    await service.create(
-      { name: `${identifier} Andere`, status: 'paying' },
-      actor,
-      Source,
-    );
+    await addSubscription(hit.id, 'trial');
+    const other = await service.create({ name: `${identifier} Andere` }, actor, Source);
+    await addSubscription(other.id, 'paying');
 
     const afterName = await service.list({ search: 'wiesenhof' });
     expect(afterName.companies.map((o) => o.id)).toContain(hit.id);
@@ -214,21 +212,9 @@ describe('Liste', () => {
 
   it('filtert auf MEHRERE Status zugleich', async () => {
     const identifier = newPrefix('mehrstatus');
-    const trial = await service.create(
-      { name: `${identifier} Test`, status: 'trial' },
-      actor,
-      Source,
-    );
-    const exempt = await service.create(
-      { name: `${identifier} Befreit`, status: 'exempt' },
-      actor,
-      Source,
-    );
-    await service.create(
-      { name: `${identifier} Zahlend`, status: 'paying' },
-      actor,
-      Source,
-    );
+    const trial = await createCompany(identifier, { status: 'trial' });
+    const exempt = await createCompany(identifier, { status: 'exempt' });
+    await createCompany(identifier, { status: 'paying' });
 
     const both = await service.list({
       status: ['trial', 'exempt'],
@@ -243,9 +229,9 @@ describe('Liste', () => {
 
   it('zaehlt die Chips OHNE den Statusfilter — sonst zeigten alle anderen eine Null', async () => {
     const identifier = newPrefix('chipzahl');
-    await service.create({ name: `${identifier} A`, status: 'inquiry' }, actor, Source);
-    await service.create({ name: `${identifier} B`, status: 'inquiry' }, actor, Source);
-    await service.create({ name: `${identifier} C`, status: 'paying' }, actor, Source);
+    await createCompany(identifier, { status: 'inquiry' });
+    await createCompany(identifier, { status: 'inquiry' });
+    await createCompany(identifier, { status: 'paying' });
 
     const filtered = await service.list({ status: ['inquiry'], search: identifier });
 
@@ -261,20 +247,23 @@ describe('Statuswechsel', () => {
   it('schreibt Notiz und Audit-Eintrag mit Vorher/Nachher', async () => {
     const company = await createCompany(Prefix, { status: 'inquiry' });
 
-    await service.statusChange(company.id, 'trial', actor, Source);
+    await phaseChange(company, 'trial');
 
     expect(await statusFrom(company.id)).toBe('trial');
     const notes = await notesFrom(company.id);
     expect(notes).toHaveLength(1);
     expect(notes[0].bySystem).toBe(true);
-    expect(notes[0].text).toMatch(/^Status gewechselt: Anfrage → Testphase, \d{2}\.\d{2}\.\d{4}$/);
+    expect(notes[0].text).toMatch(/^Status gewechselt: Anfrage → Testphase, \d{2}\.\d{2}\.\d{4} \(App [\w-]+\)$/);
 
     const entries = await auditFrom(
       company.id,
       AUDIT_ACTION.companyStatusChanged,
     );
     expect(entries).toHaveLength(1);
-    expect(entries[0].beforeValue).toEqual({ status: 'inquiry' });
+    expect(entries[0].beforeValue).toEqual({
+      status: 'inquiry',
+      subscriptionId: company.subscriptionId,
+    });
     expect(
       (entries[0].afterValue as { status: string }).status,
     ).toBe('trial');
@@ -284,20 +273,20 @@ describe('Statuswechsel', () => {
     const company = await createCompany(Prefix, { status: 'trial' });
 
     await expect(
-      service.statusChange(company.id, 'trial', actor, Source),
+      phaseChange(company, 'trial'),
     ).rejects.toBeInstanceOf(StatusUnchangedError);
     expect(await notesFrom(company.id)).toHaveLength(0);
   });
 
-  it('setzt letzterStatuswechselAm auf heute', async () => {
+  it('setzt lastPhaseChangeAt auf heute', async () => {
     const company = await createCompany(Prefix, { status: 'inquiry' });
-    await service.statusChange(company.id, 'trial', actor, Source);
+    await phaseChange(company, 'trial');
 
-    const row = await prisma.company.findUniqueOrThrow({
-      where: { id: company.id },
-      select: { lastStatusChangeAt: true },
+    const row = await prisma.subscription.findUniqueOrThrow({
+      where: { id: company.subscriptionId },
+      select: { lastPhaseChangeAt: true },
     });
-    expect(row.lastStatusChangeAt).not.toBeNull();
+    expect(row.lastPhaseChangeAt).not.toBeNull();
   });
 
   it('wechselt bei ZWEI GLEICHZEITIGEN Anfragen genau EINMAL', async () => {
@@ -314,8 +303,8 @@ describe('Statuswechsel', () => {
       });
 
       const results = await Promise.allSettled([
-        service.statusChange(company.id, 'trial', actor, Source),
-        service.statusChange(company.id, 'trial', actor, Source),
+        phaseChange(company, 'trial'),
+        phaseChange(company, 'trial'),
       ]);
 
       expect(results.filter((e) => e.status === 'fulfilled')).toHaveLength(1);
@@ -336,8 +325,8 @@ describe('Statuswechsel', () => {
       });
 
       const results = await Promise.allSettled([
-        service.statusChange(company.id, 'trial', actor, Source),
-        service.statusChange(company.id, 'ended', actor, Source),
+        phaseChange(company, 'trial'),
+        phaseChange(company, 'ended'),
       ]);
 
       expect(results.filter((e) => e.status === 'fulfilled')).toHaveLength(1);
@@ -349,15 +338,16 @@ describe('Statuswechsel', () => {
 describe('Aufnahmelink beim Wechsel auf Testphase', () => {
   it('geht genau einmal hinaus — auch bei Hin und Her', async () => {
     const send = sendDouble();
-    const withSend = new CompanyService(prisma, audit, send);
+    const withSend = subscriptionsWith(send);
     const company = await createCompany(Prefix, {
       status: 'inquiry',
       contactEmail: 'link@example.com',
+      customAmount: 10,
     });
 
-    await withSend.statusChange(company.id, 'trial', actor, Source);
-    await withSend.statusChange(company.id, 'paying', actor, Source);
-    await withSend.statusChange(company.id, 'trial', actor, Source);
+    await phaseChange(company, 'trial', withSend);
+    await phaseChange(company, 'paying', withSend);
+    await phaseChange(company, 'trial', withSend);
 
     expect(send.sent).toEqual([{ companyId: company.id, automatic: true }]);
     const row = await prisma.company.findUniqueOrThrow({
@@ -369,13 +359,13 @@ describe('Aufnahmelink beim Wechsel auf Testphase', () => {
 
   it('geht bei anderen Zielstatus nicht hinaus', async () => {
     const send = sendDouble();
-    const withSend = new CompanyService(prisma, audit, send);
+    const withSend = subscriptionsWith(send);
     const company = await createCompany(Prefix, {
       status: 'inquiry',
       contactEmail: 'link2@example.com',
     });
 
-    await withSend.statusChange(company.id, 'exempt', actor, Source);
+    await phaseChange(company, 'exempt', withSend);
 
     expect(send.sent).toHaveLength(0);
   });
@@ -461,7 +451,7 @@ describe('Gemeinsamer Verlauf am selben Tag', () => {
         contactName: 'Anna Berg',
       });
 
-      await service.statusChange(company.id, 'trial', actor, Source);
+      await phaseChange(company, 'trial');
       await service.contactPersonChange(
         company.id,
         { name: 'Tim Roth' },
@@ -751,7 +741,7 @@ describe('Organisation vollständig löschen', () => {
     });
     await prisma.instancePreview.create({
       data: {
-        companyId: created.id,
+        subscriptionId: created.subscriptionId,
         subdomain: `probe-${label}`.toLowerCase(),
         validUntil: new Date(Date.now() + 900_000),
       },
@@ -796,7 +786,7 @@ describe('Organisation vollständig löschen', () => {
     ).toBe(0);
     expect(
       await prisma.instancePreview.count({
-        where: { companyId: created.id },
+        where: { subscription: { companyId: created.id } },
       }),
     ).toBe(0);
     expect(
@@ -820,7 +810,7 @@ describe('Organisation vollständig löschen', () => {
     const created = await afterInquiryAndDemo('MitInstanz');
     await prisma.instance.create({
       data: {
-        companyId: created.id,
+        subscriptionId: created.subscriptionId,
         subdomain: `${Prefix}-instanz`.toLowerCase().replace(/[^a-z0-9-]/g, '-'),
         status: 'archived',
       },
@@ -892,7 +882,7 @@ describe('Organisation vollständig löschen', () => {
     const created = await afterInquiryAndDemo('DreiHindernisse');
     await prisma.instance.create({
       data: {
-        companyId: created.id,
+        subscriptionId: created.subscriptionId,
         subdomain: `${Prefix}-drei`.toLowerCase().replace(/[^a-z0-9-]/g, '-'),
         status: 'active',
       },

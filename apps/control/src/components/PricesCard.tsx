@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Button, Card, InputField, Skeleton, useToast } from '@saas-instant/ui';
 import {
   fetchPrices,
@@ -42,6 +42,28 @@ export interface PricesForm {
 const KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$/;
 
 const KEY_MAX = 60;
+
+const PART_ID: Record<string, string> = {
+  label: 'label',
+  maxPersons: 'max',
+  monthly: 'monthly',
+  halfYearly: 'half',
+  yearly: 'yearly',
+  setup: 'setup',
+  key: 'label',
+};
+const GENERAL_ID: Record<string, string> = {
+  tax: 'preis-steuersatz',
+  term: 'preis-zahlungsziel',
+  average: 'preis-durchschnitt',
+};
+
+/** Die Element-Id zu einem Schlüssel aus `Validation.fields`. */
+function fieldId(key: string): string {
+  if (GENERAL_ID[key]) return GENERAL_ID[key];
+  const [index, part] = key.split('.');
+  return `preis-${index}-${PART_ID[part ?? ''] ?? 'label'}`;
+}
 
 /**
  * Schlüssel für eine NEUE Stufe aus ihrem Namen: Kleinbuchstaben, Umlaute
@@ -120,6 +142,8 @@ export interface Validation {
   problems: string[];
   /** Fällt auf, blockiert aber nicht. */
   warnings: string[];
+  /** Fehler mit Bezug aufs Feld: `„<Zeile>.<Feld>"` beziehungsweise `tax`, `term`, `average`. */
+  fields: Record<string, string>;
   /** Die Liste, wie sie an den Server ginge; `null`, solange es Probleme gibt. */
   list: Omit<PriceList, 'updatedAt'> | null;
 }
@@ -133,26 +157,34 @@ export interface Validation {
 export function validate(form: PricesForm, t: TFunction): Validation {
   const problems: string[] = [];
   const warnings: string[] = [];
+  const fields: Record<string, string> = {};
+  /** Meldet ein Problem in der Liste und am Feld. */
+  const problem = (text: string, field?: string) => {
+    problems.push(text);
+    if (field) fields[field] ??= text;
+  };
 
   const taxRate = taxRateFrom(form.taxRate);
-  if (taxRate === null) problems.push(t('einstellungen.pricesErrTaxRate'));
+  if (taxRate === null) problem(t('einstellungen.pricesErrTaxRate'), 'tax');
   const paymentTerm = wholeNumber(form.paymentTerm, 0, 365);
-  if (paymentTerm === null) problems.push(t('einstellungen.pricesErrPaymentTerm'));
+  if (paymentTerm === null) problem(t('einstellungen.pricesErrPaymentTerm'), 'term');
   const averageDays = wholeNumber(form.averageDays, 1, 365);
-  if (averageDays === null) problems.push(t('einstellungen.pricesErrAverageDays'));
+  if (averageDays === null) problem(t('einstellungen.pricesErrAverageDays'), 'average');
 
   const seen = new Set<string>();
   const tiers: PriceListTier[] = [];
-  const active: { tier: PriceListTier; number: number }[] = [];
+  const active: { tier: PriceListTier; number: number; name: string; index: number }[] = [];
   let activeCount = 0;
   form.tiers.forEach((s, index) => {
     // Nummer wie in der Kartenüberschrift: aktive Stufen zählen nur unter sich.
     if (!s.archived) activeCount += 1;
     const n = s.archived ? index + 1 : activeCount;
-    if (s.label.trim() === '') problems.push(t('einstellungen.pricesErrLabel', { n }));
-    if (!KEY_PATTERN.test(s.key)) problems.push(t('einstellungen.pricesErrKey', { n }));
+    // In Meldungen steht die Bezeichnung der Stufe, nur ohne Namen ihre Nummer.
+    const name = s.label.trim() || t('einstellungen.pricesTierN', { n });
+    if (s.label.trim() === '') problem(t('einstellungen.pricesErrLabel', { name }), `${index}.label`);
+    if (!KEY_PATTERN.test(s.key)) problem(t('einstellungen.pricesErrKey', { name }), `${index}.key`);
     else if (seen.has(s.key)) {
-      problems.push(t('einstellungen.pricesErrKeyDuplicate', { n, key: s.key }));
+      problem(t('einstellungen.pricesErrKeyDuplicate', { name, key: s.key }), `${index}.key`);
     }
     seen.add(s.key);
 
@@ -160,12 +192,15 @@ export function validate(form: PricesForm, t: TFunction): Validation {
       const cent = centFromInput(v);
       return cent !== null && cent >= 0 ? cent : null;
     });
-    if (amounts.some((c) => c === null)) problems.push(t('einstellungen.pricesErrAmount', { n }));
+    if (amounts.some((c) => c === null)) {
+      const field = (['monthly', 'halfYearly', 'yearly', 'setup'] as const)[amounts.findIndex((c) => c === null)];
+      problem(t('einstellungen.pricesErrAmount', { name }), `${index}.${field}`);
+    }
 
     let maxPersons: number | null = null;
     if (s.maxPersons.trim() !== '') {
       maxPersons = wholeNumber(s.maxPersons, 1, 1_000_000);
-      if (maxPersons === null) problems.push(t('einstellungen.pricesErrMaxPersons', { n }));
+      if (maxPersons === null) problem(t('einstellungen.pricesErrMaxPersons', { name }), `${index}.maxPersons`);
     }
 
     const [monthly, halfYearly, yearly, setup] = amounts as (number | null)[];
@@ -181,19 +216,18 @@ export function validate(form: PricesForm, t: TFunction): Validation {
     };
     tiers.push(tier);
     if (!s.archived) {
-      active.push({ tier, number: n });
+      active.push({ tier, number: n, name, index });
       if (monthly !== null && yearly !== null && yearly >= monthly * 12 && monthly > 0) {
-        warnings.push(t('einstellungen.pricesWarnYearly', { n }));
+        warnings.push(t('einstellungen.pricesWarnYearly', { name }));
       }
       if (monthly !== null && halfYearly !== null && halfYearly >= monthly * 6 && monthly > 0) {
-        warnings.push(t('einstellungen.pricesWarnHalfYearly', { n }));
+        warnings.push(t('einstellungen.pricesWarnHalfYearly', { name }));
       }
     }
   });
 
-  if (active.length === 0) {
-    problems.push(t('einstellungen.pricesErrNoTier'));
-  } else {
+  // Keine aktive Stufe ist gültig (die letzte Stufe darf archiviert werden); die Oberfläche weist nur darauf hin.
+  if (active.length > 0) {
     const open = active.filter((a) => a.tier.maxPersons === null);
     if (open.length !== 1) {
       problems.push(t('einstellungen.pricesErrOpenCount', { count: open.length }));
@@ -204,18 +238,19 @@ export function validate(form: PricesForm, t: TFunction): Validation {
     for (const a of active) {
       if (a.tier.maxPersons === null) continue;
       if (previous !== null && a.tier.maxPersons <= previous) {
-        problems.push(t('einstellungen.pricesErrAscending', { n: a.number }));
+        problem(t('einstellungen.pricesErrAscending', { name: a.name }), `${a.index}.maxPersons`);
       }
       previous = a.tier.maxPersons;
     }
   }
 
   if (problems.length > 0 || taxRate === null || paymentTerm === null || averageDays === null) {
-    return { problems, warnings, list: null };
+    return { problems, warnings, fields, list: null };
   }
   return {
     problems,
     warnings,
+    fields,
     list: {
       taxRatePercent: taxRate,
       paymentTermDays: paymentTerm,
@@ -288,7 +323,7 @@ function Cell({
         id={id}
         aria-invalid={error ? true : undefined}
         aria-describedby={errorId}
-        className="w-full rounded-lg border border-rahmen-ui bg-flaeche px-3 py-2 text-text placeholder:text-still focus:border-primaer"
+        className="min-h-11 w-full rounded-lg border border-rahmen-ui bg-flaeche px-3 py-2 text-text placeholder:text-still focus:border-primaer lg:min-h-0"
         {...rest}
       />
       {error && (
@@ -301,9 +336,9 @@ function Cell({
   );
 }
 
-/** Mobil 44 px Trefferfläche (inline-flex zentriert den Text darin), ab `sm` kompakt. */
+/** Mobil 44 px Trefferfläche (inline-flex zentriert den Text darin), ab `lg` kompakt. */
 const LINK_BUTTON =
-  'mt-1 inline-flex min-h-11 items-center text-sm text-primaer underline-offset-2 hover:underline focus-visible:underline sm:min-h-6';
+  'mt-1 inline-flex min-h-11 items-center text-sm text-primaer underline-offset-2 hover:underline focus-visible:underline lg:min-h-6';
 
 /**
  * Einstellungen → Preise.
@@ -315,7 +350,14 @@ const LINK_BUTTON =
  * ändert sich der Schlüssel einer gespeicherten Stufe nie; nur neue Stufen
  * bekommen einen aus ihrem Namen erzeugten.
  */
-export function PricesCard({ totpPossible = false }: { totpPossible?: boolean }) {
+export function PricesCard({
+  totpPossible = false,
+  app,
+}: {
+  totpPossible?: boolean;
+  /** Preisliste einer App (Reiter „Preise“ der App-Seite); ohne Angabe die der Standard-App. */
+  app?: { slug: string; name: string };
+}) {
   const t = useT();
   const toast = useToast();
   const evidenceState = useSecondFactorEvidence();
@@ -327,13 +369,19 @@ export function PricesCard({ totpPossible = false }: { totpPossible?: boolean })
   /** Prüfmeldungen des Servers: `„<Zeile>.<Feld>"` → Text; der Rest als Liste. */
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [serverSummary, setServerSummary] = useState<string[]>([]);
+  /** Es wurde schon einmal ein Speichern mit Fehlern versucht: erst dann stehen Fehler an den Feldern. */
+  const [tried, setTried] = useState(false);
+  /** Nach Archivieren/Entfernen: Position der Zeile, die nachrückt (Fokus dorthin, sonst auf die Überschrift). */
+  const [focusRow, setFocusRow] = useState<number | null>(null);
+  const tiersHeading = useRef<HTMLHeadingElement>(null);
+  const rows = useRef<HTMLUListElement>(null);
 
   const { dirty, baseline, isDirty, markSaved } = useDirtyState(form);
   useUnsavedChanges(isDirty);
 
   useEffect(() => {
     let active = true;
-    fetchPrices()
+    fetchPrices(app?.slug)
       .then((list) => {
         if (!active) return;
         const loaded = formFrom(list);
@@ -346,7 +394,14 @@ export function PricesCard({ totpPossible = false }: { totpPossible?: boolean })
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [app?.slug]);
+
+  useEffect(() => {
+    if (focusRow === null) return;
+    const next = rows.current?.children[focusRow]?.querySelector<HTMLInputElement>('input');
+    (next ?? tiersHeading.current)?.focus();
+    setFocusRow(null);
+  }, [focusRow, form]);
 
   const check = useMemo(() => (form ? validate(form, t) : null), [form, t]);
 
@@ -402,6 +457,7 @@ export function PricesCard({ totpPossible = false }: { totpPossible?: boolean })
   function removeTier(index: number) {
     const tier = form?.tiers[index];
     if (!tier) return;
+    setFocusRow(form!.tiers.slice(0, index).filter((x) => !x.archived).length);
     if (tier.isNew) change((f) => ({ ...f, tiers: f.tiers.filter((_, i) => i !== index) }));
     else changeTier(index, { archived: true });
   }
@@ -474,6 +530,10 @@ export function PricesCard({ totpPossible = false }: { totpPossible?: boolean })
   async function save(evidence?: SecondFactorEvidence) {
     if (!check?.list) {
       setError(t('einstellungen.pricesFixFirst'));
+      setTried(true);
+      // Fokus aufs erste Feld mit Fehler.
+      const first = Object.keys(check?.fields ?? {})[0];
+      if (first) requestAnimationFrame(() => document.getElementById(fieldId(first))?.focus());
       return;
     }
     setSaving(true);
@@ -481,12 +541,13 @@ export function PricesCard({ totpPossible = false }: { totpPossible?: boolean })
     setFieldErrors({});
     setServerSummary([]);
     try {
-      const result = await savePrices(check.list, evidence);
+      const result = await savePrices(check.list, evidence, app?.slug);
       evidenceState.close();
       const next = formFrom(result);
       setSaved(result);
       setForm(next);
       markSaved(() => next);
+      setTried(false);
       toast.show(t('einstellungen.pricesSaved'));
     } catch (f) {
       if (evidenceState.handle(f, evidence)) return;
@@ -543,7 +604,8 @@ export function PricesCard({ totpPossible = false }: { totpPossible?: boolean })
   function tierRow(index: number) {
     const s = form!.tiers[index]!;
     const id = `preis-${index}`;
-    const err = (part: keyof TierForm) => fieldErrors[`${index}.${part}`];
+    const err = (part: keyof TierForm) =>
+      fieldErrors[`${index}.${part}`] ?? (tried ? check?.fields[`${index}.${part}`] : undefined);
     const hint = rangeHint(index);
     return (
       <li
@@ -635,7 +697,8 @@ export function PricesCard({ totpPossible = false }: { totpPossible?: boolean })
           <Button
             variant="secondary"
             size="sm"
-            className="min-h-11 sm:min-h-8"
+            className="min-h-11 lg:min-h-8"
+            title={s.isNew ? t('einstellungen.pricesRemoveNewHelp') : t('einstellungen.pricesArchiveHelp')}
             onClick={() => removeTier(index)}
           >
             {s.isNew ? t('einstellungen.pricesRemoveNew') : t('einstellungen.pricesArchive')}
@@ -659,8 +722,12 @@ export function PricesCard({ totpPossible = false }: { totpPossible?: boolean })
 
   return (
     <div>
-      <h2 className="mb-1 text-lg font-semibold text-text">{t('einstellungen.pricesHeading')}</h2>
-      <p className="mb-4 text-sm text-leise">{t('einstellungen.pricesIntro')}</p>
+      <h2 className="mb-1 text-lg font-semibold text-text">
+        {app ? t('einstellungen.pricesAppHeading', { name: app.name }) : t('einstellungen.pricesHeading')}
+      </h2>
+      <p className="mb-4 text-sm text-leise">
+        {app ? t('einstellungen.pricesAppIntro') : t('einstellungen.pricesIntro')}
+      </p>
 
       <Card className="mb-4 p-5">
         <h3 className="mb-3 text-base font-semibold text-text">
@@ -671,12 +738,14 @@ export function PricesCard({ totpPossible = false }: { totpPossible?: boolean })
             label={t('einstellungen.pricesTaxRate')}
             id="preis-steuersatz"
             inputMode="decimal"
+            error={tried ? check?.fields.tax : undefined}
             value={form.taxRate}
             onChange={(e) => change((f) => ({ ...f, taxRate: e.target.value }))}
           />
           <InputField
             label={t('einstellungen.pricesPaymentTerm')}
             id="preis-zahlungsziel"
+            error={tried ? check?.fields.term : undefined}
             inputMode="numeric"
             value={form.paymentTerm}
             onChange={(e) => change((f) => ({ ...f, paymentTerm: e.target.value }))}
@@ -684,6 +753,7 @@ export function PricesCard({ totpPossible = false }: { totpPossible?: boolean })
           <InputField
             label={t('einstellungen.pricesAverageDays')}
             id="preis-durchschnitt"
+            error={tried ? check?.fields.average : undefined}
             inputMode="numeric"
             value={form.averageDays}
             helperText={t('einstellungen.pricesAverageHint')}
@@ -692,7 +762,7 @@ export function PricesCard({ totpPossible = false }: { totpPossible?: boolean })
         </div>
       </Card>
 
-      <h3 className="mb-1 text-base font-semibold text-text">
+      <h3 ref={tiersHeading} tabIndex={-1} className="mb-1 text-base font-semibold text-text">
         {t('einstellungen.pricesTiersHeading')}
       </h3>
       <p className="mb-2 text-sm text-leise">
@@ -708,13 +778,18 @@ export function PricesCard({ totpPossible = false }: { totpPossible?: boolean })
           ))}
           <span className="invisible">{t('einstellungen.pricesArchive')}</span>
         </div>
-        <ul className="space-y-3 @3xl:space-y-0">{activeIndexes.map((i) => tierRow(i))}</ul>
+        <ul ref={rows} className="space-y-3 @3xl:space-y-0">{activeIndexes.map((i) => tierRow(i))}</ul>
       </div>
       <div className="mt-3">
         <Button variant="secondaryGreen" onClick={addTier}>
           {t('einstellungen.pricesAddTier')}
         </Button>
       </div>
+      {activeIndexes.length === 0 && (
+        <p role="note" className="mt-3 text-sm text-leise">
+          {t('einstellungen.pricesNoActive')}
+        </p>
+      )}
       {coverageText !== '' && (
         <p className="mt-3 text-sm text-leise">
           {t('einstellungen.pricesCoverage', { text: coverageText })}

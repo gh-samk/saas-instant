@@ -4,6 +4,7 @@ import {
   HttpCode,
   Param,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -21,6 +22,8 @@ import {
   InvitationSendService,
   type InvitationLinkSend,
 } from './invitation-send.service';
+import { SubscriptionService } from '../subscriptions/subscription.service';
+import { InstanceNotFoundError } from './instance.errors';
 import { InstanceService } from './instance.service';
 
 /**
@@ -50,6 +53,7 @@ export class InstanceConfidentialController {
   constructor(
     private readonly instances: InstanceService,
     private readonly sender: InvitationSendService,
+    private readonly subscriptions: SubscriptionService,
   ) {}
 
   @Post(':id/instance/invitation-link/reveal')
@@ -66,9 +70,13 @@ export class InstanceConfidentialController {
     @Param('id') id: string,
     @Body() _dto: EvidenceDto,
     @Req() req: Request,
+    @Query('app') app?: string,
   ): Promise<{ invitationLink: string | null }> {
+    // Das Abo wird gewählt wie am `InstanceController` (UI 2.0: App-Auswahl).
+    const subscription = await this.subscriptions.resolve(id, app, false);
+    if (subscription === null) return { invitationLink: null };
     return this.instances.invitationLink(
-      id,
+      subscription,
       asActor(user),
       sourceFrom(req),
     );
@@ -97,7 +105,10 @@ export class InstanceConfidentialController {
     @Param('id') id: string,
     @Body() _dto: EvidenceDto,
     @Req() req: Request,
+    @Query('app') app?: string,
   ): Promise<InvitationLinkSend> {
-    return this.sender.send(id, asActor(user), sourceFrom(req));
+    const subscription = await this.subscriptions.resolve(id, app, false);
+    if (subscription === null) throw new InstanceNotFoundError();
+    return this.sender.send(subscription, asActor(user), sourceFrom(req));
   }
 }

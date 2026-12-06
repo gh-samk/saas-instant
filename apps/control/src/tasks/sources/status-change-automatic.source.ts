@@ -1,6 +1,8 @@
 import { dateStringFromDate, toDate } from '@saas-instant/shared';
 import { AUDIT_ACTION } from '../../audit/audit.service';
 import { statusLabelOf } from '../../companies/status-label';
+import { derivedStatus } from '../../subscriptions/subscription.status';
+import { COMPANY_REF_SELECT } from '../company-ref';
 import { urgencyFrom } from '../urgency';
 import type {
   Task,
@@ -53,9 +55,11 @@ export const statusChangeAutomatic: TaskSource = {
     ];
     const companies = await context.prisma.company.findMany({
       where: { id: { in: identifiers } },
-      select: { id: true, name: true, status: true },
+      select: COMPANY_REF_SELECT,
     });
-    const afterIdentifier = new Map(companies.map((o) => [o.id, o]));
+    const afterIdentifier = new Map(
+      companies.map((o) => [o.id, { id: o.id, name: o.name, status: derivedStatus(o.subscriptions) }]),
+    );
 
     const tasks = entries.flatMap((entry) => {
       const company =

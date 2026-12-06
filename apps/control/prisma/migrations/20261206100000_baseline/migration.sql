@@ -8,7 +8,7 @@ CREATE TYPE "AccessRole" AS ENUM ('admin', 'staff');
 CREATE TYPE "EmergencyKind" AS ENUM ('passkey', 'password');
 
 -- CreateEnum
-CREATE TYPE "CompanyStatus" AS ENUM ('inquiry', 'trial', 'paying', 'exempt', 'ended');
+CREATE TYPE "SubscriptionPhase" AS ENUM ('inquiry', 'demo', 'trial', 'paying', 'paused', 'exempt', 'ended');
 
 -- CreateEnum
 CREATE TYPE "PaymentInterval" AS ENUM ('yearly', 'half_yearly', 'monthly');
@@ -20,7 +20,7 @@ CREATE TYPE "PaymentMethod" AS ENUM ('direct_debit', 'bank_transfer');
 CREATE TYPE "Source" AS ENUM ('form', 'phone', 'referral', 'event');
 
 -- CreateEnum
-CREATE TYPE "InstanceStatus" AS ENUM ('provisioning', 'active', 'stopped', 'archived');
+CREATE TYPE "InstanceStatus" AS ENUM ('provisioning', 'active', 'stopped', 'paused', 'archived');
 
 -- CreateEnum
 CREATE TYPE "InvoiceStatus" AS ENUM ('draft', 'finalized', 'sent', 'paid', 'partially_paid', 'overdue', 'cancelled');
@@ -35,13 +35,16 @@ CREATE TYPE "BackupKind" AS ENUM ('instance', 'control', 'invoices');
 CREATE TYPE "MailChannel" AS ENUM ('transactional', 'marketing');
 
 -- CreateEnum
+CREATE TYPE "AppMailKind" AS ENUM ('confirmation', 'demo', 'intake', 'setup', 'trial_reminder', 'paused', 'rejection', 'trial_extended');
+
+-- CreateEnum
 CREATE TYPE "DeliveryStatus" AS ENUM ('queued', 'sending', 'sent', 'rejected', 'failed');
 
 -- CreateEnum
 CREATE TYPE "ConsentStatus" AS ENUM ('unconfirmed', 'confirmed', 'unsubscribed', 'hard_bounced', 'spam_reported');
 
 -- CreateEnum
-CREATE TYPE "InquiryKind" AS ENUM ('demo', 'pilot');
+CREATE TYPE "InquiryKind" AS ENUM ('demo', 'trial', 'paid');
 
 -- CreateEnum
 CREATE TYPE "InquiryOutcome" AS ENUM ('credentials_sent', 'confirmation_sent', 'already_triggered', 'quota_exhausted', 'send_failed');
@@ -169,12 +172,6 @@ CREATE TABLE "Company" (
     "deputyEmail" TEXT,
     "deputyPhone" TEXT,
     "deputyRole" TEXT,
-    "status" "CompanyStatus" NOT NULL DEFAULT 'inquiry',
-    "lastStatusChangeAt" DATE,
-    "endedAt" DATE,
-    "priceTier" TEXT,
-    "customAmount" DECIMAL(10,2),
-    "paymentInterval" "PaymentInterval",
     "paymentMethod" "PaymentMethod",
     "sepaMandateReference" TEXT,
     "sepaMandateDate" DATE,
@@ -189,7 +186,6 @@ CREATE TABLE "Company" (
     "pilotDecisionDate" DATE,
     "reviewDueDate" DATE,
     "reviewDoneAt" DATE,
-    "instanceStartDate" DATE,
     "newsletterConsentStatus" "ConsentStatus",
     "source" "Source",
     "notes" TEXT,
@@ -205,9 +201,34 @@ CREATE TABLE "Company" (
 );
 
 -- CreateTable
-CREATE TABLE "Instance" (
+CREATE TABLE "Subscription" (
     "id" TEXT NOT NULL,
     "companyId" TEXT NOT NULL,
+    "appId" TEXT NOT NULL,
+    "phase" "SubscriptionPhase" NOT NULL DEFAULT 'inquiry',
+    "startedAt" DATE,
+    "trialEndsAt" DATE,
+    "priceTier" TEXT,
+    "customAmount" DECIMAL(10,2),
+    "paymentInterval" "PaymentInterval",
+    "lastPhaseChangeAt" DATE,
+    "endedAt" DATE,
+    "pausedAutomatically" BOOLEAN NOT NULL DEFAULT false,
+    "awaitingApproval" BOOLEAN NOT NULL DEFAULT false,
+    "registrationKind" "InquiryKind",
+    "confirmTokenHash" TEXT,
+    "confirmTokenExpiresAt" TIMESTAMP(3),
+    "confirmedAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "Subscription_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "Instance" (
+    "id" TEXT NOT NULL,
+    "subscriptionId" TEXT NOT NULL,
     "subdomain" TEXT NOT NULL,
     "provider" TEXT NOT NULL DEFAULT 'coolify',
     "providerRef" TEXT,
@@ -217,6 +238,7 @@ CREATE TABLE "Instance" (
     "status" "InstanceStatus" NOT NULL DEFAULT 'provisioning',
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "archivedAt" DATE,
+    "deletedAt" DATE,
     "appVersion" TEXT,
     "lastMetricsFetchAt" TIMESTAMP(3),
     "setupCompletedAt" DATE,
@@ -245,7 +267,7 @@ CREATE TABLE "Backup" (
 -- CreateTable
 CREATE TABLE "InstancePreview" (
     "id" TEXT NOT NULL,
-    "companyId" TEXT NOT NULL,
+    "subscriptionId" TEXT NOT NULL,
     "subdomain" TEXT NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "validUntil" TIMESTAMP(3) NOT NULL,
@@ -272,8 +294,7 @@ CREATE TABLE "Metric" (
     "instanceId" TEXT NOT NULL,
     "date" DATE NOT NULL,
     "activePersons" INTEGER,
-    "circles" INTEGER,
-    "lastEntryAt" DATE,
+    "values" JSONB NOT NULL DEFAULT '{}',
     "lastLoginAt" DATE,
     "appVersion" TEXT,
     "fetchSuccessful" BOOLEAN NOT NULL DEFAULT true,
@@ -289,6 +310,7 @@ CREATE TABLE "IntakeAccess" (
     "id" TEXT NOT NULL,
     "companyId" TEXT NOT NULL,
     "tokenHash" TEXT NOT NULL,
+    "subscriptionId" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "expiresAt" TIMESTAMP(3) NOT NULL,
     "redeemedAt" TIMESTAMP(3),
@@ -393,6 +415,7 @@ CREATE TABLE "InvoiceLine" (
     "netAmount" DECIMAL(10,2) NOT NULL,
     "taxAmount" DECIMAL(10,2) NOT NULL,
     "grossAmount" DECIMAL(10,2) NOT NULL,
+    "appId" TEXT,
     "priceTierKey" TEXT,
     "priceTierLabel" TEXT,
     "taxCategory" TEXT NOT NULL DEFAULT 'S',
@@ -440,6 +463,10 @@ CREATE TABLE "MailDelivery" (
     "lastErrorClass" TEXT,
     "lastAttemptAt" TIMESTAMP(3),
     "nextAttemptFrom" TIMESTAMP(3),
+    "appId" TEXT,
+    "quotaKeyHash" TEXT,
+    "quotaDomainHash" TEXT,
+    "dedupeKey" TEXT,
 
     CONSTRAINT "MailDelivery_pkey" PRIMARY KEY ("id")
 );
@@ -525,11 +552,32 @@ CREATE TABLE "App" (
     "active" BOOLEAN NOT NULL DEFAULT true,
     "demoEnabled" BOOLEAN NOT NULL,
     "trialDays" INTEGER NOT NULL,
+    "inquiryKeyHash" TEXT,
+    "inquiryKeyRotatedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "App_pkey" PRIMARY KEY ("id")
 );
+
+-- CreateTable
+CREATE TABLE "AppMailTemplate" (
+    "id" TEXT NOT NULL,
+    "appId" TEXT NOT NULL,
+    "kind" "AppMailKind" NOT NULL,
+    "subject" TEXT NOT NULL,
+    "text" TEXT NOT NULL,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+    "updatedBy" TEXT,
+
+    CONSTRAINT "AppMailTemplate_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateIndex
+CREATE UNIQUE INDEX "AppMailTemplate_appId_kind_key" ON "AppMailTemplate"("appId", "kind");
+
+-- AddForeignKey
+ALTER TABLE "AppMailTemplate" ADD CONSTRAINT "AppMailTemplate_appId_fkey" FOREIGN KEY ("appId") REFERENCES "App"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- CreateTable
 CREATE TABLE "PriceList" (
@@ -686,16 +734,26 @@ CREATE UNIQUE INDEX "EmergencyEnrollment_tokenHash_key" ON "EmergencyEnrollment"
 CREATE INDEX "EmergencyEnrollment_userId_idx" ON "EmergencyEnrollment"("userId");
 
 -- CreateIndex
-CREATE INDEX "Company_status_idx" ON "Company"("status");
-
--- CreateIndex
 CREATE INDEX "Company_contactEmailIdx_idx" ON "Company"("contactEmailIdx");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "Instance_companyId_key" ON "Instance"("companyId");
+CREATE INDEX "Subscription_phase_idx" ON "Subscription"("phase");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "Instance_subdomain_key" ON "Instance"("subdomain");
+CREATE UNIQUE INDEX "Subscription_confirmTokenHash_key" ON "Subscription"("confirmTokenHash");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "Subscription_companyId_appId_key" ON "Subscription"("companyId", "appId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "Instance_subscriptionId_key" ON "Instance"("subscriptionId");
+
+-- CreateIndex
+CREATE INDEX "Instance_subdomain_idx" ON "Instance"("subdomain");
+
+-- Je Subdomain höchstens eine NICHT gelöschte Instanz. Die Löschung behält die Zeile als Eckdatensatz (`deletedAt`);
+-- ein voller Unique-Index ließe diese Subdomain nie wieder zu. Prisma kennt partielle Indizes nicht, deshalb von Hand.
+CREATE UNIQUE INDEX "Instance_subdomain_live_key" ON "Instance"("subdomain") WHERE "deletedAt" IS NULL;
 
 -- CreateIndex
 CREATE INDEX "Backup_instanceId_date_idx" ON "Backup"("instanceId", "date");
@@ -704,7 +762,7 @@ CREATE INDEX "Backup_instanceId_date_idx" ON "Backup"("instanceId", "date");
 CREATE UNIQUE INDEX "Backup_instanceId_date_key" ON "Backup"("instanceId", "date");
 
 -- CreateIndex
-CREATE INDEX "InstancePreview_companyId_subdomain_idx" ON "InstancePreview"("companyId", "subdomain");
+CREATE INDEX "InstancePreview_subscriptionId_subdomain_idx" ON "InstancePreview"("subscriptionId", "subdomain");
 
 -- CreateIndex
 CREATE INDEX "ReconciliationRun_executedAt_idx" ON "ReconciliationRun"("executedAt");
@@ -720,6 +778,9 @@ CREATE UNIQUE INDEX "IntakeAccess_tokenHash_key" ON "IntakeAccess"("tokenHash");
 
 -- CreateIndex
 CREATE INDEX "IntakeAccess_companyId_idx" ON "IntakeAccess"("companyId");
+
+-- CreateIndex
+CREATE INDEX "IntakeAccess_subscriptionId_idx" ON "IntakeAccess"("subscriptionId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "Note_sequence_key" ON "Note"("sequence");
@@ -749,10 +810,19 @@ CREATE INDEX "InvoiceLine_invoiceId_idx" ON "InvoiceLine"("invoiceId");
 CREATE UNIQUE INDEX "MailTemplate_name_key" ON "MailTemplate"("name");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "MailDelivery_dedupeKey_key" ON "MailDelivery"("dedupeKey");
+
+-- CreateIndex
 CREATE INDEX "MailDelivery_companyId_idx" ON "MailDelivery"("companyId");
 
 -- CreateIndex
 CREATE INDEX "MailDelivery_deliveryStatus_idx" ON "MailDelivery"("deliveryStatus");
+
+-- CreateIndex
+CREATE INDEX "MailDelivery_quotaKeyHash_createdAt_idx" ON "MailDelivery"("quotaKeyHash", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "MailDelivery_quotaDomainHash_createdAt_idx" ON "MailDelivery"("quotaDomainHash", "createdAt");
 
 -- CreateIndex
 CREATE INDEX "MailDelivery_consentId_idx" ON "MailDelivery"("consentId");
@@ -833,19 +903,28 @@ ALTER TABLE "Device" ADD CONSTRAINT "Device_userId_fkey" FOREIGN KEY ("userId") 
 ALTER TABLE "EmergencyEnrollment" ADD CONSTRAINT "EmergencyEnrollment_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "Instance" ADD CONSTRAINT "Instance_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "Subscription" ADD CONSTRAINT "Subscription_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Subscription" ADD CONSTRAINT "Subscription_appId_fkey" FOREIGN KEY ("appId") REFERENCES "App"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Instance" ADD CONSTRAINT "Instance_subscriptionId_fkey" FOREIGN KEY ("subscriptionId") REFERENCES "Subscription"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "Backup" ADD CONSTRAINT "Backup_instanceId_fkey" FOREIGN KEY ("instanceId") REFERENCES "Instance"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "InstancePreview" ADD CONSTRAINT "InstancePreview_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "InstancePreview" ADD CONSTRAINT "InstancePreview_subscriptionId_fkey" FOREIGN KEY ("subscriptionId") REFERENCES "Subscription"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "Metric" ADD CONSTRAINT "Metric_instanceId_fkey" FOREIGN KEY ("instanceId") REFERENCES "Instance"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "IntakeAccess" ADD CONSTRAINT "IntakeAccess_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "IntakeAccess" ADD CONSTRAINT "IntakeAccess_subscriptionId_fkey" FOREIGN KEY ("subscriptionId") REFERENCES "Subscription"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "Note" ADD CONSTRAINT "Note_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -858,6 +937,9 @@ ALTER TABLE "Invoice" ADD CONSTRAINT "Invoice_cancelledInvoiceId_fkey" FOREIGN K
 
 -- AddForeignKey
 ALTER TABLE "InvoiceLine" ADD CONSTRAINT "InvoiceLine_invoiceId_fkey" FOREIGN KEY ("invoiceId") REFERENCES "Invoice"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "InvoiceLine" ADD CONSTRAINT "InvoiceLine_appId_fkey" FOREIGN KEY ("appId") REFERENCES "App"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "MailDelivery" ADD CONSTRAINT "MailDelivery_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE RESTRICT ON UPDATE CASCADE;

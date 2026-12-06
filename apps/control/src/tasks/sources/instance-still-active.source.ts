@@ -1,4 +1,6 @@
 import { dateStringFromDate } from '@saas-instant/shared';
+import { derivedStatus } from '../../subscriptions/subscription.status';
+import { COMPANY_REF_SELECT } from '../company-ref';
 import { urgencyFrom } from '../urgency';
 import type { TasksContext, TaskSource, SourceResult } from '../tasks.types';
 
@@ -7,49 +9,58 @@ import type { TasksContext, TaskSource, SourceResult } from '../tasks.types';
  *
  * Sie ARCHIVIERT NICHTS (R4): Archivieren sichert und stoppt die Instanz und
  * bleibt ein bewusster Klick. Die Aufgabe führt nur zur Organisation. Fällig
- * ist sie ab dem Tag des Statuswechsels.
+ * ist sie ab dem Tag des Phasenwechsels.
  */
 export const instanceStillActive: TaskSource = {
   kind: 'instance_still_active',
 
   async collect(context: TasksContext): Promise<SourceResult> {
+    // Je ABO: Eine Organisation kann ein beendetes und ein laufendes Abo haben.
     const where = {
-      status: 'ended' as const,
+      phase: 'ended' as const,
       instance: { is: { status: { not: 'archived' as const } } },
     };
 
     const [rows, total] = await Promise.all([
-      context.prisma.company.findMany({
+      context.prisma.subscription.findMany({
         where,
-        select: { id: true, name: true, status: true, lastStatusChangeAt: true },
-        orderBy: { lastStatusChangeAt: 'asc' },
+        select: {
+          lastPhaseChangeAt: true,
+          app: { select: { slug: true } },
+          company: { select: COMPANY_REF_SELECT },
+        },
+        orderBy: { lastPhaseChangeAt: 'asc' },
         take: context.limit,
       }),
-      context.prisma.company.count({ where }),
+      context.prisma.subscription.count({ where }),
     ]);
 
     return {
       total,
       tasks: rows.map((row) => {
         const dueAt =
-          row.lastStatusChangeAt === null
+          row.lastPhaseChangeAt === null
             ? context.todayDay
-            : dateStringFromDate(row.lastStatusChangeAt);
+            : dateStringFromDate(row.lastPhaseChangeAt);
         return {
           kind: 'instance_still_active' as const,
           dueAt,
           urgency: urgencyFrom(dueAt, context.todayDay),
-          title: `Instanz von ${row.name} noch aktiv`,
+          title: `Instanz von ${row.company.name} (${row.app.slug}) noch aktiv`,
           reason:
-            'Die Organisation ist beendet, ihre Instanz ist aber nicht ' +
+            'Das Abo ist beendet, seine Instanz ist aber nicht ' +
             'archiviert. Archivieren sichert und stoppt sie; das geschieht ' +
             'nur auf deinen Klick.',
           action: {
             kind: 'company_open' as const,
             label: 'Instanz archivieren',
-            target: `/companies/${row.id}`,
+            target: `/companies/${row.company.id}`,
           },
-          company: { id: row.id, name: row.name, status: row.status },
+          company: {
+            id: row.company.id,
+            name: row.company.name,
+            status: derivedStatus(row.company.subscriptions),
+          },
         };
       }),
     };

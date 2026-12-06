@@ -37,6 +37,7 @@ export const getSetupStatusViaHttp: SetupStatusFetch = async (
   try {
     const response = await fetch(url, {
       signal: abort.signal,
+      redirect: 'error',
       headers: { Accept: 'application/json' },
     });
     if (!response.ok) return 'unknown';

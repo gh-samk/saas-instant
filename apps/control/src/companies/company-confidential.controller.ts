@@ -117,7 +117,9 @@ export class CompanyConfidentialController {
   }
 
   /**
-   * Löscht die Kontaktdaten — von Hand ausgelöst, niemals automatisch (R4).
+   * Löscht die Kontaktdaten — von Hand ausgelöst (R4). Ausdrückliche Ausnahme für Löschersuchen nach Art. 17 DSGVO: Sie
+   * wirkt auch bei laufenden Abos. Die automatische Anonymisierung nach einer Instanzlöschung (`PurgeService`) gibt es
+   * nur, wenn kein Abo der Organisation mehr läuft.
    *
    * Das ist die Handlung, auf die die Dashboard-Aufgabe „Löschung prüfen"
    * hinausläuft. Ohne sie wäre der Vorschlag eine Zusage, die niemand einlösen

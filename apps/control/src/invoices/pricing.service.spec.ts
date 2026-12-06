@@ -1,6 +1,11 @@
 import { PricingService } from './pricing.service';
 import { PRICE_PRESETS, type PricingConfigService } from './pricing.config';
 import type { PrismaService } from '../prisma/prisma.service';
+import { CompanyNotFoundError } from '../companies/company.errors';
+import {
+  SubscriptionAmbiguousError,
+  SubscriptionNotFoundError,
+} from '../subscriptions/subscription.errors';
 
 /**
  * Der Vertrag der Organisation im Stufenvorschlag.
@@ -19,13 +24,11 @@ function service(
   setupLines = 0,
 ): PricingService {
   const prisma = {
-    company: {
-      findUnique: async () => ({
-        customAmount: null,
-        instanceStartDate: null,
-        instance: null,
-        ...company,
-      }),
+    company: { count: async () => 1 },
+    subscription: {
+      findMany: async () => [
+        { appId: 'app-1', customAmount: null, trialEndsAt: null, instance: null, ...company },
+      ],
     },
     metric: { findMany: async () => [] },
     invoiceLine: { count: async () => setupLines },
@@ -69,6 +72,49 @@ describe('Stufenvorschlag: Vertrag der Organisation', () => {
   });
 });
 
+describe('Stufenvorschlag: je Abo', () => {
+  function withSubscriptions(rows: unknown[], companies = 1): PricingService {
+    const prisma = {
+      company: { count: async () => companies },
+      subscription: { findMany: async () => rows },
+      metric: { findMany: async () => [] },
+      invoiceLine: { count: async () => 0 },
+    } as unknown as PrismaService;
+    const config = {
+      read: () => PRICE_PRESETS,
+      tier: () => null,
+    } as unknown as PricingConfigService;
+    return new PricingService(prisma, config);
+  }
+
+  it('nennt die App des Abos im Vertrag und leitet den Abrechnungsbeginn vom Ende der Testphase ab', async () => {
+    const result = await withSubscriptions([
+      {
+        appId: 'app-7',
+        priceTier: null,
+        paymentInterval: null,
+        customAmount: null,
+        trialEndsAt: new Date('2026-08-20T00:00:00Z'),
+        instance: null,
+      },
+    ]).suggestion('c1', '2026-08-17');
+    expect(result.contract.appId).toBe('app-7');
+    expect(result.subscriptionCalculableFrom).toBe('2026-08-20');
+    expect(result.subscriptionCalculable).toBe(false);
+  });
+
+  it('verlangt bei mehreren Abos eine App, statt eines zu raten', async () => {
+    await expect(
+      withSubscriptions([{ appId: 'a' }, { appId: 'b' }]).suggestion('c1', '2026-08-17'),
+    ).rejects.toBeInstanceOf(SubscriptionAmbiguousError);
+  });
+
+  it('meldet fehlendes Abo und fehlende Organisation', async () => {
+    await expect(withSubscriptions([]).suggestion('c1')).rejects.toBeInstanceOf(SubscriptionNotFoundError);
+    await expect(withSubscriptions([], 0).suggestion('c1')).rejects.toBeInstanceOf(CompanyNotFoundError);
+  });
+});
+
 describe('Stufenvorschlag: Einrichtung nur einmal [N8f]', () => {
   const contract = { priceTier: 'stufe2', paymentInterval: 'yearly' as const };
 
@@ -87,13 +133,11 @@ describe('Stufenvorschlag: Einrichtung nur einmal [N8f]', () => {
   it('zählt nur festgeschriebene, nicht stornierte Rechnungen der Organisation', async () => {
     let seen: unknown;
     const prisma = {
-      company: {
-        findUnique: async () => ({
-          customAmount: null,
-          instanceStartDate: null,
-          instance: null,
-          ...contract,
-        }),
+      company: { count: async () => 1 },
+      subscription: {
+        findMany: async () => [
+          { appId: 'app-1', customAmount: null, trialEndsAt: null, instance: null, ...contract },
+        ],
       },
       metric: { findMany: async () => [] },
       invoiceLine: {

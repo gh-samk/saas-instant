@@ -108,7 +108,11 @@ describe('Was einer Organisation zum laufenden Pilot fehlt', () => {
    * verlangte ein Feld, das es nicht mehr gibt.
    */
   it('nennt nur Felder, die es am Modell wirklich gibt', () => {
-    const atModel = Object.keys(Prisma.CompanyScalarFieldEnum);
+    // Der Rhythmus steht am Abo, alles andere an der Organisation.
+    const atModel = [
+      ...Object.keys(Prisma.CompanyScalarFieldEnum),
+      ...Object.keys(Prisma.SubscriptionScalarFieldEnum),
+    ];
     for (const entry of missingDetails(Empty)) {
       expect(atModel).toContain(entry.field);
     }

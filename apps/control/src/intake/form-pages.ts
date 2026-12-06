@@ -4,6 +4,7 @@ import {
   needsMandate,
   checkPaymentPairingInForm,
   CheckStep,
+  PaidTerms,
   Steps,
   STEPS_TOTAL,
   type Field,
@@ -252,6 +253,8 @@ export interface StepPage {
    * Seiten sind reine Funktionen und lesen keine Konfiguration.
    */
   creditor?: { name: string; id: string };
+  /** Gehört der Zugang zu einer zahlenden Buchung, verlangt die Prüfansicht AGB und AVV. */
+  paid?: boolean;
 }
 
 /**
@@ -431,7 +434,7 @@ export function checkPage(page: StepPage): string {
         ].join('')
       : '',
     `<form method="post" action="${escapeHtml(target)}">`,
-    hidden(page.inputs, []),
+    hidden(page.inputs, page.paid ? PaidTerms : []),
     `<input type="hidden" name="_step" value="${CheckStep}">`,
     ...Steps.filter(
       (s) => s.number !== 5 || paymentMethod === 'direct_debit',
@@ -454,6 +457,7 @@ export function checkPage(page: StepPage): string {
         '</section>',
       ].join(''),
     ),
+    ...(page.paid ? ['<section class="sl-check">', ...PaidTerms.map((f) => fieldHtml(f, page.inputs, error)), '</section>'] : []),
     '<div class="sl-button-row">',
     // `formaction` auf die eigene Absenderoute: Sie hat ein engeres
     // Ratenlimit als das Blaettern. Das Formular selbst zeigt weiter auf die
@@ -468,13 +472,15 @@ export function checkPage(page: StepPage): string {
 }
 
 /** Die Seite nach dem Absenden. */
-export function thanksPage(companyName: string): string {
+export function thanksPage(companyName: string, paid = false): string {
   return [
     pagesHeader('Danke — eure Angaben sind bei uns'),
     '<main>',
     '<h1>Danke — eure Angaben sind bei uns.</h1>',
     `<p>Wir haben alles zu ${escapeHtml(companyName)} gespeichert und ` +
-      'melden uns, sobald eure Instanz bereitsteht.</p>',
+      (paid
+        ? 'prüfen eure Buchung. Sobald sie freigegeben ist, richten wir eure Instanz ein und melden uns.</p>'
+        : 'melden uns, sobald eure Instanz bereitsteht.</p>'),
     '<p>Dieser Link ist damit verbraucht. Wenn ihr etwas ändern möchtet, ' +
       'antwortet einfach auf unsere Mail.</p>',
     '</main>',

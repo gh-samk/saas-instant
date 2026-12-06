@@ -5,6 +5,7 @@ import type { SetupStatus } from './setup-status';
 const FRESH = {
   id: 'i1',
   subdomain: 'musterverein',
+  subscription: { app: { slug: 'soziolog' } },
   status: 'active',
   setupTokenEncrypted: 'iv.tag.chiffre',
   setupCompletedAt: null as Date | null,

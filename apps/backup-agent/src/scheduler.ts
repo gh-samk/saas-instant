@@ -14,7 +14,7 @@ export interface SchedulerDeps {
   schedule: () => TargetConfig['schedule'] | null;
   enqueueInstance: (spec: InstanceSpec) => void;
   enqueueControl: () => void;
-  /** Loescht `instances/<subdomain>/` im Ziel (Loeschung archivierter Instanzen nach 90 Tagen). */
+  /** Loescht `instances/<subdomain>/` im Ziel (Loeschung archivierter Instanzen nach 14 Tagen). */
   enqueuePurge?: (subdomain: string) => void;
   /** Rechnungsarchiv wurde verschoben (Verwaltung gesperrt) und wartet auf einen neuen Versuch. */
   invoicesDeferred?: () => boolean;

@@ -8,6 +8,7 @@ import {
   Max,
   MaxLength,
   Min,
+  IsUUID,
   ValidateIf,
 } from 'class-validator';
 import { IsCalendarDate } from '../../common/validators/is-calendar-date';
@@ -96,4 +97,18 @@ export class BackupReportDto {
   // kein Backup — und `Number.MAX_SAFE_INTEGER` wäre keine Schranke.
   @Max(10_995_116_277_760)
   sizeBytes!: number;
+}
+
+/**
+ * Filter der Instanzliste. `deleted`: `exclude` (Vorgabe) blendet gelöschte Instanzen aus, `include` zeigt sie mit,
+ * `only` zeigt nur die gelöschten. `companyId` begrenzt auf eine Organisation (Liste beim Kunden).
+ */
+export class InstanceListQueryDto {
+  @IsOptional()
+  @IsIn(['exclude', 'include', 'only'], { message: 'deleted: exclude, include oder only.' })
+  deleted?: 'exclude' | 'include' | 'only';
+
+  @IsOptional()
+  @IsUUID(undefined, { message: 'Ungültige Organisation.' })
+  companyId?: string;
 }

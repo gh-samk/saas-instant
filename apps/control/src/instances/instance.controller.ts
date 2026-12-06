@@ -15,6 +15,8 @@ import type { SessionUser } from '../auth/session.service';
 import { sourceFrom } from '../common/inquiry-source';
 import { LoggedInUser } from '../common/decorators/logged-in-user.decorator';
 import { SessionGuard } from '../common/guards/session.guard';
+import { SubscriptionService } from '../subscriptions/subscription.service';
+import { InstanceNotFoundError } from './instance.errors';
 import { SubdomainQueryDto, SubdomainDto } from './dto/instance.dto';
 import { InstanceService } from './instance.service';
 import type { InstanceDetail, InstancePreviewResponse } from './instance.types';
@@ -44,7 +46,39 @@ export class InstanceController {
     private readonly reconciliation: ReconciliationService,
     private readonly setup: SetupStatusService,
     private readonly metrics: MetricsFetchService,
+    private readonly subscriptions: SubscriptionService,
   ) {}
+
+  /**
+   * Das Abo, dessen Instanz gemeint ist: mit `?app=<slug>` das dieser App, sonst
+   * das einzige der Organisation (UI 2.0: App-Auswahl). `null`, wenn es keins gibt.
+   */
+  private subscriptionOf(companyId: string, app: string | undefined): Promise<string | null> {
+    return this.subscriptions.resolve(companyId, app, false);
+  }
+
+  /** Wie `subscriptionOf`, aber die Instanz muss existieren. */
+  private async existing(companyId: string, app: string | undefined): Promise<string> {
+    const id = await this.subscriptionOf(companyId, app);
+    if (id === null) throw new InstanceNotFoundError();
+    return id;
+  }
+
+  /** Wie `subscriptionOf`, legt das Abo aber bei Bedarf an (Vorschau und Anlegen einer Instanz). */
+  private async ensured(
+    companyId: string,
+    app: string | undefined,
+    user: SessionUser,
+    req: Request,
+  ): Promise<string> {
+    return (await this.subscriptions.resolve(
+      companyId,
+      app,
+      true,
+      { userId: user.id, name: user.username },
+      sourceFrom(req),
+    )) as string;
+  }
 
   /**
    * Den Abgleich mit Coolify JETZT laufen lassen.
@@ -83,9 +117,14 @@ export class InstanceController {
    * laut: Im Zweifel zeigt die Karte den bisherigen Stand.
    */
   @Get(':id/instance')
-  async detail(@Param('id') id: string): Promise<InstanceDetail | null> {
-    await this.setup.check(id);
-    return this.instances.get(id);
+  async detail(
+    @Param('id') id: string,
+    @Query('app') app?: string,
+  ): Promise<InstanceDetail | null> {
+    const subscription = await this.subscriptionOf(id, app);
+    if (subscription === null) return null;
+    await this.setup.check(subscription);
+    return this.instances.get(subscription);
   }
 
   /**
@@ -101,8 +140,11 @@ export class InstanceController {
   async metricsFetch(
     @LoggedInUser() user: SessionUser,
     @Param('id') id: string,
+    @Query('app') app?: string,
   ): Promise<{ successful: boolean; errorKind: ErrorKind | null } | null> {
-    return this.metrics.executeFromFor(id, {
+    const subscription = await this.subscriptionOf(id, app);
+    if (subscription === null) return null;
+    return this.metrics.executeFromFor(subscription, {
       actor: user.username,
       userId: user.id,
     });
@@ -126,10 +168,10 @@ export class InstanceController {
   // unbrauchbar. Die Route ist rein lesend und nur angemeldet erreichbar.
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   async available(
-    @Param('id') _id: string,
+    @Param('id') id: string,
     @Query() query: SubdomainQueryDto,
   ): Promise<{ available: boolean }> {
-    return this.instances.checkSubdomain(query.value);
+    return this.instances.checkSubdomain(query.value, id);
   }
 
   /**
@@ -147,9 +189,10 @@ export class InstanceController {
     @Param('id') id: string,
     @Body() dto: SubdomainDto,
     @Req() req: Request,
+    @Query('app') app?: string,
   ): Promise<InstancePreviewResponse> {
     return this.instances.createPreview(
-      id,
+      await this.ensured(id, app, user, req),
       dto.subdomain,
       { userId: user.id, name: user.username },
       sourceFrom(req),
@@ -171,9 +214,10 @@ export class InstanceController {
     @Param('id') id: string,
     @Body() dto: SubdomainDto,
     @Req() req: Request,
+    @Query('app') app?: string,
   ): Promise<InstanceDetail> {
     return this.instances.create(
-      id,
+      await this.ensured(id, app, user, req),
       dto.subdomain,
       { userId: user.id, name: user.username },
       sourceFrom(req),
@@ -194,8 +238,9 @@ export class InstanceController {
   async reachabilityCheck(
     @LoggedInUser() user: SessionUser,
     @Param('id') id: string,
+    @Query('app') app?: string,
   ): Promise<{ reachable: boolean }> {
-    return this.instances.checkReachability(id, {
+    return this.instances.checkReachability(await this.existing(id, app), {
       userId: user.id,
       name: user.username,
     });
@@ -208,7 +253,7 @@ export class InstanceController {
    * wenn dort gar nichts entstanden ist. Sie gibt eine CRM-Zeile über einen
    * Vorgang auf, der nie stattgefunden hat, und macht damit den Weg für einen
    * neuen Versuch frei. Ohne sie ist eine gescheiterte Erstellung eine
-   * Sackgasse: `wird_erstellt` bleibt stehen, und `Instanz.companyId`
+   * Sackgasse: `wird_erstellt` bleibt stehen, und `Instanz.subscriptionId`
    * ist unique.
    */
   @Post(':id/instance/discard')
@@ -218,9 +263,10 @@ export class InstanceController {
     @LoggedInUser() user: SessionUser,
     @Param('id') id: string,
     @Req() req: Request,
+    @Query('app') app?: string,
   ): Promise<{ discarded: true }> {
     return this.instances.discardCreation(
-      id,
+      await this.existing(id, app),
       { userId: user.id, name: user.username },
       sourceFrom(req),
     );
@@ -240,9 +286,10 @@ export class InstanceController {
     @LoggedInUser() user: SessionUser,
     @Param('id') id: string,
     @Req() req: Request,
+    @Query('app') app?: string,
   ): Promise<InstanceDetail> {
     return this.instances.archive(
-      id,
+      await this.existing(id, app),
       { userId: user.id, name: user.username },
       sourceFrom(req),
     );

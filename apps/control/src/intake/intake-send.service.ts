@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import { baseUrl } from '../common/base-url';
+import { recordSentMail } from '../mail/delivery-record';
 import { MailService } from '../mail/mail.service';
 import { CompanyNotFoundError } from '../companies/company.errors';
 import { missingDetails } from '../companies/completeness';
@@ -45,6 +46,8 @@ export class IntakeSendService {
     private readonly audit: AuditService,
     private readonly mail: MailService,
     private readonly accesses: IntakeAccessService,
+    /** Schreibt den Versandnachweis ins Mail-Protokoll; ohne ihn (Prüfläufe) entfällt er. */
+    @Optional() private readonly prisma?: PrismaService,
   ) {}
 
   /** Tage, die der Link gilt — für den Mailtext. */
@@ -58,6 +61,7 @@ export class IntakeSendService {
     email: string | null,
     actor: { name: string; userId: string | null },
     automatic: boolean,
+    appSlug?: string,
   ): Promise<IntakeLinkSend> {
     const target = (email ?? '').trim();
     if (target === '') {
@@ -73,12 +77,20 @@ export class IntakeSendService {
         actor.name,
         actor.userId,
       );
-      await this.mail.sendIntakeLink(
+      const mail = await this.mail.sendIntakeLink(
         target,
         companyName,
         `${baseUrl(this.config)}/api/intake/${token}`,
         this.validDays,
+        appSlug,
       );
+      if (this.prisma !== undefined && mail !== undefined) {
+        try {
+          await recordSentMail(this.prisma, { companyId, appSlug, email: target, mail });
+        } catch (error) {
+          this.logger.error(`Nachweis zum Aufnahmelink von Organisation ${companyId} fehlt: ${String(error)}`);
+        }
+      }
       await this.accesses.noteSend(accessId);
       await this.audit.log({
         userId: actor.userId,
@@ -198,13 +210,17 @@ export class IntakeManagementService {
    */
   async state(companyId: string) {
     const company = await this.read(companyId);
-    const { contactEmail, intakeCompletedAt, ...checkable } =
+    const { contactEmail, intakeCompletedAt, subscriptions, ...checkable } =
       company;
     return {
       ...(await this.accesses.state(companyId)),
       address: contactEmail,
       completedAt: intakeCompletedAt,
-      missing: missingDetails({ contactEmail, ...checkable }),
+      missing: missingDetails({
+        contactEmail,
+        paymentInterval: subscriptions.find((s) => s.paymentInterval !== null)?.paymentInterval ?? null,
+        ...checkable,
+      }),
     };
   }
 
@@ -261,7 +277,8 @@ export class IntakeManagementService {
         contactName: true,
         contactEmail: true,
         contactPhone: true,
-        paymentInterval: true,
+        // Der Rhythmus steht an den Abos (UI 2.0: einer für alle Abos der Organisation).
+        subscriptions: { select: { paymentInterval: true } },
         paymentMethod: true,
         iban: true,
         accountHolder: true,

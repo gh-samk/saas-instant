@@ -207,7 +207,7 @@ describe('Chiffretext-Manipulation wird zum Befund, nicht zum Abbruch', () => {
       now: new Date(),
       since: '2026-01-01',
       limit: 50,
-      priceTable: PRICE_PRESETS,
+      priceTables: new Map([['app-1', PRICE_PRESETS]]),
       outbox: [],
     });
     expect(tasks.tasks.find((t) => t.company?.id === bad.companyId)).toMatchObject({

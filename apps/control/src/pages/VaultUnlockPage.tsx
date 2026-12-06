@@ -6,7 +6,7 @@ import { useVault } from '../context/VaultContext';
 import { vaultUnlock } from '../lib/api';
 import { ApiError, ERROR_CODE } from '../lib/api-client';
 import { sessionDead } from '../lib/second-factor';
-import { TEXT_BUTTON } from '../lib/styles';
+import { LINK_BUTTON } from '../lib/styles';
 import { unlockErrorText } from '../lib/vault';
 import { useT } from '../i18n';
 
@@ -94,12 +94,12 @@ export function VaultUnlockPage() {
       <div className="mt-4 flex flex-col items-center gap-2 text-sm">
         <button
           type="button"
-          className={TEXT_BUTTON}
+          className={LINK_BUTTON}
           onClick={() => switchMode(isKey ? 'passphrase' : 'key')}
         >
           {isKey ? t('vault.unlockWithPassphrase') : t('vault.unlockWithKey')}
         </button>
-        <button type="button" className={`text-leise underline underline-offset-2`} onClick={() => void logout()}>
+        <button type="button" className={LINK_BUTTON} onClick={() => void logout()}>
           {t('vault.unlockSignOut')}
         </button>
       </div>

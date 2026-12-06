@@ -18,10 +18,16 @@ describe('Baseline-Migration', () => {
     expect(directories[0]!.name).toMatch(/_baseline$/);
   });
 
-  it('kennt die fünf Organisations-Status mit Vorgabe und Index', () => {
-    expect(SQL).toContain(`CREATE TYPE "CompanyStatus" AS ENUM ('inquiry', 'trial', 'paying', 'exempt', 'ended')`);
-    expect(SQL).toContain(`"status" "CompanyStatus" NOT NULL DEFAULT 'inquiry'`);
-    expect(SQL).toContain('CREATE INDEX "Company_status_idx"');
+  it('kennt die sieben Abo-Phasen mit Vorgabe, Index und je App ein Abo je Organisation', () => {
+    expect(SQL).toContain(`CREATE TYPE "SubscriptionPhase" AS ENUM ('inquiry', 'demo', 'trial', 'paying', 'paused', 'exempt', 'ended')`);
+    expect(SQL).toContain(`"phase" "SubscriptionPhase" NOT NULL DEFAULT 'inquiry'`);
+    expect(SQL).toContain('CREATE INDEX "Subscription_phase_idx"');
+    expect(SQL).toContain('CREATE UNIQUE INDEX "Subscription_companyId_appId_key"');
+  });
+
+  it('führt keinen Status mehr an der Organisation', () => {
+    expect(SQL).not.toContain('CREATE TYPE "CompanyStatus"');
+    expect(SQL).not.toContain('"Company_status_idx"');
   });
 
   it('erzwingt die Singletons Installation, IssuerProfile und BackupTarget; die Preisliste ist je App eine Zeile', () => {

@@ -178,7 +178,7 @@ im Audit-Log. Die Prüfung **repariert nichts und löscht nichts**.
 - Die DSGVO-Löschung von Kontaktdaten betrifft die Organisation (`Company`), nie die
   Schnappschüsse in den Rechnungen. Ob und wie eine Löschanfrage mit der Aufbewahrungspflicht
   zusammenpasst, klärt der Betreiber im Einzelfall. Dasselbe gilt für die automatische
-  Löschung beendeter Organisationen und archivierter Instanzen nach 90 Tagen (Regel R1):
+  Löschung beendeter Organisationen und archivierter Instanzen nach 14 Tagen (Regel R1):
   Hat die Organisation Rechnungen, bleibt nur ihre anonymisierte Hülle zurück, und alle
   Rechnungen, das Rechnungsarchiv im Sicherungsziel und das Audit-Log bleiben unberührt.
 

@@ -7,9 +7,7 @@ const CONFIG: CoolifyConfig = {
   projectUuid: 'p',
   serverUuid: 's',
   deployKeyUuid: 'k',
-  repository: 'git@example:repo.git',
   branch: 'main',
-  composePath: '/docker-compose.coolify.yml',
   environmentName: 'production',
 };
 

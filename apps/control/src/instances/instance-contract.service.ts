@@ -1,6 +1,7 @@
 import { Global, Injectable, Module, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ManifestService } from '../manifest/manifest.service';
+import { PROVISIONING_PRESET } from '../manifest/sections/provisioning';
 
 /**
  * Der INSTANZ-VERTRAG: alles, was die Verwaltung über die Adressierung und
@@ -26,6 +27,16 @@ export interface InstanceContract {
    * bietet keine — der Kennzahlenabruf überspringt ihre Instanzen sauber.
    */
   metricsPath: string | null;
+}
+
+/** Ein Dateipfad (`/docker-compose.yml`, `./x.yaml`) statt einer Git-URL. */
+function isPath(value: string | undefined): value is string {
+  return (
+    value !== undefined &&
+    !value.includes('://') &&
+    !value.includes('@') &&
+    (value.startsWith('/') || value.startsWith('./') || /\.ya?ml$/i.test(value))
+  );
 }
 
 /** Der Hostname einer Instanz nach dem Muster des Manifests. */
@@ -97,49 +108,101 @@ export class InstanceContractService {
     @Optional() private readonly manifestService?: ManifestService,
   ) {}
 
-  /** Der Manifest-Abschnitt `provisioning` — ohne ManifestService (Tests) leer. */
-  private get manifest() {
-    return this.manifestService?.provisioning;
+  /**
+   * Der Manifest-Abschnitt `provisioning` der App `appSlug` — ohne ManifestService
+   * (Tests) leer. Ohne `appSlug` die Standard-App: nur dort zulässig, wo es
+   * wirklich keinen App-Kontext gibt (Prüfläufe, Abgleich über alle Apps).
+   * Eine unbekannte App fällt NICHT auf die Standard-App zurück, sondern auf
+   * die neutralen Vorgaben — ein fremder Host wäre schlimmer als ein toter Pfad.
+   */
+  private manifestOf(appSlug?: string) {
+    if (appSlug === undefined) return this.manifestService?.provisioning;
+    return this.manifestService?.app(appSlug)?.provisioning ?? PROVISIONING_PRESET;
   }
 
-  /** Der Instanz-Vertrag: Umgebungsvariable, dann Manifest, dann Vorgabe. */
-  contract(): InstanceContract {
+  /** Der Instanz-Vertrag einer App: Umgebungsvariable, dann Manifest, dann Vorgabe. */
+  contract(appSlug?: string): InstanceContract {
+    const manifest = this.manifestOf(appSlug);
     const env = (name: string) => sanitize(this.config.get<string>(name));
     return {
       baseDomain:
         env('CONTROL_INSTANCE_BASE_DOMAIN') ??
-        sanitize(this.manifest?.instanceDomainBase) ??
+        sanitize(manifest?.instanceDomainBase) ??
         CONTRACT_PRESET.baseDomain,
       subdomainPattern:
-        sanitize(this.manifest?.subdomainPattern) ?? CONTRACT_PRESET.subdomainPattern,
-      healthPath: sanitize(this.manifest?.healthPath) ?? CONTRACT_PRESET.healthPath,
+        sanitize(manifest?.subdomainPattern) ?? CONTRACT_PRESET.subdomainPattern,
+      healthPath: sanitize(manifest?.healthPath) ?? CONTRACT_PRESET.healthPath,
       instancePrefix:
         env('CONTROL_INSTANCE_PREFIX') ??
-        sanitize(this.manifest?.instancePrefix) ??
+        sanitize(manifest?.instancePrefix) ??
         CONTRACT_PRESET.instancePrefix,
       setupPath:
         env('CONTROL_INSTANCE_SETUP_PATH') ??
-        sanitize(this.manifest?.setupPath) ??
+        sanitize(manifest?.setupPath) ??
         CONTRACT_PRESET.setupPath,
       // Ohne Manifest (Prüfläufe) gilt die Vorgabe des Vertrags. MIT Manifest
       // heisst „nicht angegeben": die Software bietet den optionalen Endpunkt
       // nicht, und seine Abfrage entfällt.
       setupStatusPath:
         env('CONTROL_INSTANCE_SETUP_STATUS_PATH') ??
-        (this.manifest === undefined
+        (manifest === undefined
           ? CONTRACT_PRESET.setupStatusPath
-          : (sanitize(this.manifest.setupStatusPath ?? undefined) ?? null)),
+          : (sanitize(manifest.setupStatusPath ?? undefined) ?? null)),
       metricsPath:
         env('CONTROL_INSTANCE_METRICS_PATH') ??
-        (this.manifest === undefined
+        (manifest === undefined
           ? CONTRACT_PRESET.metricsPath
-          : (sanitize(this.manifest.metricsPath ?? undefined) ?? null)),
+          : (sanitize(manifest.metricsPath ?? undefined) ?? null)),
     };
   }
 
+  /**
+   * Die Compose-Quelle der App: `repository`, sonst `composeSource` (Git-URL);
+   * ein Pfad in `composeSource` ist der Pfad der Compose-Datei. KEIN Rückfall
+   * auf die Standard-App und keine Umgebungsvariable: eine Instanz entsteht
+   * immer aus der Quelle IHRER App. Ohne ManifestService (Prüfläufe ohne
+   * Manifeste) gilt die leere Vorgabe.
+   */
+  source(appSlug: string): { repository: string; composePath: string } {
+    if (this.manifestService === undefined) {
+      return { repository: '', composePath: PROVISIONING_PRESET.composePath };
+    }
+    const manifest = this.manifestService.app(appSlug)?.provisioning;
+    if (manifest === undefined) {
+      throw new Error(`Die App "${appSlug}" hat kein Manifest — ihre Instanz lässt sich nicht anlegen.`);
+    }
+    const composeSource = sanitize(manifest.composeSource);
+    const repository =
+      sanitize(manifest.repository) ?? (isPath(composeSource) ? undefined : composeSource);
+    if (repository === undefined) {
+      throw new Error(
+        `Im Manifest der App "${appSlug}" fehlt provisioning.repository (oder eine Git-URL in composeSource).`,
+      );
+    }
+    return {
+      repository,
+      composePath:
+        (isPath(composeSource) ? composeSource : undefined) ??
+        sanitize(manifest.composePath) ??
+        PROVISIONING_PRESET.composePath,
+    };
+  }
+
+  /** Alle Namenspräfixe der Apps (ohne Manifest: das der Vorgabe), länger zuerst. */
+  instancePrefixes(): string[] {
+    const slugs = (this.manifestService?.apps ?? []).map((a) => a.product.slug);
+    const all = slugs.length === 0 ? [this.contract()] : slugs.map((slug) => this.contract(slug));
+    return [...new Set(all.map((c) => c.instancePrefix))].sort((a, b) => b.length - a.length);
+  }
+
+  /** Fordert das App-Manifest die Registrierungsdaten (`SETUP_EMAIL`, `SETUP_NAME`) an? Ohne Manifest: nein. */
+  passesRegistrationData(appSlug?: string): boolean {
+    return this.manifestOf(appSlug)?.passRegistrationData ?? false;
+  }
+
   /** Die Umgebungsvorlagen je Instanz aus dem Manifest (leer ohne Manifest). */
-  instanceEnvTemplates(): Readonly<Record<string, string>> {
-    return this.manifest?.instanceEnv ?? {};
+  instanceEnvTemplates(appSlug?: string): Readonly<Record<string, string>> {
+    return this.manifestOf(appSlug)?.instanceEnv ?? {};
   }
 
   /**

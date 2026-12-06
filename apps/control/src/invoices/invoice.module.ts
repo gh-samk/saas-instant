@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuthModule } from '../auth/auth.module';
 import { MailModule } from '../mail/mail.module';
+import { PauseModule } from '../subscriptions/pause.module';
 import { InvoiceDocumentService } from './document.service';
 import { IssuerConfigService } from './document/issuer.config';
 import {
@@ -11,6 +12,7 @@ import {
 } from './document/invoice-renderer.client';
 import { PricingConfigService } from './pricing.config';
 import { PricingService } from './pricing.service';
+import { BillingRunService } from './billing-run.service';
 import { InvoiceCompletionController } from './invoice-completion.controller';
 import { InvoicePaymentController } from './invoice-payment.controller';
 import { InvoiceController } from './invoice.controller';
@@ -38,7 +40,7 @@ import { InternalInvoiceArchiveController } from './internal-invoice-archive.con
  * es an keiner Stelle.
  */
 @Module({
-  imports: [AuthModule, MailModule],
+  imports: [AuthModule, MailModule, PauseModule],
   controllers: [
     InvoiceController,
     // [K3]: Alles Unumkehrbare — festschreiben, stornieren, versenden,
@@ -53,6 +55,7 @@ import { InternalInvoiceArchiveController } from './internal-invoice-archive.con
   providers: [
     PricingConfigService,
     PricingService,
+    BillingRunService,
     IssuerConfigService,
     InvoiceService,
     PaymentService,

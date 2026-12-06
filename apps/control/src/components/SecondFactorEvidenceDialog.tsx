@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, InputField, Button } from '@saas-instant/ui';
 import { TotpInput } from './TotpInput';
-import { TEXT_BUTTON } from '../lib/styles';
+import { LINK_BUTTON } from '../lib/styles';
 import type { SecondFactorEvidence } from '../lib/api';
 import {
   STEP_UP_DONE_PATH,
@@ -194,7 +194,7 @@ export function SecondFactorEvidenceDialog({
           {totpPossible && (
             <button
               type="button"
-              className={`text-sm ${TEXT_BUTTON}`}
+              className={`text-sm ${LINK_BUTTON}`}
               onClick={() => setKind('totp')}
             >
               {t('components.secondFactorEvidenceDialog.button3')}</button>
@@ -210,7 +210,7 @@ export function SecondFactorEvidenceDialog({
           />
           <button
             type="button"
-            className={`text-sm ${TEXT_BUTTON}`}
+            className={`text-sm ${LINK_BUTTON}`}
             onClick={() => setKind('password')}
           >
             {t('components.secondFactorEvidenceDialog.button4')}</button>

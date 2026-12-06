@@ -84,7 +84,7 @@ function build(): { service: InstanceService; mock: ProviderMock } {
 async function withPreview(subdomain: string) {
   const { service, mock } = build();
   const company = await createCompany(PREFIX);
-  await service.createPreview(company.id, subdomain, ACTOR, SOURCE);
+  await service.createPreview(company.subscriptionId, subdomain, ACTOR, SOURCE);
   return { service, mock, company };
 }
 
@@ -112,11 +112,11 @@ describe('Pflicht-Vorschau — serverseitig erzwungen', () => {
     const company = await createCompany(PREFIX);
 
     await expect(
-      service.create(company.id, 'ohne-vorschau-1', ACTOR, SOURCE),
+      service.create(company.subscriptionId, 'ohne-vorschau-1', ACTOR, SOURCE),
     ).rejects.toBeInstanceOf(PreviewMissingError);
 
     const instance = await prisma.instance.findUnique({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     expect(instance).toBeNull();
   });
@@ -125,30 +125,30 @@ describe('Pflicht-Vorschau — serverseitig erzwungen', () => {
     const { service, company } = await withPreview('vorschau-a');
 
     await expect(
-      service.create(company.id, 'vorschau-b', ACTOR, SOURCE),
+      service.create(company.subscriptionId, 'vorschau-b', ACTOR, SOURCE),
     ).rejects.toBeInstanceOf(PreviewMissingError);
   });
 
   it('weist eine ABGELAUFENE Vorschau ab', async () => {
     const { service, company } = await withPreview('vorschau-alt');
     await prisma.instancePreview.updateMany({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
       data: { validUntil: new Date(Date.now() - 1000) },
     });
 
     await expect(
-      service.create(company.id, 'vorschau-alt', ACTOR, SOURCE),
+      service.create(company.subscriptionId, 'vorschau-alt', ACTOR, SOURCE),
     ).rejects.toBeInstanceOf(PreviewMissingError);
   });
 
   it('lässt sie GENAU EINMAL verbrauchen', async () => {
     const { service, company } = await withPreview('vorschau-einmal');
-    await service.create(company.id, 'vorschau-einmal', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'vorschau-einmal', ACTOR, SOURCE);
 
     // Zweiter Versuch: die Instanz besteht bereits — die Vorschau ist ohnehin
     // verbraucht, aber die frühere Schranke greift zuerst.
     await expect(
-      service.create(company.id, 'vorschau-einmal', ACTOR, SOURCE),
+      service.create(company.subscriptionId, 'vorschau-einmal', ACTOR, SOURCE),
     ).rejects.toBeInstanceOf(InstanceExistsAlreadyError);
   });
 });
@@ -158,17 +158,50 @@ describe('Rennen — zwei gleichzeitige Anfragen', () => {
     const { service, company } = await withPreview('rennen-anlegen');
 
     const results = await Promise.allSettled([
-      service.create(company.id, 'rennen-anlegen', ACTOR, SOURCE),
-      service.create(company.id, 'rennen-anlegen', ACTOR, SOURCE),
+      service.create(company.subscriptionId, 'rennen-anlegen', ACTOR, SOURCE),
+      service.create(company.subscriptionId, 'rennen-anlegen', ACTOR, SOURCE),
     ]);
 
     const succeeded = results.filter((e) => e.status === 'fulfilled');
     expect(succeeded).toHaveLength(1);
 
     const instances = await prisma.instance.findMany({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     expect(instances).toHaveLength(1);
+  });
+
+  it('belebt eine gelöschte Zeile bei zwei gleichzeitigen Anlagen nur einmal: eine gelingt, die andere bekommt 409', async () => {
+    const { service, company } = await withPreview('rennen-belebt-a');
+    const deleted = await prisma.instance.create({
+      data: { subscriptionId: company.subscriptionId, subdomain: 'rennen-alt', status: 'archived', deletedAt: new Date() },
+    });
+
+    // Anlage A hält ihre Transaktion vor dem Beleben an; in der Zeit belebt Anlage B (mit eigener Vorschau) dieselbe Zeile.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reached: () => void = () => undefined;
+    const atGate = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const first = service.create(company.subscriptionId, 'rennen-belebt-a', ACTOR, SOURCE, async () => {
+      reached();
+      await gate;
+    });
+    first.catch(() => undefined);
+    await atGate;
+
+    const { service: other } = build();
+    await other.createPreview(company.subscriptionId, 'rennen-belebt-b', ACTOR, SOURCE);
+    await other.create(company.subscriptionId, 'rennen-belebt-b', ACTOR, SOURCE);
+
+    release();
+    await expect(first).rejects.toBeInstanceOf(InstanceExistsAlreadyError);
+    const rows = await prisma.instance.findMany({ where: { subscriptionId: company.subscriptionId } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: deleted.id, subdomain: 'rennen-belebt-b', deletedAt: null });
   });
 
   it('vergibt dieselbe Subdomain auch bei zwei Organisationen nur einmal', async () => {
@@ -176,12 +209,12 @@ describe('Rennen — zwei gleichzeitige Anfragen', () => {
     const { service: b } = build();
     const one = await createCompany(PREFIX);
     const two = await createCompany(PREFIX);
-    await a.createPreview(one.id, 'rennen-subdomain', ACTOR, SOURCE);
-    await b.createPreview(two.id, 'rennen-subdomain', ACTOR, SOURCE);
+    await a.createPreview(one.subscriptionId, 'rennen-subdomain', ACTOR, SOURCE);
+    await b.createPreview(two.subscriptionId, 'rennen-subdomain', ACTOR, SOURCE);
 
     const results = await Promise.allSettled([
-      a.create(one.id, 'rennen-subdomain', ACTOR, SOURCE),
-      b.create(two.id, 'rennen-subdomain', ACTOR, SOURCE),
+      a.create(one.subscriptionId, 'rennen-subdomain', ACTOR, SOURCE),
+      b.create(two.subscriptionId, 'rennen-subdomain', ACTOR, SOURCE),
     ]);
 
     expect(results.filter((e) => e.status === 'fulfilled')).toHaveLength(1);
@@ -193,9 +226,9 @@ describe('Rennen — zwei gleichzeitige Anfragen', () => {
 
   it('stoppt bei zwei GLEICHZEITIGEN Archivierungen nur einmal in Coolify', async () => {
     const { service, mock, company } = await withPreview('rennen-archiv');
-    await service.create(company.id, 'rennen-archiv', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'rennen-archiv', ACTOR, SOURCE);
     const instance = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     await prisma.instance.update({
       where: { id: instance.id },
@@ -204,8 +237,8 @@ describe('Rennen — zwei gleichzeitige Anfragen', () => {
     mock.stopped.length = 0;
 
     const results = await Promise.allSettled([
-      service.archive(company.id, ACTOR, SOURCE),
-      service.archive(company.id, ACTOR, SOURCE),
+      service.archive(company.subscriptionId, ACTOR, SOURCE),
+      service.archive(company.subscriptionId, ACTOR, SOURCE),
     ]);
 
     expect(results.filter((e) => e.status === 'fulfilled')).toHaveLength(1);
@@ -222,7 +255,7 @@ describe('Rennen — zwei gleichzeitige Anfragen', () => {
 describe('Subdomain — geprüft, bevor irgendetwas passiert', () => {
   it('meldet eine bereits im CRM vergebene Subdomain als vergeben', async () => {
     const { service, company } = await withPreview('belegt-im-crm');
-    await service.create(company.id, 'belegt-im-crm', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'belegt-im-crm', ACTOR, SOURCE);
 
     const { service: second } = build();
     expect(await second.checkSubdomain('belegt-im-crm')).toEqual({
@@ -261,11 +294,11 @@ describe('Subdomain — geprüft, bevor irgendetwas passiert', () => {
     mock.setUp('instanz-dazwischen', 'dazwischen.example.com');
 
     await expect(
-      service.create(company.id, 'dazwischen', ACTOR, SOURCE),
+      service.create(company.subscriptionId, 'dazwischen', ACTOR, SOURCE),
     ).rejects.toBeInstanceOf(SubdomainTakenError);
 
     expect(
-      await prisma.instance.findUnique({ where: { companyId: company.id } }),
+      await prisma.instance.findUnique({ where: { subscriptionId: company.subscriptionId } }),
     ).toBeNull();
   });
 });
@@ -273,7 +306,7 @@ describe('Subdomain — geprüft, bevor irgendetwas passiert', () => {
 describe('Anlegen — was danach in der Datenbank steht', () => {
   it('legt den Kennzahlen-Token ausschliesslich VERSCHLÜSSELT ab', async () => {
     const { service, mock, company } = await withPreview('token-test');
-    await service.create(company.id, 'token-test', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'token-test', ACTOR, SOURCE);
     // [W5] AUF DAS RICHTIGE ERGEBNIS WARTEN, NICHT AUF DAS ERSTBESTE.
     //
     // Hier stand eine Bedingung auf `metricsTokenEncrypted !== null`.
@@ -297,14 +330,14 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).providerRef !== null,
       'der Aufbau hat die Anwendung in Coolify angelegt',
     );
 
     const instance = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     const stored = instance.metricsTokenEncrypted;
     expect(stored).not.toBeNull();
@@ -324,7 +357,7 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
 
   it('schreibt den Token NICHT ins Audit-Log', async () => {
     const { service, company } = await withPreview('audit-token');
-    await service.create(company.id, 'audit-token', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'audit-token', ACTOR, SOURCE);
     // ERST WENN DER AUFBAU DURCH IST, liegen ALLE Audit-Zeilen dieses Wegs
     // vor. Ohne das Warten las der Test nur die Zeile, die `create` selbst
     // schreibt: Ein Token in `instanz.bereit` wäre ihm entgangen, und ob er
@@ -333,13 +366,13 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'active',
       'der Aufbau im Hintergrund ist durch',
     );
     const instance = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     const plaintext = crypto.decrypt(
       instance.metricsTokenEncrypted as string,
@@ -354,14 +387,14 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
 
   it('legt die gesamte Umgebung verschlüsselt an der Instanz ab — nie im Klartext, nie in der Antwort', async () => {
     const { service, mock, company } = await withPreview('umgebung-ablage');
-    const response = await service.create(company.id, 'umgebung-ablage', ACTOR, SOURCE);
+    const response = await service.create(company.subscriptionId, 'umgebung-ablage', ACTOR, SOURCE);
     await waitUntil(
       async () =>
-        (await prisma.instance.findUniqueOrThrow({ where: { companyId: company.id } })).status ===
+        (await prisma.instance.findUniqueOrThrow({ where: { subscriptionId: company.subscriptionId } })).status ===
         'active',
       'der Aufbau im Hintergrund ist durch',
     );
-    const instance = await prisma.instance.findUniqueOrThrow({ where: { companyId: company.id } });
+    const instance = await prisma.instance.findUniqueOrThrow({ where: { subscriptionId: company.subscriptionId } });
     const stored = instance.environmentEncrypted as string;
     expect(stored).not.toBeNull();
     // Form `iv.tag.ciphertext` — weder Schlüsselnamen noch Werte im Klartext.
@@ -385,19 +418,19 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
 
   it('führt den Aufbau bis `aktiv` und meldet den Zwischenstand', async () => {
     const { service, mock, company } = await withPreview('aufbau-gut');
-    await service.create(company.id, 'aufbau-gut', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'aufbau-gut', ACTOR, SOURCE);
     await waitUntil(
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'active',
       'Instanz erreicht den Status aktiv',
     );
 
     const instance = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     expect(instance.status).toBe('active');
     expect(instance.message).toBeNull();
@@ -410,12 +443,12 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
     const { service, mock, company } = await withPreview('aufbau-kaputt');
     mock.failsAt = 'setDomain';
 
-    await service.create(company.id, 'aufbau-kaputt', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'aufbau-kaputt', ACTOR, SOURCE);
     await waitUntil(
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).message?.startsWith('Fehlgeschlagen') === true,
       // NICHT nur „irgendeine Meldung": Der Aufbau setzt schon während des
@@ -426,7 +459,7 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
     );
 
     const instance = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     expect(instance.status).toBe('provisioning');
     expect(instance.message).toContain('Fehlgeschlagen');
@@ -442,7 +475,7 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
 describe('Archivieren — stoppen, sichern, nichts löschen', () => {
   it('stoppt, löst eine Sicherung aus und setzt den Status', async () => {
     const { service, mock, company } = await withPreview('archiv-gut');
-    await service.create(company.id, 'archiv-gut', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'archiv-gut', ACTOR, SOURCE);
     // [W5] ERST DEN HINTERGRUNDLAUF ABWARTEN, dann von Hand nachstellen.
     //
     // `create` startet den Aufbau mit `void`. Wer sofort `status: 'aktiv'`
@@ -454,13 +487,13 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'active',
       'der Aufbau im Hintergrund ist durch',
     );
     const created = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     await prisma.instance.update({
       where: { id: created.id },
@@ -474,12 +507,12 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
       },
     });
 
-    await service.archive(company.id, ACTOR, SOURCE);
+    await service.archive(company.subscriptionId, ACTOR, SOURCE);
     await waitUntil(
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'archived' &&
         (await prisma.note.count({
@@ -511,7 +544,7 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
     // Eine archivierte Instanz meldet sich nicht mehr über die
     // Dashboard-Aufgabe, deshalb muss die Warnung hier stehen.
     const { service, company } = await withPreview('archiv-ohne-sicherung');
-    await service.create(company.id, 'archiv-ohne-sicherung', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'archiv-ohne-sicherung', ACTOR, SOURCE);
     // [W5] ERST DEN HINTERGRUNDLAUF ABWARTEN, dann von Hand nachstellen.
     //
     // `create` startet den Aufbau mit `void`. Wer sofort `status: 'aktiv'`
@@ -523,25 +556,25 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'active',
       'der Aufbau im Hintergrund ist durch',
     );
     const created = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     await prisma.instance.update({
       where: { id: created.id },
       data: { status: 'active', providerRef: 'attrappe-app-1' },
     });
 
-    await service.archive(company.id, ACTOR, SOURCE);
+    await service.archive(company.subscriptionId, ACTOR, SOURCE);
     await waitUntil(
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'archived' &&
         (await prisma.note.count({
@@ -560,7 +593,7 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
 
   it('warnt im Verlauf, wenn die letzte Sicherung zu alt ist', async () => {
     const { service, company } = await withPreview('archiv-alte-sicherung');
-    await service.create(company.id, 'archiv-alte-sicherung', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'archiv-alte-sicherung', ACTOR, SOURCE);
     // [W5] ERST DEN HINTERGRUNDLAUF ABWARTEN, dann von Hand nachstellen.
     //
     // `create` startet den Aufbau mit `void`. Wer sofort `status: 'aktiv'`
@@ -572,13 +605,13 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'active',
       'der Aufbau im Hintergrund ist durch',
     );
     const created = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     await prisma.instance.update({
       where: { id: created.id },
@@ -592,12 +625,12 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
       },
     });
 
-    await service.archive(company.id, ACTOR, SOURCE);
+    await service.archive(company.subscriptionId, ACTOR, SOURCE);
     await waitUntil(
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'archived' &&
         (await prisma.note.count({
@@ -615,7 +648,7 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
 
   it('behält Instanz, Kennzahlen und Sicherungen — es wird nichts gelöscht (R1/R4)', async () => {
     const { service, company } = await withPreview('archiv-bleibt');
-    await service.create(company.id, 'archiv-bleibt', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'archiv-bleibt', ACTOR, SOURCE);
     // [W5] ERST DEN HINTERGRUNDLAUF ABWARTEN, dann von Hand nachstellen.
     //
     // `create` startet den Aufbau mit `void`. Wer sofort `status: 'aktiv'`
@@ -627,13 +660,13 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'active',
       'der Aufbau im Hintergrund ist durch',
     );
     const created = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     await prisma.instance.update({
       where: { id: created.id },
@@ -644,7 +677,7 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
         instanceId: created.id,
         date: new Date('2026-08-01T00:00:00.000Z'),
         activePersons: 12,
-        circles: 3,
+        values: { circles: 3 },
       },
     });
     await prisma.backup.create({
@@ -655,12 +688,12 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
       },
     });
 
-    await service.archive(company.id, ACTOR, SOURCE);
+    await service.archive(company.subscriptionId, ACTOR, SOURCE);
     await waitUntil(
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'archived' &&
         (await prisma.note.count({
@@ -682,12 +715,12 @@ describe('Verwerfen — der Weg aus der Sackgasse ([W4])', () => {
   async function failed(subdomain: string) {
     const { service, mock, company } = await withPreview(subdomain);
     mock.failsAt = 'createApplication';
-    await service.create(company.id, subdomain, ACTOR, SOURCE);
+    await service.create(company.subscriptionId, subdomain, ACTOR, SOURCE);
     await waitUntil(
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).message?.startsWith('Fehlgeschlagen') === true,
       // NICHT nur „irgendeine Meldung": Der Aufbau setzt schon während des
@@ -703,34 +736,34 @@ describe('Verwerfen — der Weg aus der Sackgasse ([W4])', () => {
     const { service, company } = await failed('verwerfen-neu');
 
     const stuck = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     expect(stuck.status).toBe('provisioning');
     expect(stuck.providerRef).toBeNull();
 
     // OHNE Verwerfen ist hier Schluss: `Instanz.companyId` ist unique.
     await expect(
-      service.create(company.id, 'verwerfen-neu-2', ACTOR, SOURCE),
+      service.create(company.subscriptionId, 'verwerfen-neu-2', ACTOR, SOURCE),
     ).rejects.toBeInstanceOf(InstanceExistsAlreadyError);
 
-    await service.discardCreation(company.id, ACTOR, SOURCE);
+    await service.discardCreation(company.subscriptionId, ACTOR, SOURCE);
     expect(
-      await prisma.instance.findUnique({ where: { companyId: company.id } }),
+      await prisma.instance.findUnique({ where: { subscriptionId: company.subscriptionId } }),
     ).toBeNull();
 
     // Und jetzt geht es wieder — über die reguläre Pflicht-Vorschau.
-    await service.createPreview(company.id, 'verwerfen-neu-2', ACTOR, SOURCE);
-    const fresh = await service.create(company.id, 'verwerfen-neu-2', ACTOR, SOURCE);
+    await service.createPreview(company.subscriptionId, 'verwerfen-neu-2', ACTOR, SOURCE);
+    const fresh = await service.create(company.subscriptionId, 'verwerfen-neu-2', ACTOR, SOURCE);
     expect(fresh.subdomain).toBe('verwerfen-neu-2');
   });
 
   it('hinterlässt Audit-Eintrag und Systemnotiz — der Nachweis überlebt', async () => {
     const { service, company } = await failed('verwerfen-nachweis');
     const instance = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
 
-    await service.discardCreation(company.id, ACTOR, SOURCE);
+    await service.discardCreation(company.subscriptionId, ACTOR, SOURCE);
 
     const entries = await prisma.auditLog.findMany({
       where: { objectId: instance.id, action: 'instance.creation.discarded' },
@@ -749,18 +782,18 @@ describe('Verwerfen — der Weg aus der Sackgasse ([W4])', () => {
   it('VERWEIGERT das Verwerfen, sobald in Coolify etwas steht', async () => {
     // Sonst entstünde eine Waise, die danach nur noch der Abgleich fände.
     const { service, company } = await withPreview('verwerfen-mit-app');
-    await service.create(company.id, 'verwerfen-mit-app', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'verwerfen-mit-app', ACTOR, SOURCE);
     await waitUntil(
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'active',
       'Instanz erreicht den Status aktiv',
     );
     const instance = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     await prisma.instance.update({
       where: { id: instance.id },
@@ -768,43 +801,43 @@ describe('Verwerfen — der Weg aus der Sackgasse ([W4])', () => {
     });
 
     await expect(
-      service.discardCreation(company.id, ACTOR, SOURCE),
+      service.discardCreation(company.subscriptionId, ACTOR, SOURCE),
     ).rejects.toBeInstanceOf(DiscardNotPossibleError);
 
     expect(
-      await prisma.instance.findUnique({ where: { companyId: company.id } }),
+      await prisma.instance.findUnique({ where: { subscriptionId: company.subscriptionId } }),
     ).not.toBeNull();
   });
 
   it('VERWEIGERT das Verwerfen einer laufenden Instanz', async () => {
     const { service, company } = await withPreview('verwerfen-aktiv');
-    await service.create(company.id, 'verwerfen-aktiv', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'verwerfen-aktiv', ACTOR, SOURCE);
     await waitUntil(
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'active',
       'Instanz erreicht den Status aktiv',
     );
 
     await expect(
-      service.discardCreation(company.id, ACTOR, SOURCE),
+      service.discardCreation(company.subscriptionId, ACTOR, SOURCE),
     ).rejects.toBeInstanceOf(DiscardNotPossibleError);
   });
 
   it('VERWEIGERT das Verwerfen, wenn schon Kennzahlen daran hängen', async () => {
     const { service, company } = await failed('verwerfen-mit-kennzahl');
     const instance = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     await prisma.metric.create({
-      data: { instanceId: instance.id, date: toDate(today()), activePersons: 1, circles: 1 },
+      data: { instanceId: instance.id, date: toDate(today()), activePersons: 1, values: { circles: 1 } },
     });
 
     await expect(
-      service.discardCreation(company.id, ACTOR, SOURCE),
+      service.discardCreation(company.subscriptionId, ACTOR, SOURCE),
     ).rejects.toBeInstanceOf(DiscardNotPossibleError);
   });
 
@@ -812,8 +845,8 @@ describe('Verwerfen — der Weg aus der Sackgasse ([W4])', () => {
     const { service, company } = await failed('verwerfen-rennen');
 
     const results = await Promise.allSettled([
-      service.discardCreation(company.id, ACTOR, SOURCE),
-      service.discardCreation(company.id, ACTOR, SOURCE),
+      service.discardCreation(company.subscriptionId, ACTOR, SOURCE),
+      service.discardCreation(company.subscriptionId, ACTOR, SOURCE),
     ]);
 
     expect(results.filter((e) => e.status === 'fulfilled')).toHaveLength(1);
@@ -836,22 +869,22 @@ describe('Verwerfen — der Weg aus der Sackgasse ([W4])', () => {
  * Fall beweist damit, dass der Aufbau nicht mehr auf sie angewiesen ist.
  */
 describe('Der Aufbau liest die Compose-Datei durch ein erstes Ausrollen', () => {
-  async function untilEnd(companyId: string) {
+  async function untilEnd(subscriptionId: string) {
     await waitUntil(
       async () => {
-        const i = await prisma.instance.findUniqueOrThrow({ where: { companyId } });
+        const i = await prisma.instance.findUniqueOrThrow({ where: { subscriptionId } });
         return i.status === 'active' || i.message?.startsWith('Fehlgeschlagen') === true;
       },
       'der Aufbau ist ENDGÜLTIG durch — fertig oder gescheitert',
     );
-    return prisma.instance.findUniqueOrThrow({ where: { companyId } });
+    return prisma.instance.findUniqueOrThrow({ where: { subscriptionId } });
   }
 
   it('rollt zweimal aus: erst ohne Domäne, dann mit — und wartet nie auf die Warteschlange', async () => {
     const { service, mock, company } = await withPreview('compose-deploy');
-    await service.create(company.id, 'compose-deploy', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'compose-deploy', ACTOR, SOURCE);
 
-    const end = await untilEnd(company.id);
+    const end = await untilEnd(company.subscriptionId);
     expect(end.status).toBe('active');
 
     const first = mock.calls.indexOf('startDeploy');
@@ -867,9 +900,9 @@ describe('Der Aufbau liest die Compose-Datei durch ein erstes Ausrollen', () => 
   it('scheitert SICHTBAR, wenn selbst das Ausrollen die Datei nicht liest — und setzt keine Domäne', async () => {
     const { service, mock, company } = await withPreview('compose-nie');
     mock.composeWhenDeploy = false;
-    await service.create(company.id, 'compose-nie', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'compose-nie', ACTOR, SOURCE);
 
-    const end = await untilEnd(company.id);
+    const end = await untilEnd(company.subscriptionId);
     expect(end.status).toBe('provisioning');
     expect(end.message).toContain('Compose-Datei');
     expect(end.message).toContain('instance-compose-nie');
@@ -895,19 +928,19 @@ describe('Verwerfen nach dem Aufräumen in Coolify', () => {
   async function halfCreated(subdomain: string) {
     const { service, mock, company } = await withPreview(subdomain);
     mock.failsAt = 'setDomain';
-    await service.create(company.id, subdomain, ACTOR, SOURCE);
+    await service.create(company.subscriptionId, subdomain, ACTOR, SOURCE);
     await waitUntil(
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).message?.startsWith('Fehlgeschlagen') === true,
       'der halbe Aufbau ist ENDGÜLTIG vermerkt',
     );
     mock.failsAt = null;
     const instance = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     expect(instance.providerRef).not.toBeNull();
     return { service, mock, company, uuid: instance.providerRef! };
@@ -916,10 +949,10 @@ describe('Verwerfen nach dem Aufräumen in Coolify', () => {
   it('verweigert, solange die Anwendung in Coolify noch steht', async () => {
     const { service, company } = await halfCreated('halb-steht');
     await expect(
-      service.discardCreation(company.id, ACTOR, SOURCE),
+      service.discardCreation(company.subscriptionId, ACTOR, SOURCE),
     ).rejects.toThrow(/instance-halb-steht/);
     expect(
-      await prisma.instance.findUnique({ where: { companyId: company.id } }),
+      await prisma.instance.findUnique({ where: { subscriptionId: company.subscriptionId } }),
     ).not.toBeNull();
   });
 
@@ -927,9 +960,9 @@ describe('Verwerfen nach dem Aufräumen in Coolify', () => {
     const { service, mock, company, uuid } = await halfCreated('halb-weg');
     mock.removeManually(uuid);
 
-    await service.discardCreation(company.id, ACTOR, SOURCE);
+    await service.discardCreation(company.subscriptionId, ACTOR, SOURCE);
     expect(
-      await prisma.instance.findUnique({ where: { companyId: company.id } }),
+      await prisma.instance.findUnique({ where: { subscriptionId: company.subscriptionId } }),
     ).toBeNull();
 
     const notes = await prisma.note.findMany({
@@ -939,8 +972,8 @@ describe('Verwerfen nach dem Aufräumen in Coolify', () => {
     expect(notes.some((n) => n.text.includes('von Hand entfernt'))).toBe(true);
     expect(notes.some((n) => n.text.includes('Beim Anbieter war nichts entstanden'))).toBe(false);
 
-    await service.createPreview(company.id, 'halb-weg-2', ACTOR, SOURCE);
-    const fresh = await service.create(company.id, 'halb-weg-2', ACTOR, SOURCE);
+    await service.createPreview(company.subscriptionId, 'halb-weg-2', ACTOR, SOURCE);
+    const fresh = await service.create(company.subscriptionId, 'halb-weg-2', ACTOR, SOURCE);
     expect(fresh.subdomain).toBe('halb-weg-2');
   });
 
@@ -951,10 +984,10 @@ describe('Verwerfen nach dem Aufräumen in Coolify', () => {
     mock.failsAt = 'getApplication';
 
     await expect(
-      service.discardCreation(company.id, ACTOR, SOURCE),
+      service.discardCreation(company.subscriptionId, ACTOR, SOURCE),
     ).rejects.toThrow(/nicht erreichbar/);
     expect(
-      await prisma.instance.findUnique({ where: { companyId: company.id } }),
+      await prisma.instance.findUnique({ where: { subscriptionId: company.subscriptionId } }),
     ).not.toBeNull();
   });
 });
@@ -971,18 +1004,18 @@ describe('Verwerfen nach dem Aufräumen in Coolify', () => {
 describe('Jede neue Instanz bekommt den geteilten Postausgang', () => {
   it('gibt SMTP_HOST, SMTP_FROM und die Zugangsdaten mit', async () => {
     const { service, mock, company } = await withPreview('mit-versand');
-    await service.create(company.id, 'mit-versand', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'mit-versand', ACTOR, SOURCE);
     await waitUntil(
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'active',
       'Instanz erreicht den Status aktiv',
     );
     const instance = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     const environment = mock.environment.get(instance.providerRef as string) ?? {};
     expect(environment['SMTP_HOST']).toBe('mail.example.com');
@@ -1013,11 +1046,11 @@ describe('Jede neue Instanz bekommt den geteilten Postausgang', () => {
     const company = await createCompany(PREFIX);
 
     await expect(
-      service.createPreview(company.id, 'ohne-versand', ACTOR, SOURCE),
+      service.createPreview(company.subscriptionId, 'ohne-versand', ACTOR, SOURCE),
     ).rejects.toThrow(/Versanddaten/);
     // Weder eine Zeile noch etwas in Coolify.
     expect(
-      await prisma.instance.findUnique({ where: { companyId: company.id } }),
+      await prisma.instance.findUnique({ where: { subscriptionId: company.subscriptionId } }),
     ).toBeNull();
     expect(mock.calls).not.toContain('createApplication');
   });
@@ -1052,52 +1085,52 @@ describe('Jeder Ausgang des Aufbaus hat einen Weg nach vorn', () => {
     return { service, mock };
   }
 
-  async function message(companyId: string) {
-    return (await prisma.instance.findUniqueOrThrow({ where: { companyId } })).message;
+  async function message(subscriptionId: string) {
+    return (await prisma.instance.findUniqueOrThrow({ where: { subscriptionId } })).message;
   }
 
   it('meldet ein gescheitertes Deployment mit „Fehlgeschlagen:" — sonst fehlte der Ausweg', async () => {
     const { service, mock, company } = await withPreview('deploy-kaputt');
     mock.deployments.set('attrappe-deploy-attrappe-app-1', 'failed');
-    await service.create(company.id, 'deploy-kaputt', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'deploy-kaputt', ACTOR, SOURCE);
     await waitUntil(
-      async () => (await message(company.id))?.startsWith('Fehlgeschlagen') === true,
+      async () => (await message(company.subscriptionId))?.startsWith('Fehlgeschlagen') === true,
       'das gescheiterte Deployment ist vermerkt',
     );
-    expect(await message(company.id)).toContain('Deployment endete');
-    expect(await message(company.id)).toContain('instance-deploy-kaputt');
+    expect(await message(company.subscriptionId)).toContain('Deployment endete');
+    expect(await message(company.subscriptionId)).toContain('instance-deploy-kaputt');
   });
 
   it('lässt eine späte Instanz auf „ausstehend" — und „Erneut prüfen" macht sie aktiv', async () => {
     const healthy = { now: false };
     const { service } = buildWithHealth(healthy);
     const company = await createCompany(PREFIX);
-    await service.createPreview(company.id, 'spaet-erreichbar', ACTOR, SOURCE);
-    await service.create(company.id, 'spaet-erreichbar', ACTOR, SOURCE);
+    await service.createPreview(company.subscriptionId, 'spaet-erreichbar', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'spaet-erreichbar', ACTOR, SOURCE);
     await waitUntil(
       async () =>
-        (await message(company.id))?.startsWith('Erreichbarkeit ausstehend') === true,
+        (await message(company.subscriptionId))?.startsWith('Erreichbarkeit ausstehend') === true,
       'der Health-Check hat aufgegeben',
     );
     // KEIN Fehlschlag: Die Instanz läuft ja.
-    expect(await message(company.id)).not.toContain('Fehlgeschlagen');
+    expect(await message(company.subscriptionId)).not.toContain('Fehlgeschlagen');
 
     // Noch nicht erreichbar: Es bleibt, wie es ist.
-    expect(await service.checkReachability(company.id, ACTOR)).toEqual({
+    expect(await service.checkReachability(company.subscriptionId, ACTOR)).toEqual({
       reachable: false,
     });
     expect(
-      (await prisma.instance.findUniqueOrThrow({ where: { companyId: company.id } }))
+      (await prisma.instance.findUniqueOrThrow({ where: { subscriptionId: company.subscriptionId } }))
         .status,
     ).toBe('provisioning');
 
     // Jetzt antwortet sie.
     healthy.now = true;
-    expect(await service.checkReachability(company.id, ACTOR)).toEqual({
+    expect(await service.checkReachability(company.subscriptionId, ACTOR)).toEqual({
       reachable: true,
     });
     const after = await prisma.instance.findUniqueOrThrow({
-      where: { companyId: company.id },
+      where: { subscriptionId: company.subscriptionId },
     });
     expect(after.status).toBe('active');
     expect(after.message).toBeNull();
@@ -1111,12 +1144,12 @@ describe('Jeder Ausgang des Aufbaus hat einen Weg nach vorn', () => {
   it('verweigert „Erneut prüfen" nach einem echten Fehlschlag', async () => {
     const { service, mock, company } = await withPreview('pruefen-falsch');
     mock.failsAt = 'setDomain';
-    await service.create(company.id, 'pruefen-falsch', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'pruefen-falsch', ACTOR, SOURCE);
     await waitUntil(
-      async () => (await message(company.id))?.startsWith('Fehlgeschlagen') === true,
+      async () => (await message(company.subscriptionId))?.startsWith('Fehlgeschlagen') === true,
       'der Fehlschlag ist vermerkt',
     );
-    await expect(service.checkReachability(company.id, ACTOR)).rejects.toThrow(
+    await expect(service.checkReachability(company.subscriptionId, ACTOR)).rejects.toThrow(
       /Erneut prüfen/,
     );
   });
@@ -1131,12 +1164,12 @@ describe('Das Setzen der Domäne wartet, statt nachzusehen', () => {
   it('versucht es erneut, solange Coolify „without docker_compose_raw" meldet', async () => {
     const { service, mock, company } = await withPreview('domaene-geduld');
     mock.domainRefusals = 2;
-    await service.create(company.id, 'domaene-geduld', ACTOR, SOURCE);
+    await service.create(company.subscriptionId, 'domaene-geduld', ACTOR, SOURCE);
     await waitUntil(
       async () =>
         (
           await prisma.instance.findUniqueOrThrow({
-            where: { companyId: company.id },
+            where: { subscriptionId: company.subscriptionId },
           })
         ).status === 'active',
       'Instanz erreicht den Status aktiv',

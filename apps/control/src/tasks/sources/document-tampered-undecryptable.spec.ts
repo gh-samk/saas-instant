@@ -28,7 +28,7 @@ describe('document_tampered: nicht lesbare Belege', () => {
     const prisma = {
       invoice: {
         findMany: async () => [
-          { id: 'inv-1', company: { id: 'c1', name: 'Muster', status: 'customer' } },
+          { id: 'inv-1', company: { id: 'c1', name: 'Muster', subscriptions: [{ phase: 'paying' }] } },
         ],
       },
     } as unknown as PrismaService;
@@ -38,7 +38,7 @@ describe('document_tampered: nicht lesbare Belege', () => {
       now: new Date('2026-09-01T08:00:00Z'),
       since: '2026-08-25',
       limit: 25,
-      priceTable: PRICE_PRESETS,
+      priceTables: new Map([['app-1', PRICE_PRESETS]]),
       outbox: [],
     };
     const result = await documentTampered.collect(context);

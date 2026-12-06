@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { KeyRound, LifeBuoy, Lock, Mail } from 'lucide-react';
+import { ArrowLeft, KeyRound, LifeBuoy, Lock, Mail } from 'lucide-react';
 import { AuthCard, InputField, Button, Tabs } from '@saas-instant/ui';
 import { PasskeyButton } from '../components/PasskeyButton';
 import type { PasskeyState } from '../components/PasskeyButton';
@@ -22,7 +22,7 @@ import type { FactorKind } from '../lib/api';
 import { ApiError, errorText, blockSecondsFrom } from '../lib/api-client';
 import { emailCodeMessageFrom } from '../lib/email-code-error';
 import { asMinutesSeconds, useCountdown } from '../lib/countdown';
-import { TEXT_BUTTON } from '../lib/styles';
+import { LINK_BUTTON } from '../lib/styles';
 import { passkeyLogin, passkeysPossible } from '../lib/webauthn';
 import { useT } from '../i18n';
 
@@ -370,10 +370,10 @@ export function LoginPage() {
   function factorFooterLine(from: SecondFactor) {
     return (
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
-        <button type="button" className={TEXT_BUTTON} onClick={backToPassword}>{t('auth.backToLogin')}</button>
+        <button type="button" className={LINK_BUTTON} onClick={backToPassword}><ArrowLeft className="h-4 w-4" aria-hidden="true" />{t('auth.backToLogin')}</button>
         <button
           type="button"
-          className={TEXT_BUTTON}
+          className={LINK_BUTTON}
           onClick={() => toRecoveryCode(from)}
         >{t('auth.useRecoveryCodeInstead')}</button>
       </div>
@@ -480,7 +480,7 @@ export function LoginPage() {
               ) : (
                 <button
                   type="button"
-                  className={TEXT_BUTTON}
+                  className={LINK_BUTTON}
                   onClick={() => void codeSend()}
                 >
                   {newCodeRequired ? t('auth.requestNewCode') : t('auth.resendCode')}
@@ -535,13 +535,13 @@ export function LoginPage() {
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
               <button
                 type="button"
-                className={TEXT_BUTTON}
+                className={LINK_BUTTON}
                 onClick={backToPassword}
-              >{t('auth.backToLogin')}</button>
+              ><ArrowLeft className="h-4 w-4" aria-hidden="true" />{t('auth.backToLogin')}</button>
               {methods.length > 0 && (
                 <button
                   type="button"
-                  className={TEXT_BUTTON}
+                  className={LINK_BUTTON}
                   onClick={() => {
                     setRecoveryCode('');
                     setRecoveryError(null);
@@ -582,7 +582,7 @@ export function LoginPage() {
         <div className="mb-4 rounded-lg border border-rahmen bg-flaeche-2 p-3 text-left text-sm text-leise">
           <p>{t('sso.emergencyHint')}</p>
           <p className="mt-2">
-            <a href="/login" className={TEXT_BUTTON}>{t('sso.backToPortal')}</a>
+            <a href="/login" className={LINK_BUTTON}>{t('sso.backToPortal')}</a>
           </p>
         </div>
       )}

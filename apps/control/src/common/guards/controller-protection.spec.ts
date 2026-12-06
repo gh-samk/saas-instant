@@ -62,6 +62,12 @@ const WITHOUT_SESSION: Record<string, string> = {
     'Rate-Limit begrenzt. Was er kann, ist eng: die Angaben genau dieser ' +
     'einen Organisation setzen. Lesen kann er nichts — die Seite zeigt ' +
     'ausser dem Organisationsnamen keinen gespeicherten Wert.',
+  RegistrationPublicController:
+    'Der Bestätigungslink einer Anfrage (Double-Opt-in) aus dem Postfach. Wer ' +
+    'klickt, hat kein Konto und soll keines bekommen. An die Stelle der ' +
+    'Sitzung tritt ein 256-Bit-Token, gehasht gespeichert, einmal einlösbar, ' +
+    'befristet und an genau ein Abo gebunden, dazu ein eigenes Rate-Limit. Die ' +
+    'GET-Seite schreibt nichts; erst der Klick (POST) löst ein.',
   ConsentPublicController:
     'Bestätigungs- und Abmeldelink aus dem Postfach. Eine Abmeldung, die eine ' +
     'Anmeldung verlangt, ist keine — der Auftrag verlangt ausdrücklich „kein ' +
@@ -162,6 +168,17 @@ const WITHOUT_SECOND_FACTOR_CONTROLLER: Record<string, string> = {
   PublicController:
     'Kein Benutzer, kein Faktor. An seine Stelle tritt der Schlüssel im ' +
     'Header, das Rate-Limit und der Honeypot.',
+  RegistrationPublicController:
+    'Kein Benutzer, kein Faktor — wer den Link aus dem Postfach öffnet, hat ' +
+    'kein Konto. An seine Stelle tritt der Einmal-Token in der Adresse (gehasht, ' +
+    'befristet, an ein Abo gebunden) und ein enges Rate-Limit; die Freigabe ' +
+    'zahlender Buchungen liegt dagegen hinter dem zweiten Faktor ' +
+    '(RegistrationDecisionController).',
+  RegistrationController:
+    'Löst nur die Bestätigungsmail an die hinterlegte Kontaktadresse aus (Weg ' +
+    '2); es gibt nichts preis und ändert keine Phase, kein Geld und keine ' +
+    'Instanz. Der Aufruf braucht die Sitzung und ist rate-begrenzt; ein zweiter ' +
+    'Faktor wäre hier Reibung ohne Gewinn.',
   IntakePublicController:
     'Kein Benutzer, kein Faktor — die Absenderin hat kein Konto. An seine ' +
     'Stelle tritt der Einmal-Token in der Adresse, gehasht gespeichert und an ' +
@@ -176,6 +193,12 @@ const WITHOUT_SECOND_FACTOR_CONTROLLER: Record<string, string> = {
     'die tägliche Arbeit unmöglich und gewöhnte die Betreiberin daran, es auf ' +
     'Zuruf einzutippen. Zahlungsdaten und Löschung sind ausdrücklich NICHT ' +
     'hier, sondern am OrganisationConfidentialController ([W4]).',
+  SubscriptionController:
+    'Abos einer Organisation: Phase, Preisstufe, Rhythmus und Laufzeit. Dieselbe ' +
+    'Abwägung wie beim CompanyController, dessen Status- und Preisfelder hierher ' +
+    'gewandert sind: folgenlos für den ZUGANG, im Audit-Log nachvollziehbar. Der ' +
+    'abweichende Betrag liegt dagegen hinter dem zweiten Faktor ' +
+    '(SubscriptionConfidentialController).',
   NoteController:
     'Notizen zu Organisationen; dieselbe Abwägung wie beim ' +
     'OrganisationController. Systemnotizen sind ohnehin unveränderlich.',
@@ -266,6 +289,10 @@ const CSRF_EXCEPTIONS = [
   // Schreiben. Die Begruendung an ihr verweist ausdruecklich auf die der
   // Schrittroute — zwei Ausnahmen, EIN Argument.
   'IntakePublicController.submit',
+  // Die Bestätigung einer Anfrage (Double-Opt-in): Aufrufer ist ein Mensch aus
+  // seinem Postfach, ohne Konto und Sitzung — dieselbe Abwägung wie bei
+  // ConsentPublicController.confirmation. Schutz: Einmal-Token, GET schreibt nicht.
+  'RegistrationPublicController.confirmation',
 ];
 
 interface FoundController {
@@ -413,10 +440,17 @@ describe('Jeder Controller ist entschieden', () => {
     }
     expect(marked.sort()).toEqual(
       [
+        'AppKeyController.rotate',
+        'RegistrationDecisionController.approve',
+        'RegistrationDecisionController.reject',
         'IssuerSettingsController.update',
         'IssuerSettingsController.uploadLogo',
         'IssuerSettingsController.deleteLogo',
         'PricesController.update',
+        'AppSettingsController.update',
+        'AppSettingsController.listMails',
+        'AppSettingsController.saveMail',
+        'AppSettingsController.resetMail',
         'BackupSettingsController.update',
         'BackupSettingsController.test',
         'FeatureFlagController.set',
@@ -434,6 +468,9 @@ describe('Jeder Controller ist entschieden', () => {
         'VaultController.removePassphrase',
         'InstanceBackupsController.startRecovery',
         'InstanceBackupsController.adopt',
+        'MailLogController.list',
+        'MailLogController.detail',
+        'RegistrationDetailController.detail',
       ].sort(),
     );
   });
@@ -471,6 +508,18 @@ describe('Jeder Controller ist entschieden', () => {
       SecondFactorGuard,
     ]);
     expect(WITHOUT_SECOND_FACTOR_CONTROLLER['CompanyConfidentialController'])
+      .toBeUndefined();
+  });
+
+  it('hält den abweichenden Betrag eines Abos hinter dem zweiten Faktor ([W4])', () => {
+    const byName = Object.fromEntries(
+      allController().map((c) => [c.name, c.guards]),
+    );
+    expect(byName['SubscriptionConfidentialController']).toEqual([
+      SessionGuard,
+      SecondFactorGuard,
+    ]);
+    expect(WITHOUT_SECOND_FACTOR_CONTROLLER['SubscriptionConfidentialController'])
       .toBeUndefined();
   });
 
@@ -617,6 +666,8 @@ describe('Jeder Controller ist entschieden', () => {
     for (const name of [
       'CompanyController',
       'CompanyConfidentialController',
+      'SubscriptionController',
+      'SubscriptionConfidentialController',
       'NoteController',
       'TasksController',
       'ScheduleController',

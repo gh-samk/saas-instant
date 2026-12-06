@@ -52,6 +52,6 @@ describe('[K1] apiFetch bei leerem Körper', () => {
           ),
       ),
     );
-    await expect(apiFetch<unknown>('/api/irgendwas')).rejects.toThrow('Weg.');
+    await expect(apiFetch<unknown>('/api/irgendwas')).rejects.toMatchObject({ message: 'Weg.', status: 404 });
   });
 });

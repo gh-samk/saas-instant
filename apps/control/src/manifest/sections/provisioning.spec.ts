@@ -44,6 +44,13 @@ describe('Manifest-Abschnitt provisioning', () => {
     expect(text).not.toContain('instanceEnv.B');
   });
 
+  it('lässt im Hostmuster nur Hostzeichen und Platzhalter zu', () => {
+    for (const bad of ['{slug}@evil.example/{base}', '{slug}.{base}/pfad', '{slug}:8080.{base}', '{slug} .{base}', 'http://{slug}.{base}']) {
+      expect(run({ subdomainPattern: bad }).error.join()).toContain('subdomainPattern');
+    }
+    expect(run({ subdomainPattern: 'app-{slug}.{base}' }).error).toEqual([]);
+  });
+
   it('lässt SETUP_TOKEN und METRICS_TOKEN nicht per Vorlage setzen', () => {
     const text = run({ instanceEnv: { SETUP_TOKEN: '{setupToken}', METRICS_TOKEN: 'x' } }).error.join('\n');
     expect(text).toContain('instanceEnv.SETUP_TOKEN');

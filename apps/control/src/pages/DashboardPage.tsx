@@ -5,11 +5,13 @@ import {
   Button,
   EmptyState,
   NoticeBar,
+  ROW_LINK_CLASSES,
   Skeleton,
 } from '@saas-instant/ui';
 import { ReconciliationCard } from '../components/ReconciliationCard';
 import { TaskAction } from '../components/TaskAction';
 import { TaskInvoiceActions } from '../components/InvoiceQuickActions';
+import { useAuth } from '../context/AuthContext';
 import { errorText } from '../lib/api-client';
 import {
   fetchTasks,
@@ -43,13 +45,9 @@ function TaskHeader({ task }: { task: Task }) {
   // risse die ganze Startseite mit.
   const Icon = taskIcon(task.kind);
   const isInvoice = task.kind === 'invoice_overdue';
+  // Kein Textlink: Navigieren tun die Knöpfe der Zeile.
   const companyLink = task.company && (
-    <Link
-      to={`/companies/${task.company.id}`}
-      className="break-words text-primaer underline underline-offset-2 hover:text-primaer-hover"
-    >
-      {task.company.name}
-    </Link>
+    <span className="break-words font-medium text-text">{task.company.name}</span>
   );
   return (
     <div className="flex min-w-0 items-start gap-3">
@@ -64,7 +62,7 @@ function TaskHeader({ task }: { task: Task }) {
         {isInvoice && task.action.target.startsWith('/') ? (
           <Link
             to={task.action.target}
-            className={`break-words ${tableText.compact.primary} hover:underline`}
+            className={`break-words text-left ${ROW_LINK_CLASSES}`}
           >
             {task.title}
           </Link>
@@ -143,6 +141,23 @@ function TaskDue({
       </p>
     </div>
   );
+}
+
+/**
+ * Wohin der Knopf einer Aufgabe führt, wenn nicht zur Organisation: die
+ * Registrierung auf ihre Detailseite (dort wird entschieden, nicht auf
+ * „Heute"), ein Pausierungsfehler direkt in den Reiter „Instanz".
+ */
+function taskTarget(task: Task, t: TFunction, staff: boolean): { to?: string; label?: string } {
+  if (!task.company) return {};
+  // Entscheiden dürfen nur Admins; der Server antwortet der Rolle Mitarbeit mit 403.
+  if (task.kind === 'registration_review' && task.subscriptionId && !staff) {
+    return { to: `/registrations/${task.subscriptionId}`, label: t('dashboard.reviewRegistration') };
+  }
+  if (task.kind === 'pause_failed') {
+    return { to: `/companies/${task.company.id}?tab=instance`, label: t('dashboard.openInstance') };
+  }
+  return {};
 }
 
 /** Stabiler Schlüssel: Aufgaben haben serverseitig keine eigene Kennung. */
@@ -253,6 +268,11 @@ function taskGroups(t: TFunction): { value: string; label: string; kinds: TaskKi
       ],
     },
     {
+      value: 'registrations',
+      label: t('dashboard.groupRegistrations'),
+      kinds: ['registration_review', 'confirmation_pending', 'registration_no_instance'],
+    },
+    {
       value: 'inquiries',
       label: t('dashboard.groupInquiries'),
       kinds: ['inquiry_unanswered'],
@@ -269,6 +289,7 @@ function taskGroups(t: TFunction): { value: string; label: string; kinds: TaskKi
         'company_name_mismatch',
         'instance_still_active',
         'purge_failed',
+        'pause_failed',
       ],
     },
     { value: 'other', label: t('dashboard.groupOther'), kinds: [] },
@@ -278,6 +299,7 @@ function taskGroups(t: TFunction): { value: string; label: string; kinds: TaskKi
 export function DashboardPage() {
   const t = useT();
   const groups = taskGroups(t);
+  const staff = useAuth().state?.accessRole === 'staff';
   const [data, setData] = useState<TaskList | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -385,12 +407,12 @@ export function DashboardPage() {
                   {group.tasks.map((a, i) => (
                     <li
                       key={key(a, i)}
-                      className="flex flex-col gap-3 p-4 md:flex-row md:items-start md:justify-between md:gap-4"
+                      className="flex flex-col gap-3 p-4 lg:flex-row lg:items-start lg:justify-between lg:gap-4"
                     >
-                      <div className="min-w-0 md:flex-1">
+                      <div className="min-w-0 lg:min-w-64 lg:flex-1">
                         <TaskHeader task={a} />
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 md:shrink-0 md:justify-end">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 lg:shrink-0 lg:justify-end">
                         <TaskDue
                           task={a}
                           todayDay={data.state.day}
@@ -405,6 +427,7 @@ export function DashboardPage() {
                           <TaskAction
                             action={a.action}
                             afterAction={() => void load(true)}
+                            {...taskTarget(a, t, staff)}
                           />
                         )}
                       </div>

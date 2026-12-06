@@ -9,7 +9,7 @@ import { KEY_HEADER } from '../public/key';
  * WARUM ALS EIGENE DATEI ([Log-Leck 07.09.2026]): Solange die Liste im
  * `LoggerModule.forRoot(…)` stand, liess sie sich nicht pruefen — kein Test
  * kam an sie heran, und die Luecke fiel erst im Produktionslog auf. Der
- * `x-inquiry-key` stand dort bei JEDEM `POST /api/public/inquiry`
+ * `x-inquiry-key` stand dort bei JEDEM `POST /api/public/apps/demo-software/inquiry`
  * im Klartext. Getrennt liegend ist sie testbar: `log-redaktion.spec.ts`
  * schickt eine echte Anfrage durch einen echten pino-Logger und liest mit,
  * was herauskommt.
@@ -74,6 +74,20 @@ export function serializeInquiry(
   };
 }
 
+/**
+ * Der Antwort-Serializer: die Weiterleitung (`Location`) nach der Bestätigung führt zum Erfassungsbogen und
+ * trägt dessen Token im Pfad. Sonst entspricht er dem Standard (Statuscode, Kopfzeilen — `LOG_REDACT` greift weiter).
+ */
+export function serializeResponse(response: {
+  statusCode?: number;
+  headers?: Record<string, unknown>;
+}): Record<string, unknown> {
+  const location = response.headers?.['location'];
+  const headers =
+    typeof location === 'string' ? { ...response.headers, location: maskUrl(location) } : response.headers;
+  return { statusCode: response.statusCode, headers };
+}
+
 /** Die vollständige `pinoHttp`-Konfiguration des `AppModule`. */
 export function buildLogConfig(): Record<string, unknown> {
   return {
@@ -85,6 +99,6 @@ export function buildLogConfig(): Record<string, unknown> {
       requestId: req.headers['x-request-id'] ?? '',
     }),
     redact: [...LOG_REDACT],
-    serializers: { req: serializeInquiry },
+    serializers: { req: serializeInquiry, res: serializeResponse },
   };
 }

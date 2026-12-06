@@ -1,5 +1,7 @@
 import { datePlusDays, dateStringFromDate, toDate } from '@saas-instant/shared';
-import { NO_ENTRY_DAYS } from '../../instances/instance.rules';
+import { COMPANY_REF_SELECT } from '../company-ref';
+import { derivedStatus } from '../../subscriptions/subscription.status';
+import { LAST_ENTRY_KEY, NO_ENTRY_DAYS } from '../../instances/instance.rules';
 import { urgencyFrom } from '../urgency';
 import type {
   Task,
@@ -41,20 +43,26 @@ export const noEntryForLong: TaskSource = {
       select: {
         id: true,
         subdomain: true,
-        company: { select: { id: true, name: true, status: true } },
+        subscription: {
+          select: { company: { select: COMPANY_REF_SELECT }, app: { select: { slug: true } } },
+        },
         metrics: {
           where: { fetchSuccessful: true },
           orderBy: { date: 'desc' },
           take: 1,
-          select: { lastEntryAt: true },
+          select: { values: true },
         },
       },
     });
 
+    // NUR APPS, DIE `last_entry_at` JETZT DECLARIEREN: Hat eine App den Schlüssel
+    // aus dem Manifest genommen, liegt in alten Zeilen ein Wert, der nichts mehr
+    // bedeutet — er würde sonst eine Nichtnutzung melden, die niemand misst.
     const affected = instances
+      .filter((row) => context.declaresMetric?.(row.subscription.app.slug, LAST_ENTRY_KEY) ?? true)
       .map((row) => ({
         row,
-        lastEntry: row.metrics[0]?.lastEntryAt ?? null,
+        lastEntry: lastEntryOf(row.metrics[0]?.values),
       }))
       // Ohne erfolgreiche Kennzahl wissen wir NICHTS über die Nutzung. Das
       // wäre keine Nichtnutzung, sondern eine fehlende Messung — dafür gibt
@@ -85,12 +93,12 @@ export const noEntryForLong: TaskSource = {
           action: {
             kind: 'company_open' as const,
             label: 'Organisation öffnen',
-            target: `/companies/${row.company.id}`,
+            target: `/companies/${row.subscription.company.id}`,
           },
           company: {
-            id: row.company.id,
-            name: row.company.name,
-            status: row.company.status,
+            id: row.subscription.company.id,
+            name: row.subscription.company.name,
+            status: derivedStatus(row.subscription.company.subscriptions),
           },
         };
       });
@@ -105,4 +113,16 @@ function daysBetween(from: string, until: string): number {
       86_400_000,
   );
   return days > 0 ? days : 0;
+}
+
+/** Der Tag aus `values.last_entry_at`; nur ein gültiges `YYYY-MM-DD` zählt, sonst `null` (nicht gemessen). */
+function lastEntryOf(values: unknown): Date | null {
+  if (typeof values !== 'object' || values === null) return null;
+  const day = (values as Record<string, unknown>)[LAST_ENTRY_KEY];
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  try {
+    return toDate(day);
+  } catch {
+    return null;
+  }
 }

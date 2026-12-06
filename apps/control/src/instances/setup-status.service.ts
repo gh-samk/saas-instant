@@ -42,11 +42,14 @@ export class SetupStatusService {
     @Inject(SETUP_STATUS_FETCH) private readonly fetch: SetupStatusFetch,
   ) {}
 
-  async check(companyId: string): Promise<void> {
+  async check(subscriptionId: string): Promise<void> {
     try {
       const instance = await this.prisma.instance.findUnique({
-        where: { companyId },
-        include: { metrics: { orderBy: { date: 'desc' }, take: 60 } },
+        where: { subscriptionId },
+        include: {
+          metrics: { orderBy: { date: 'desc' }, take: 60 },
+          subscription: { select: { app: { select: { slug: true } } } },
+        },
       });
       if (instance === null) return;
       if (instance.setupCompletedAt !== null) return;
@@ -62,7 +65,7 @@ export class SetupStatusService {
       );
       if (!wouldBeOpen) return;
 
-      const contract = this.instanceContract.contract();
+      const contract = this.instanceContract.contract(instance.subscription.app.slug);
       // Optionaler Endpunkt des Instanz-Vertrags: nicht deklariert = nicht fragen.
       if (contract.setupStatusPath === null) return;
       const state = await this.fetch(
@@ -78,7 +81,7 @@ export class SetupStatusService {
       this.logger.log(`${instance.subdomain} ist eingerichtet — vermerkt.`);
     } catch (error) {
       this.logger.warn(
-        `Einrichtungsstand zu Organisation ${companyId} nicht geprüft: ` +
+        `Einrichtungsstand zum Abo ${subscriptionId} nicht geprüft: ` +
           `${error instanceof Error ? error.message : 'unbekannt'}.`,
       );
     }

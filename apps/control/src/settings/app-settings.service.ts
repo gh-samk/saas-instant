@@ -1,0 +1,165 @@
+import { Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { SubscriptionPhase } from '.prisma/control-client';
+import type { DbClient } from '../prisma/db-client';
+import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
+import type { SessionUser } from '../auth/session.service';
+import { baseUrl } from '../common/base-url';
+import type { InquirySource } from '../common/inquiry-source';
+import { ManifestService } from '../manifest/manifest.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { KEY_HEADER } from '../public/key';
+import { AppNotFoundError } from '../subscriptions/subscription.errors';
+import type { AppSettingsUpdateDto } from './dto/app-settings.dto';
+
+export interface AppSettingsResponse {
+  /** Kennung der App (z. B. als `appId`-Filter im Mail-Protokoll). */
+  id: string;
+  slug: string;
+  name: string;
+  demoEnabled: boolean;
+  trialDays: number;
+  /** Adresse des App-Icons (`GET`, mit Sitzung); `null`, solange die App kein Icon im Manifest hat. */
+  iconUrl: string | null;
+  /** Abos dieser App ohne `ended`, insgesamt und je Phase (nur Phasen mit mindestens einem Abo). */
+  subscriptionCount: number;
+  /** Nicht archivierte Preisstufen dieser App. */
+  priceTierCount: number;
+  subscriptionsByPhase: Partial<Record<SubscriptionPhase, number>>;
+  /** Zugangsweg „Webseite": der öffentliche Anfrageweg dieser App. Nie der Schlüssel selbst. */
+  inquiry: {
+    method: 'POST';
+    /** Pfad auf der Verwaltung, z. B. `/api/public/apps/<slug>/inquiry`. */
+    path: string;
+    /** Vollständige Adresse (Basisadresse der Verwaltung plus Pfad). */
+    url: string;
+    /** Name des Headers, in dem der Proxy der Webseite den Schlüssel mitschickt. */
+    keyHeader: string;
+    /** Ist ein Schlüssel eingerichtet? Ohne ihn antwortet der Weg wie bei einem falschen Schlüssel. */
+    keySet: boolean;
+    keyRotatedAt: string | null;
+  };
+}
+
+const SELECT = {
+  id: true,
+  slug: true,
+  name: true,
+  demoEnabled: true,
+  trialDays: true,
+  inquiryKeyHash: true,
+  inquiryKeyRotatedAt: true,
+  _count: { select: { priceTiers: { where: { archivedAt: null } } } },
+} as const;
+
+/**
+ * Einstellungen je App (Demo, Dauer der Testphase). Die Dauer gilt für NEUE
+ * Testphasen; laufende behalten ihr `trialEndsAt`. Änderung und Audit-Eintrag
+ * stehen in einer Transaktion.
+ */
+@Injectable()
+export class AppSettingsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    /** Liefert das Icon der App; ohne ihn (Prüfläufe) gibt es keine Icons. */
+    @Optional() private readonly manifest?: ManifestService,
+    @Optional() private readonly config?: ConfigService,
+  ) {}
+
+  /** Abos je App und Phase, ohne `ended`. */
+  private async phaseCounts(db: DbClient, appId?: string): Promise<Map<string, Partial<Record<SubscriptionPhase, number>>>> {
+    const groups = await db.subscription.groupBy({
+      by: ['appId', 'phase'],
+      where: { phase: { not: 'ended' }, ...(appId !== undefined ? { appId } : {}) },
+      _count: { _all: true },
+    });
+    const byApp = new Map<string, Partial<Record<SubscriptionPhase, number>>>();
+    for (const group of groups) byApp.set(group.appId, { ...byApp.get(group.appId), [group.phase]: group._count._all });
+    return byApp;
+  }
+
+  private shown(
+    row: {
+    id: string;
+    slug: string;
+    name: string;
+    demoEnabled: boolean;
+    trialDays: number;
+    inquiryKeyHash: string | null;
+    inquiryKeyRotatedAt: Date | null;
+    _count: { priceTiers: number };
+  },
+    byPhase: Partial<Record<SubscriptionPhase, number>> = {},
+  ): AppSettingsResponse {
+    const path = `/api/public/apps/${encodeURIComponent(row.slug)}/inquiry`;
+    return {
+      id: row.id,
+      slug: row.slug,
+      name: row.name,
+      demoEnabled: row.demoEnabled,
+      trialDays: row.trialDays,
+      iconUrl: this.manifest?.iconUrl(row.slug) ?? null,
+      priceTierCount: row._count.priceTiers,
+      subscriptionCount: Object.values(byPhase).reduce((sum, n) => sum + (n ?? 0), 0),
+      subscriptionsByPhase: byPhase,
+      inquiry: {
+        method: 'POST',
+        path,
+        url: `${this.config ? baseUrl(this.config) : ''}${path}`,
+        keyHeader: KEY_HEADER,
+        keySet: row.inquiryKeyHash !== null,
+        keyRotatedAt: row.inquiryKeyRotatedAt?.toISOString() ?? null,
+      },
+    };
+  }
+
+  async list(): Promise<AppSettingsResponse[]> {
+    const rows = await this.prisma.app.findMany({
+      where: { active: true },
+      orderBy: { slug: 'asc' },
+      select: SELECT,
+    });
+    const counts = await this.phaseCounts(this.prisma);
+    return rows.map((row) => this.shown(row, counts.get(row.id)));
+  }
+
+  async update(
+    slug: string,
+    dto: AppSettingsUpdateDto,
+    user: Pick<SessionUser, 'id' | 'username'>,
+    source: InquirySource,
+  ): Promise<AppSettingsResponse> {
+    return this.prisma.$transaction(async (tx) => {
+      const before = await tx.app.findFirst({ where: { slug, active: true }, select: SELECT });
+      if (before === null) throw new AppNotFoundError(slug);
+      const data = {
+        ...(dto.demoEnabled !== undefined && dto.demoEnabled !== before.demoEnabled
+          ? { demoEnabled: dto.demoEnabled }
+          : {}),
+        ...(dto.trialDays !== undefined && dto.trialDays !== before.trialDays
+          ? { trialDays: dto.trialDays }
+          : {}),
+      };
+      const byPhase = (await this.phaseCounts(tx, before.id)).get(before.id);
+      if (Object.keys(data).length === 0) return this.shown(before, byPhase);
+      const after = await tx.app.update({ where: { id: before.id }, data, select: SELECT });
+      const changed = Object.keys(data) as (keyof typeof data)[];
+      await this.audit.log(
+        {
+          userId: user.id,
+          actor: user.username,
+          action: AUDIT_ACTION.appSettingsUpdated,
+          objectType: 'App',
+          objectId: before.id,
+          beforeValue: { app: slug, ...Object.fromEntries(changed.map((k) => [k, before[k]])) },
+          afterValue: { app: slug, ...Object.fromEntries(changed.map((k) => [k, after[k]])) },
+          ip: source.ip,
+          userAgent: source.userAgent,
+        },
+        tx,
+      );
+      return this.shown(after, byPhase);
+    });
+  }
+}

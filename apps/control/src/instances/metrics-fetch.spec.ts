@@ -8,8 +8,11 @@ import {
   nameAbdruck,
   isMetricsResponse,
   isCountValue,
+  acceptValues,
+  METRICS_RESPONSE_MAX_BYTES,
   type MetricsFetch,
 } from './metrics-fetch.service';
+import type { MetricManifest } from '../manifest/sections/app';
 
 const TOKEN_PLAIN = 'geheimer-kennzahlen-token';
 const TOKEN_ENCRYPTED = 'iv.tag.chiffre';
@@ -18,13 +21,14 @@ interface Row {
   id: string;
   subdomain: string;
   metricsTokenEncrypted: string | null;
-  company: { name: string };
+  subscription: { company: { name: string }; app: { slug: string } };
 }
 
 function build(
   instances: Row[],
   fetch: MetricsFetch,
-  contract: Record<string, unknown> = {},
+  contract: Record<string, unknown> | ((slug?: string) => Record<string, unknown>) = {},
+  declared: Record<string, MetricManifest[]> = {},
 ) {
   const upserts: unknown[] = [];
   const instanceUpdates: unknown[] = [];
@@ -60,7 +64,11 @@ function build(
   };
   const config = { get: (_k: string, d?: string) => d };
   const instanceContract = {
-    contract: () => ({ ...CONTRACT_PRESET, baseDomain: 'example.com', ...contract }),
+    contract: (slug?: string) => ({
+      ...CONTRACT_PRESET,
+      baseDomain: 'example.com',
+      ...(typeof contract === 'function' ? contract(slug) : contract),
+    }),
   };
   const service = new MetricsFetchService(
     prisma as never,
@@ -69,6 +77,7 @@ function build(
     config as never,
     instanceContract as never,
     fetch,
+    { app: (slug: string) => ({ app: { metrics: declared[slug] ?? [] } }) } as never,
   );
   return { service, upserts, instanceUpdates, auditRows, prisma };
 }
@@ -76,30 +85,54 @@ function build(
 const GOOD_RESPONSE = {
   datenbank: 'erreichbar' as const,
   aktivePersonen: 34,
-  kreise: 6,
-  letzterEintragAm: '2026-08-19',
+  werte: { circles: 6, last_entry_at: '2026-08-19' },
   letzteAnmeldungAm: '2026-08-28',
   appVersion: '0.5.2',
   organisationsnameStimmt: true,
 };
 
 const ONE: Row[] = [
-  { id: 'i1', subdomain: 'musterverein', metricsTokenEncrypted: TOKEN_ENCRYPTED, company: { name: 'Musterverein Ostend e. V.' } },
+  { id: 'i1', subdomain: 'musterverein', metricsTokenEncrypted: TOKEN_ENCRYPTED, subscription: { company: { name: 'Musterverein Ostend e. V.' }, app: { slug: 'soziolog' } } },
 ];
 
 describe('Kennzahlen-Abruf — der Pfad ist im Instanz-Vertrag optional', () => {
   it('überspringt alle Instanzen sauber, wenn die Software keinen metrics-Pfad deklariert', async () => {
     const fetch = jest.fn();
-    const { service, upserts, auditRows, prisma } = build(ONE, fetch as never, { metricsPath: null });
+    const { service, upserts, auditRows } = build(ONE, fetch as never, { metricsPath: null });
 
     const result = await service.executeFrom({ actor: 'test', userId: null });
 
     // Kein Abruf, keine Zeile (auch keine Fehlzeile), kein Eintrag, kein Wurf.
     expect(result).toEqual({ day: today(), fetched: 0, successful: 0, failed: 0 });
     expect(fetch).not.toHaveBeenCalled();
-    expect(prisma.instance.findMany).not.toHaveBeenCalled();
     expect(upserts).toHaveLength(0);
     expect(auditRows).toHaveLength(0);
+  });
+
+  it('nimmt Pfad, Host und Präfix JE APP: keine Instanz wird an den Host einer anderen App gefragt', async () => {
+    const fetch = jest.fn().mockResolvedValue({ ok: true, values: GOOD_RESPONSE });
+    const rows: Row[] = [
+      { ...ONE[0], id: 'a', subdomain: 'alt-a', subscription: { company: { name: 'A' }, app: { slug: 'soziolog' } } },
+      { ...ONE[0], id: 'b', subdomain: 'buch-b', subscription: { company: { name: 'B' }, app: { slug: 'buch' } } },
+      { ...ONE[0], id: 'c', subdomain: 'ohne-c', subscription: { company: { name: 'C' }, app: { slug: 'ohne' } } },
+    ];
+    const { service } = build(rows, fetch as never, (slug) =>
+      slug === 'soziolog'
+        ? { metricsPath: '/api/intern/kennzahlen', baseDomain: 'soziolog.example' }
+        : slug === 'buch'
+          ? { metricsPath: '/metrics', baseDomain: 'buch.example', subdomainPattern: 'b-{slug}.{base}' }
+          : { metricsPath: null },
+    );
+
+    const result = await service.executeFrom({ actor: 'test', userId: null });
+
+    const urls = fetch.mock.calls.map((c: string[]) => c[0].split('?')[0]).sort();
+    expect(urls).toEqual([
+      'https://alt-a.soziolog.example/api/intern/kennzahlen',
+      'https://b-buch-b.buch.example/metrics',
+    ]);
+    // Die App ohne metrics-Pfad wird nicht gefragt und nicht mitgezählt.
+    expect(result).toMatchObject({ fetched: 2, successful: 2 });
   });
 
   it('der Knopf „jetzt abrufen" fragt dann ebenfalls nicht (null = nichts zu fragen)', async () => {
@@ -179,7 +212,7 @@ describe('Fehlschläge werden gespeichert, nicht verschluckt (E3-7)', () => {
     // NULL, NICHT 0. Eine 0 läse das CRM als „niemand mehr da" und löste die
     // Aufgabe „seit 45 Tagen kein Eintrag" aus, obwohl niemand etwas weiss.
     expect(data.activePersons).toBeNull();
-    expect(data.circles).toBeNull();
+    expect(data.values).toEqual({});
   });
 
   it('speichert nur FESTE Fehlerarten, nie eine rohe Meldung', async () => {
@@ -202,7 +235,7 @@ describe('Fehlschläge werden gespeichert, nicht verschluckt (E3-7)', () => {
   it('meldet eine Instanz ohne Token als `kein_token`, ohne sie abzufragen', async () => {
     const fetch = jest.fn();
     const { service, upserts } = build(
-      [{ id: 'i1', subdomain: 'ohne-token', metricsTokenEncrypted: null, company: { name: 'Musterverein Ostend e. V.' } }],
+      [{ id: 'i1', subdomain: 'ohne-token', metricsTokenEncrypted: null, subscription: { company: { name: 'Musterverein Ostend e. V.' }, app: { slug: 'soziolog' } } }],
       fetch as never,
     );
 
@@ -217,7 +250,7 @@ describe('Fehlschläge werden gespeichert, nicht verschluckt (E3-7)', () => {
   it('meldet einen nicht entschlüsselbaren Token, statt ihn zu übergehen', async () => {
     const fetch = jest.fn();
     const { service, upserts } = build(
-      [{ id: 'i1', subdomain: 'kaputt', metricsTokenEncrypted: 'unlesbar', company: { name: 'Musterverein Ostend e. V.' } }],
+      [{ id: 'i1', subdomain: 'kaputt', metricsTokenEncrypted: 'unlesbar', subscription: { company: { name: 'Musterverein Ostend e. V.' }, app: { slug: 'soziolog' } } }],
       fetch as never,
     );
 
@@ -239,9 +272,9 @@ describe('Eine hängende Instanz blockiert den Lauf nicht', () => {
       .mockResolvedValueOnce({ ok: true, values: GOOD_RESPONSE });
     const { service, upserts } = build(
       [
-        { id: 'i1', subdomain: 'haengt', metricsTokenEncrypted: TOKEN_ENCRYPTED, company: { name: 'Musterverein Ostend e. V.' } },
-        { id: 'i2', subdomain: 'laeuft', metricsTokenEncrypted: TOKEN_ENCRYPTED, company: { name: 'Musterverein Ostend e. V.' } },
-        { id: 'i3', subdomain: 'auch', metricsTokenEncrypted: TOKEN_ENCRYPTED, company: { name: 'Musterverein Ostend e. V.' } },
+        { id: 'i1', subdomain: 'haengt', metricsTokenEncrypted: TOKEN_ENCRYPTED, subscription: { company: { name: 'Musterverein Ostend e. V.' }, app: { slug: 'soziolog' } } },
+        { id: 'i2', subdomain: 'laeuft', metricsTokenEncrypted: TOKEN_ENCRYPTED, subscription: { company: { name: 'Musterverein Ostend e. V.' }, app: { slug: 'soziolog' } } },
+        { id: 'i3', subdomain: 'auch', metricsTokenEncrypted: TOKEN_ENCRYPTED, subscription: { company: { name: 'Musterverein Ostend e. V.' }, app: { slug: 'soziolog' } } },
       ],
       fetch as never,
     );
@@ -292,7 +325,7 @@ describe('isMetricsResponse — die Antwort einer fremden Instanz', () => {
   it('nimmt die vereinbarte Form an', () => {
     expect(isMetricsResponse(GOOD_RESPONSE)).toBe(true);
     expect(
-      isMetricsResponse({ ...GOOD_RESPONSE, aktivePersonen: null, kreise: null }),
+      isMetricsResponse({ ...GOOD_RESPONSE, aktivePersonen: null, werte: undefined }),
     ).toBe(true);
   });
 
@@ -301,7 +334,7 @@ describe('isMetricsResponse — die Antwort einer fremden Instanz', () => {
     expect(isMetricsResponse('34')).toBe(false);
     expect(isMetricsResponse({ ...GOOD_RESPONSE, datenbank: 'unknown' })).toBe(false);
     expect(
-      isMetricsResponse({ ...GOOD_RESPONSE, letzterEintragAm: 'gestern' }),
+      isMetricsResponse({ ...GOOD_RESPONSE, letzteAnmeldungAm: 'gestern' }),
     ).toBe(false);
     expect(isMetricsResponse({ ...GOOD_RESPONSE, appVersion: 5 })).toBe(false);
   });
@@ -352,16 +385,40 @@ describe('getViaHttp — Fehlerarten', () => {
   });
 
   it('liest eine formwidrige Antwort als „unerwartete_antwort"', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue({
-      status: 200,
-      ok: true,
-      json: () => Promise.resolve({ name: 'Musterverein Ostend e. V.' }),
-    }) as never;
+    globalThis.fetch = jest
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ name: 'Musterverein Ostend e. V.' }))) as never;
 
     await expect(getViaHttp('https://x/api', 't', 100)).resolves.toEqual({
       ok: false,
       kind: 'unexpected_response',
     });
+  });
+
+  it('nimmt eine gültige Antwort an', async () => {
+    globalThis.fetch = jest
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(GOOD_RESPONSE))) as never;
+    await expect(getViaHttp('https://x/api', 't', 100)).resolves.toMatchObject({ ok: true });
+  });
+
+  it('verwirft eine zu große Antwort — am Content-Length UND beim Lesen', async () => {
+    const big = JSON.stringify({ ...GOOD_RESPONSE, werte: { x: 'y'.repeat(METRICS_RESPONSE_MAX_BYTES) } });
+    // Ohne Content-Length: erst das Lesen bricht ab.
+    globalThis.fetch = jest.fn().mockResolvedValue(new Response(big)) as never;
+    await expect(getViaHttp('https://x/api', 't', 100)).resolves.toEqual({
+      ok: false,
+      kind: 'unexpected_response',
+    });
+    // Mit ehrlichem Content-Length: abgelehnt, ohne zu lesen.
+    const response = new Response('{}', { headers: { 'content-length': String(big.length) } });
+    const read = jest.spyOn(response.body as ReadableStream, 'getReader');
+    globalThis.fetch = jest.fn().mockResolvedValue(response) as never;
+    await expect(getViaHttp('https://x/api', 't', 100)).resolves.toEqual({
+      ok: false,
+      kind: 'unexpected_response',
+    });
+    expect(read).not.toHaveBeenCalled();
   });
 });
 
@@ -416,13 +473,14 @@ describe('Ein Schreibfehler beendet den Lauf nicht ([K5])', () => {
       config as never,
       instanceContract as never,
       fetch,
+      { app: () => undefined } as never,
     );
     return { service, written };
   }
 
   const TWO: Row[] = [
-    { id: 'i1', subdomain: 'kaputt', metricsTokenEncrypted: TOKEN_ENCRYPTED, company: { name: 'Musterverein Ostend e. V.' } },
-    { id: 'i2', subdomain: 'gesund', metricsTokenEncrypted: TOKEN_ENCRYPTED, company: { name: 'Musterverein Ostend e. V.' } },
+    { id: 'i1', subdomain: 'kaputt', metricsTokenEncrypted: TOKEN_ENCRYPTED, subscription: { company: { name: 'Musterverein Ostend e. V.' }, app: { slug: 'soziolog' } } },
+    { id: 'i2', subdomain: 'gesund', metricsTokenEncrypted: TOKEN_ENCRYPTED, subscription: { company: { name: 'Musterverein Ostend e. V.' }, app: { slug: 'soziolog' } } },
   ];
 
   it('fragt die zweite Instanz auch dann ab, wenn die erste beim Schreiben scheitert', async () => {
@@ -523,7 +581,7 @@ describe('Der Name verlässt das CRM nicht ([W3])', () => {
           id: 'i1',
           subdomain: 'musterverein',
           metricsTokenEncrypted: TOKEN_ENCRYPTED,
-          company: { name: 'Wohnprojekt Grünzug e. V.' },
+          subscription: { company: { name: 'Wohnprojekt Grünzug e. V.' }, app: { slug: 'soziolog' } },
         },
       ],
       fetch as never,
@@ -654,5 +712,63 @@ describe('Einzelabruf — der Knopf „Kennzahlen jetzt abrufen"', () => {
     expect(result).toEqual({ successful: true, errorKind: null });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(upserts).toHaveLength(1);
+  });
+});
+
+describe('App-Kennzahlen — nur deklarierte Schlüssel mit passendem Typ', () => {
+  const SOZIOLOG: MetricManifest[] = [
+    { key: 'circles', title: 'Kreise', type: 'count' },
+    { key: 'last_entry_at', title: 'Letzter Eintrag', type: 'date' },
+  ];
+  const BOOKS: MetricManifest[] = [
+    { key: 'books', title: 'Bücher', type: 'count' },
+    { key: 'note', title: 'Notiz', type: 'text' },
+    { key: 'share', title: 'Anteil', type: 'percent' },
+  ];
+  const TWO: Row[] = [
+    { ...ONE[0], id: 'a', subdomain: 'soziolog-a', subscription: { company: { name: 'A' }, app: { slug: 'soziolog' } } },
+    { ...ONE[0], id: 'b', subdomain: 'buch-b', subscription: { company: { name: 'B' }, app: { slug: 'buch' } } },
+  ];
+
+  it('übernimmt je App nur ihre eigenen Schlüssel und verwirft Unbekanntes, Falsches und Zu-Grosses', async () => {
+    const answers: Record<string, unknown> = {
+      a: { ...GOOD_RESPONSE, werte: { circles: 6, last_entry_at: '2026-08-19', books: 3 } },
+      b: {
+        ...GOOD_RESPONSE,
+        werte: { books: -1, note: 'x'.repeat(201), share: 101, circles: 9 },
+      },
+    };
+    const fetch = jest.fn().mockImplementation((url: string) =>
+      Promise.resolve({ ok: true, values: url.includes('soziolog-a') ? answers['a'] : answers['b'] }),
+    );
+    const { service, upserts } = build(TWO, fetch as never, {}, { soziolog: SOZIOLOG, buch: BOOKS });
+
+    await service.executeFrom({ actor: 'test', userId: null });
+
+    const stored = upserts.map((u) => (u as { create: { instanceId: string; values: unknown } }).create);
+    expect(stored.find((r) => r.instanceId === 'a')?.values).toEqual({ circles: 6, last_entry_at: '2026-08-19' });
+    expect(stored.find((r) => r.instanceId === 'b')?.values).toEqual({});
+  });
+
+  it('prüft jeden Typ und loggt Schlüssel, nie Werte', () => {
+    const warn = jest.fn();
+    const all: MetricManifest[] = [
+      { key: 'c', title: 'c', type: 'count' },
+      { key: 'n', title: 'n', type: 'number' },
+      { key: 'p', title: 'p', type: 'percent' },
+      { key: 'd', title: 'd', type: 'date' },
+      { key: 't', title: 't', type: 'text' },
+    ];
+    expect(
+      acceptValues(all, { c: 4, n: -2.5, p: 99.5, d: '2026-02-28', t: 'ok', fremd: 'GEHEIM' }, warn),
+    ).toEqual({ c: 4, n: -2.5, p: 99.5, d: '2026-02-28', t: 'ok' });
+    expect(warn.mock.calls.join(' ')).toContain('fremd');
+    expect(warn.mock.calls.join(' ')).not.toContain('GEHEIM');
+
+    expect(
+      acceptValues(all, { c: 1.5, n: 1e300, p: -1, d: '2026-02-31', t: 5 }, jest.fn()),
+    ).toEqual({});
+    expect(acceptValues(all, { c: INT4_MAX + 1 }, jest.fn())).toEqual({});
+    expect(acceptValues(all, [1, 2], jest.fn())).toEqual({});
   });
 });

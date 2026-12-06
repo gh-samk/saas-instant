@@ -2,11 +2,11 @@ import type { ConfigService } from '@nestjs/config';
 import { truncateAuditLog } from '../test-support/gobd-cleanup';
 import { datePlusDays, today } from '@saas-instant/shared';
 import { AuditService, AUDIT_ACTION } from '../audit/audit.service';
-import { TRIAL_DAYS } from '../companies/deadlines';
 import { ScheduleService } from './schedule.service';
 import {
   auditFrom,
   createCompany,
+  ensureApp,
   newPrefix,
   notesFrom,
   prisma,
@@ -28,6 +28,9 @@ import {
 
 jest.setTimeout(60_000);
 
+/** `App.trialDays` der Test-App (siehe `ensureApp`). */
+const TRIAL_DAYS = 14;
+
 const Prefix = newPrefix('etappe2-zeit');
 const Trigger = { actor: 'schedule-test', userId: null };
 
@@ -43,7 +46,7 @@ async function ripeTrial() {
     status: 'trial',
     instanceStartDate: day(datePlusDays(today(), -(TRIAL_DAYS + 1))),
     // Ohne Preisvereinbarung wechselt der Zeitplan seit [H1] nicht mehr.
-    priceTier: 'klein',
+    priceTier: 'stufe1',
   });
 }
 
@@ -65,14 +68,17 @@ describe('Regel: Testphase → Zahlend nach 14 Tagen', () => {
     expect(notes[0].bySystem).toBe(true);
     expect(notes[0].text).toContain('Status automatisch gewechselt');
     expect(notes[0].text).toContain('Testphase → Zahlend');
-    expect(notes[0].text).toContain('14 Tage nach dem Instanzstart');
+    expect(notes[0].text).toContain(`${TRIAL_DAYS} Tage nach dem Instanzstart`);
 
     const entries = await auditFrom(
       company.id,
       AUDIT_ACTION.companyStatusAutomatic,
     );
     expect(entries).toHaveLength(1);
-    expect(entries[0].beforeValue).toEqual({ status: 'trial' });
+    expect(entries[0].beforeValue).toEqual({
+      status: 'trial',
+      subscriptionId: company.subscriptionId,
+    });
     expect((entries[0].afterValue as { status: string }).status).toBe(
       'paying',
     );
@@ -94,7 +100,7 @@ describe('Regel: Testphase → Zahlend nach 14 Tagen', () => {
     const company = await createCompany(Prefix, {
       status: 'trial',
       instanceStartDate: day(datePlusDays(today(), -TRIAL_DAYS)),
-      priceTier: 'klein',
+      priceTier: 'stufe1',
     });
 
     await service.runFrom(Trigger);
@@ -106,7 +112,7 @@ describe('Regel: Testphase → Zahlend nach 14 Tagen', () => {
     const company = await createCompany(Prefix, {
       status: 'exempt',
       instanceStartDate: day(datePlusDays(today(), -(TRIAL_DAYS + 1))),
-      priceTier: 'klein',
+      priceTier: 'stufe1',
     });
 
     await service.runFrom(Trigger);
@@ -209,6 +215,41 @@ describe('[H1] Kein automatischer Wechsel ohne Preisvereinbarung', () => {
     await service.runFrom(Trigger);
 
     expect(await statusFrom(company.id)).toBe('paying');
+  });
+});
+
+describe('Nur eine aktive Stufe der eigenen App zählt', () => {
+  const tierData = { label: 'T', monthlyCent: 1, halfYearlyCent: 5, yearlyCent: 10, setupCent: 0, sortOrder: 90 };
+
+  it('lässt eine Testphase mit archivierter oder fremder Stufe stehen und wechselt mit aktiver', async () => {
+    const company = await createCompany(Prefix, {
+      status: 'trial',
+      instanceStartDate: day(datePlusDays(today(), -(TRIAL_DAYS + 1))),
+    });
+    const sub = await prisma.subscription.findUniqueOrThrow({ where: { id: company.subscriptionId } });
+    const other = await ensureApp(`${Prefix}-andere`);
+    await prisma.priceTier.createMany({
+      data: [
+        { appId: sub.appId, key: `${Prefix}-alt`, archivedAt: new Date(), ...tierData },
+        { appId: other.id, key: `${Prefix}-fremd`, ...tierData },
+        { appId: sub.appId, key: `${Prefix}-aktiv`, ...tierData, sortOrder: 91 },
+      ],
+    });
+    try {
+      for (const key of [`${Prefix}-alt`, `${Prefix}-fremd`]) {
+        await prisma.subscription.update({ where: { id: sub.id }, data: { priceTier: key } });
+        await service.runFrom(Trigger);
+        expect(await statusFrom(company.id)).toBe('trial');
+      }
+      await prisma.subscription.update({ where: { id: sub.id }, data: { priceTier: `${Prefix}-aktiv` } });
+      await service.runFrom(Trigger);
+      expect(await statusFrom(company.id)).toBe('paying');
+    } finally {
+      await prisma.priceTier.deleteMany({ where: { key: { startsWith: Prefix } } });
+      await prisma.priceTier.deleteMany({ where: { appId: other.id } });
+      await prisma.priceList.deleteMany({ where: { appId: other.id } });
+      await prisma.app.deleteMany({ where: { id: other.id } });
+    }
   });
 });
 

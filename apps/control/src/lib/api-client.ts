@@ -136,6 +136,8 @@ const FALLBACK_TEXT: Record<string, string> = {
     t('common.apiClient.http429'),
   HTTP_403:
     t('common.apiClient.http403'),
+  phase_transition_invalid: t('common.apiClient.phaseTransitionInvalid'),
+  price_tier_required: t('common.apiClient.priceTierRequired'),
 };
 
 /**

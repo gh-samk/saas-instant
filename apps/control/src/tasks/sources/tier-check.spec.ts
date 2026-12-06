@@ -17,10 +17,14 @@ const Tiers = PRICE_PRESETS.tiers;
 
 function company(priceTier: string) {
   return {
-    id: 'o1',
-    name: 'Kollektiv Grünspecht e. V.',
-    status: 'paying',
+    appId: 'app-1',
     priceTier,
+    app: { slug: 'app-1' },
+    company: {
+      id: 'o1',
+      name: 'Kollektiv Grünspecht e. V.',
+      subscriptions: [{ phase: 'paying', lastPhaseChangeAt: new Date('2026-01-01T00:00:00Z') }],
+    },
     instance: { id: 'i1' },
   };
 }
@@ -30,7 +34,8 @@ function contextWith(
   measurements: { day: string; activePersons: number | null }[],
 ): TasksContext {
   const prisma = {
-    company: { findMany: () => Promise.resolve(companies) },
+    subscription: { findMany: () => Promise.resolve(companies) },
+    app: { findUnique: () => Promise.resolve({ slug: 'app-eins' }) },
     metric: {
       findMany: () =>
         Promise.resolve(
@@ -49,7 +54,7 @@ function contextWith(
     now: new Date(`${Today}T08:00:00Z`),
     since: '2026-08-25',
     limit: 25,
-    priceTable: PRICE_PRESETS,
+    priceTables: new Map([['app-1', PRICE_PRESETS]]),
     outbox: [],
   };
 }
@@ -150,7 +155,7 @@ describe('stufePruefen — wen sie gar nicht erst betrachtet', () => {
   it('übergeht Organisationen mit ausgehandeltem Betrag', async () => {
     let seen: Record<string, unknown> | undefined;
     const prisma = {
-      company: {
+      subscription: {
         findMany: (args: { where: Record<string, unknown> }) => {
           seen = args.where;
           return Promise.resolve([]);
@@ -161,7 +166,7 @@ describe('stufePruefen — wen sie gar nicht erst betrachtet', () => {
     await tierCheck.collect({ ...contextWith([], []), prisma });
 
     expect(seen).toMatchObject({
-      status: 'paying',
+      phase: 'paying',
       priceTier: { not: null },
       // Ein ausgehandelter Preis hat die Stufe bewusst verlassen. Ihn an der
       // Schwelle zu messen hiesse, eine Vereinbarung anzuzweifeln.
@@ -171,10 +176,10 @@ describe('stufePruefen — wen sie gar nicht erst betrachtet', () => {
 
   it('ändert nichts — die Quelle kennt keinen Schreibvorgang', async () => {
     const written: string[] = [];
-    const allowed = new Set(['company', 'metric']);
+    const allowed = new Set(['subscription', 'metric']);
     const prisma = new Proxy(
       {
-        company: { findMany: () => Promise.resolve([]) },
+        subscription: { findMany: () => Promise.resolve([]) },
         metric: { findMany: () => Promise.resolve([]) },
       } as Record<string, unknown>,
       {
@@ -193,14 +198,16 @@ describe('stufePruefen — wen sie gar nicht erst betrachtet', () => {
 
 describe('stufePruefen — ohne Preisliste', () => {
   it('meldet einen sichtbaren Hinweis, statt nichts zu melden, sobald es etwas zu prüfen gäbe', async () => {
-    const context = { ...contextWith([company('klein')], constant(5, 5)), priceTable: null };
+    const context = { ...contextWith([company('klein')], constant(5, 5)), priceTables: new Map() };
     const { total, tasks } = await tierCheck.collect(context);
     expect(total).toBe(1);
     expect(tasks[0]).toMatchObject({ kind: 'tier_check', urgency: 'high' });
+    // Das Ziel ist die Detailseite der betroffenen App (Reiter „Preise").
+    expect(tasks[0]!.action.target).toBe('/settings/apps/app-eins');
   });
 
   it('meldet nichts und scheitert nicht, wenn es keine Kandidaten gibt', async () => {
-    const context = { ...contextWith([], []), priceTable: null };
+    const context = { ...contextWith([], []), priceTables: new Map() };
     await expect(tierCheck.collect(context)).resolves.toEqual({ total: 0, tasks: [] });
   });
 });

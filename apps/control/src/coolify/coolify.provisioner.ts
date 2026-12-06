@@ -27,7 +27,7 @@ const logger = new Logger('CoolifyProvisioner');
 /**
  * Der Coolify-Anbieter der Schnittstelle `Provisioner`.
  *
- * Genau vier Methoden: `create`, `status`, `stop`, `deleteApplication`. Hilfsfunktionen stehen
+ * Genau fünf Methoden: `create`, `status`, `stop`, `start`, `deleteApplication`. Hilfsfunktionen stehen
  * ausserhalb der Klasse, damit die Methodenliste prüfbar abschliessend bleibt
  * (`no-delete-path.spec.ts`). Die Logik ist die bisherige des
  * Instanz-Aufbaus, unverändert übernommen: erst ausrollen (Coolify liest dabei
@@ -48,6 +48,7 @@ export class CoolifyProvisioner implements Provisioner {
     const { uuid } = await this.client.createApplication({
       name: request.name,
       environment: request.environment,
+      source: request.source,
     });
     await hooks.onCreated?.(uuid);
 
@@ -89,6 +90,10 @@ export class CoolifyProvisioner implements Provisioner {
 
   async stop(ref: string): Promise<void> {
     await this.client.stopApplication(ref);
+  }
+
+  async start(ref: string): Promise<void> {
+    await this.client.startApplication(ref);
   }
 
   async deleteApplication(ref: string, deleteVolumes: boolean): Promise<void> {

@@ -1,4 +1,6 @@
 import { dateStringFromDate } from '@saas-instant/shared';
+import { COMPANY_REF_SELECT } from '../company-ref';
+import { derivedStatus } from '../../subscriptions/subscription.status';
 import { urgencyFrom } from '../urgency';
 import type {
   Task,
@@ -41,7 +43,7 @@ export const companyNameMismatch: TaskSource = {
       where: { status: 'active' },
       select: {
         subdomain: true,
-        company: { select: { id: true, name: true, status: true } },
+        subscription: { select: { company: { select: COMPANY_REF_SELECT } } },
         // Die JÜNGSTE erfolgreiche Zeile. Nur sie sagt etwas über den Namen —
         // eine gescheiterte Abfrage hat nichts gemessen.
         metrics: {
@@ -72,19 +74,19 @@ export const companyNameMismatch: TaskSource = {
           title: 'Organisationsname weicht von der Instanz ab',
           reason:
             `Die Instanz ${row.subdomain} führt einen anderen ` +
-            `Organisationsnamen als der Vertrag („${row.company.name}"). ` +
+            `Organisationsnamen als der Vertrag („${row.subscription.company.name}"). ` +
             'Der Name selbst wird nicht übertragen — verglichen wurde ein ' +
             'Abdruck. Bitte prüfen, ob Vertrag und Rechnung noch stimmen; ' +
             'automatisch wird nichts überschrieben.',
           action: {
             kind: 'company_open' as const,
             label: 'Organisation öffnen',
-            target: `/companies/${row.company.id}`,
+            target: `/companies/${row.subscription.company.id}`,
           },
           company: {
-            id: row.company.id,
-            name: row.company.name,
-            status: row.company.status,
+            id: row.subscription.company.id,
+            name: row.subscription.company.name,
+            status: derivedStatus(row.subscription.company.subscriptions),
           },
         };
       });

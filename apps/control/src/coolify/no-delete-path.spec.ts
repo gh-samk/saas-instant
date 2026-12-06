@@ -133,6 +133,7 @@ const ALLOWED_METHODS = [
   'startDeploy',
   'getDeployment',
   'stopApplication',
+  'startApplication',
   'deleteApplication',
 ].sort();
 
@@ -152,7 +153,6 @@ const DELETE_PATH: { path: string; row: RegExp }[] = [
   // Der einzige Aufrufer — und die Zeilen, die er danach in der EIGENEN Datenbank löscht (R4/R6, siehe unten).
   { path: 'instances/purge.service.ts', row: /^await this\.provisioners\.get\(instance\.provider\)\.deleteApplication\(instance\.providerRef, true\);$/ },
   { path: 'instances/purge.service.ts', row: /^const (restores|backups|metrics) = await tx\.(instanceRestore|backup|metric)\.deleteMany\(\{ where: \{ instanceId: instance\.id \} \}\);$/ },
-  { path: 'instances/purge.service.ts', row: /^const gone = await tx\.instance\.deleteMany\(\{ where: \{ id: instance\.id, \.\.\.expiredArchiveProviderGone\(\) \} \}\);$/ },
 ];
 
 function isAllowedDeleteRow(t: Location): boolean {
@@ -178,7 +178,7 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
     expect(paths).toContain('test-support/provider-mock.ts');
   });
 
-  it('lässt die Schnittstelle nur die zehn aufgezählten Methoden zu', () => {
+  it('lässt die Schnittstelle nur die elf aufgezählten Methoden zu', () => {
     const mock: CoolifyClient = new CoolifyNotConfiguredClient();
     // Der Typ erzwingt Vollständigkeit, die Liste erzwingt Sparsamkeit.
     expect(Object.keys(mock).length).toBe(0);
@@ -186,7 +186,7 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
     expect(methodsFrom(CoolifyHttpClient)).toEqual(ALLOWED_METHODS);
   });
 
-  it('kennt mindestens den Coolify-Anbieter und prüft JEDEN Provisioner auf die vier Methoden', () => {
+  it('kennt mindestens den Coolify-Anbieter und prüft JEDEN Provisioner auf die fünf Methoden', () => {
     const files = sourceFiles().filter((d) => d.path.endsWith('.provisioner.ts'));
     expect(files.map((d) => d.path)).toContain('coolify/coolify.provisioner.ts');
     for (const file of files) {
@@ -200,6 +200,7 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
         expect(methodsFrom(klass as new (...args: never[]) => unknown)).toEqual([
           'create',
           'deleteApplication',
+          'start',
           'status',
           'stop',
         ]);
@@ -207,10 +208,10 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
     }
   });
 
-  it('lässt die Schnittstelle Provisioner nur create, status, stop und deleteApplication zu', () => {
+  it('lässt die Schnittstelle Provisioner nur create, status, stop, start und deleteApplication zu', () => {
     // Die abschliessende Liste der Bereitstellungs-Schnittstelle (R1 als
     // Eigenschaft): anlegen, Auskunft, stoppen und das eine Löschen.
-    expect(methodsFrom(CoolifyProvisioner)).toEqual(['create', 'deleteApplication', 'status', 'stop']);
+    expect(methodsFrom(CoolifyProvisioner)).toEqual(['create', 'deleteApplication', 'start', 'status', 'stop']);
     const source = sourceFiles().find((d) => d.path === 'provisioning/provisioner.ts');
     expect(source).toBeDefined();
     const code = (source as { content: string }).content
@@ -220,7 +221,7 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
       .join('\n');
     const body = code.slice(code.indexOf('export interface Provisioner'), code.indexOf('export class ProvisioningFailedError'));
     const declared = [...body.matchAll(/^\s{2}([a-z][A-Za-z]*)(?:\(|<)/gm)].map((m) => m[1]);
-    expect([...new Set(declared)].sort()).toEqual(['create', 'deleteApplication', 'status', 'stop']);
+    expect([...new Set(declared)].sort()).toEqual(['create', 'deleteApplication', 'start', 'status', 'stop']);
   });
 
   it('schickt ein HTTP-DELETE nur in deleteApplication hinaus, gegen /applications/', () => {
@@ -433,8 +434,8 @@ describe('R4/R6 — nichts wird automatisch gelöscht', () => {
     expect(text).toContain('where: expiredArchive()');
     const due = sourceFiles().find((d) => d.path === 'instances/expired-archive.ts');
     expect((due as { content: string }).content).toContain("status: 'archived'");
-    // Nur beendete Organisationen; die Zeilen werden bedingt und gezählt gelöscht.
-    expect((due as { content: string }).content).toContain("status: 'ended', endedAt:");
+    // Nur beendete Abos; die Zeilen werden bedingt und gezählt gelöscht.
+    expect((due as { content: string }).content).toContain("phase: 'ended', endedAt:");
     expect(text).toContain('...expiredArchiveProviderGone()');
     expect(text).toContain('gone.count !== 1');
     // Reihenfolge: Coolify, dann Bestätigung des Agenten, dann die Zeilen, dann die Organisation.
@@ -445,11 +446,17 @@ describe('R4/R6 — nichts wird automatisch gelöscht', () => {
       'tx.instanceRestore.deleteMany',
       'tx.backup.deleteMany',
       'tx.metric.deleteMany',
-      'tx.instance.deleteMany(',
+      'tx.instance.updateMany(',
       'await this.dispose(',
     ].map((marker) => text.indexOf(marker));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // Die Instanzzeile wird NICHT gelöscht: sie bleibt als Eckdatensatz („Gelöscht"), Geheimnisse sind geleert.
+    expect(text).not.toMatch(/\binstance\s*\.\s*(delete|deleteMany)\s*\(/);
+    expect(text).toContain('deletedAt: toDate(today())');
+    for (const field of ['environmentEncrypted', 'metricsTokenEncrypted', 'setupTokenEncrypted', 'providerRef']) {
+      expect(text).toContain(`${field}: null`);
+    }
     // Keine Rechnung wird je angefasst.
     expect(text).not.toMatch(/\binvoice(Line)?\s*\.\s*(delete|deleteMany|update|updateMany)\s*\(/);
     expect(text).not.toMatch(/\bauditLog\s*\.\s*(delete|deleteMany)\s*\(/);

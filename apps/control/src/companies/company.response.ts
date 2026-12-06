@@ -3,12 +3,20 @@ import type {
   ConsentStatus,
   Source,
   InstanceStatus,
-  CompanyStatus,
-  Prisma,
+  SubscriptionPhase,
   PaymentMethod,
-  PaymentInterval,
 } from '.prisma/control-client';
 import { dateStringFromDate } from '@saas-instant/shared';
+import {
+  asSubscription,
+  SUBSCRIPTION_INCLUDE,
+  type SubscriptionResponse,
+  type SubscriptionRow,
+} from '../subscriptions/subscription.response';
+import { derivedStatus, lastChange } from '../subscriptions/subscription.status';
+
+/** Beim Laden einer Organisation für `asResponse` mitzugeben. */
+export const COMPANY_INCLUDE = { subscriptions: { include: SUBSCRIPTION_INCLUDE } } as const;
 
 /**
  * Eine Organisation, wie sie über die API geht.
@@ -18,9 +26,9 @@ import { dateStringFromDate } from '@saas-instant/shared';
  * technische Zeitstempel und bleiben ISO; sie sind kein fachliches Datum,
  * sondern sagen, wann der Datensatz angefasst wurde.
  *
- * `customAmount` geht als ZEICHENKETTE hinaus, nicht als Zahl: ein
- * Decimal(10,2) durch `number` zu schicken, hieße Geldbeträge über
- * Gleitkomma zu reichen.
+ * `status` und `lastStatusChangeAt` sind ABGELEITET aus den Abos (Rangfolge
+ * paying > exempt > trial > demo > inquiry > ended; ohne Abo `inquiry`). Preis,
+ * Rhythmus und Instanzstart stehen an den Abos in `subscriptions`.
  */
 export interface CompanyResponse {
   id: string;
@@ -52,30 +60,27 @@ export interface CompanyResponse {
   deputyPhone: string | null;
   deputyRole: string | null;
 
-  status: CompanyStatus;
+  status: SubscriptionPhase;
   lastStatusChangeAt: string | null;
+  subscriptions: SubscriptionResponse[];
 
-  priceTier: string | null;
   buyerType: BuyerType;
   vatId: string | null;
   buyerReference: string | null;
   electronicAddress: string | null;
   electronicAddressScheme: string | null;
-  paymentInterval: PaymentInterval | null;
   /** Lastschrift oder Ueberweisung. Bei `monatlich` nur `directDebit`. */
   paymentMethod: PaymentMethod | null;
   /**
    * Sind Zahlungsdaten hinterlegt? — Statt der Daten selbst.
    *
-   * IBAN, SEPA-Mandatsreferenz und der abweichende Betrag stehen NICHT in
+   * IBAN, SEPA-Mandatsreferenz und der abweichende Betrag eines Abos stehen NICHT in
    * dieser Antwort ([W4]). Wer sie sehen will, geht über
    * `POST …/zahlungsdaten/anzeigen` und weist sich dabei ein zweites Mal aus.
    * Vorher genügte ein 25 Stunden altes Sitzungs-Cookie, um an einer
    * gewöhnlichen Detailansicht die Bankverbindung mitzulesen.
    */
   paymentDetailsStored: boolean;
-
-  instanceStartDate: string | null;
 
   newsletterConsentStatus: ConsentStatus | null;
   source: Source | null;
@@ -89,14 +94,15 @@ export interface CompanyResponse {
 export interface CompanyShort {
   id: string;
   name: string;
-  status: CompanyStatus;
+  status: SubscriptionPhase;
   city: string | null;
   contactName: string | null;
   contactEmail: string | null;
   lastStatusChangeAt: string | null;
   createdAt: string;
   /**
-   * Status der Kundeninstanz — `null`, wenn es keine gibt.
+   * Status der Kundeninstanz — `null`, wenn es keine gibt; bei mehreren
+   * Instanzen die aktivste (UI 2.0: eine Spalte je App).
    *
    * Steht in der Liste, seit das Redesign eine eigene Spalte dafuer hat. Sie
    * beantwortet die haeufigste Frage beim Ueberfliegen: Laeuft bei denen
@@ -143,22 +149,17 @@ export interface CompanyRow {
   deputyEmail: string | null;
   deputyPhone: string | null;
   deputyRole: string | null;
-  status: CompanyStatus;
-  lastStatusChangeAt: Date | null;
-  priceTier: string | null;
+  subscriptions: SubscriptionRow[];
   buyerType: BuyerType;
   vatId: string | null;
   buyerReference: string | null;
   electronicAddress: string | null;
   electronicAddressScheme: string | null;
-  customAmount: Prisma.Decimal | null;
-  paymentInterval: PaymentInterval | null;
   /** Lastschrift oder Ueberweisung. Bei `monatlich` nur `directDebit`. */
   paymentMethod: PaymentMethod | null;
   sepaMandateReference: string | null;
   sepaMandateDate: Date | null;
   iban: string | null;
-  instanceStartDate: Date | null;
   newsletterConsentStatus: ConsentStatus | null;
   source: Source | null;
   notes: string | null;
@@ -197,21 +198,19 @@ export function asResponse(row: CompanyRow): CompanyResponse {
     deputyEmail: row.deputyEmail,
     deputyPhone: row.deputyPhone,
     deputyRole: row.deputyRole,
-    status: row.status,
-    lastStatusChangeAt: dayOrNull(row.lastStatusChangeAt),
-    priceTier: row.priceTier,
+    status: derivedStatus(row.subscriptions),
+    lastStatusChangeAt: dayOrNull(lastChange(row.subscriptions)),
+    subscriptions: row.subscriptions.map(asSubscription),
     buyerType: row.buyerType,
     vatId: row.vatId,
     buyerReference: row.buyerReference,
     electronicAddress: row.electronicAddress,
     electronicAddressScheme: row.electronicAddressScheme,
-    paymentInterval: row.paymentInterval,
     paymentMethod: row.paymentMethod,
     paymentDetailsStored:
       row.iban !== null ||
       row.sepaMandateReference !== null ||
-      row.customAmount !== null,
-    instanceStartDate: dayOrNull(row.instanceStartDate),
+      row.subscriptions.some((s) => s.customAmount !== null),
     newsletterConsentStatus: row.newsletterConsentStatus,
     source: row.source,
     notes: row.notes,
@@ -231,7 +230,6 @@ export interface PaymentDetailsResponse {
   iban: string | null;
   sepaMandateReference: string | null;
   sepaMandateDate: string | null;
-  customAmount: string | null;
 }
 
 export function asPaymentDetails(row: {
@@ -239,17 +237,12 @@ export function asPaymentDetails(row: {
   iban: string | null;
   sepaMandateReference: string | null;
   sepaMandateDate: Date | null;
-  customAmount: Prisma.Decimal | null;
 }): PaymentDetailsResponse {
   return {
     companyId: row.id,
     iban: row.iban,
     sepaMandateReference: row.sepaMandateReference,
     sepaMandateDate: dayOrNull(row.sepaMandateDate),
-    customAmount:
-      row.customAmount === null
-        ? null
-        : row.customAmount.toFixed(2),
   };
 }
 
@@ -260,7 +253,7 @@ export function asPaymentDetails(row: {
  * tauchte in jedem Audit-Vergleich auf.
  */
 export interface InquiryEntry {
-  kind: 'demo' | 'pilot';
+  kind: 'demo' | 'trial' | 'paid';
   /** `null` = vor dem 15.09.2026 eingegangen, Ergebnis nicht erfasst. */
   outcome:
     | 'credentials_sent'

@@ -16,12 +16,16 @@ app:
     enabled: false                    # Vorgabe: false
   trial:
     days: 14                          # Vorgabe: 14
-  # Optional, wird bisher nur geprüft: Kennzahlen, die die App liefert.
-  # type: number | percent | text
+  # Optional: App-spezifische Kennzahlen, die die Instanz unter `werte` liefert
+  # (aktive Personen, letzte Anmeldung und App-Version gehören immer dazu).
+  # type: count | number | percent | date | text
   metrics:
-    - key: active_users
-      title: Aktive Personen
-      type: number
+    - key: circles
+      title: Kreise
+      type: count
+    - key: last_entry_at       # speist die Aufgabe "Seit 45 Tagen kein Eintrag"
+      title: Letzter Eintrag
+      type: date
 
 billing:
   # Optional: taxRatePercent (19), paymentTermDays (14), averageDays (90)

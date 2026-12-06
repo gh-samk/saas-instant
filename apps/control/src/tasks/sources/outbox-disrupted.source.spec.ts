@@ -12,7 +12,7 @@ function contextWith(outbox: OutboxSituation[]): TasksContext {
     now: new Date(`${Today}T09:00:00.000Z`),
     since: '2026-09-05',
     limit: 25,
-    priceTable: {} as never,
+    priceTables: new Map(),
     outbox,
   };
 }

@@ -71,7 +71,7 @@ describe('Feldverschlüsselung: Schreiben und Lesen', () => {
         city: 'Musterstadt',
         contactEmail: 'Anna@Example.com',
         iban: 'DE02120300000000202051',
-        status: 'inquiry',
+        source: 'form',
       },
     });
     expect(created.name).toBe(`${PREFIX} Verein`);
@@ -83,7 +83,7 @@ describe('Feldverschlüsselung: Schreiben und Lesen', () => {
     expect(isEnc(stored.contactEmail)).toBe(true);
     expect(isEnc(stored.iban)).toBe(true);
     expect(stored.country).toBe('Deutschland'); // nicht verschlüsselt
-    expect(stored.status).toBe('inquiry');
+    expect(stored.source).toBe('form');
     expect(stored.contactEmailIdx).toBe(blindIndex('anna@example.com', 'Company.contactEmail'));
 
     const read = await prisma.company.findUniqueOrThrow({ where: { id: created.id } });
@@ -259,17 +259,17 @@ describe('Feldverschlüsselung: Filter und Sortierung auf verschlüsselten Felde
   it.each([
     ['where equals', () => prisma.company.findMany({ where: { name: 'x' } })],
     ['where contains', () => prisma.company.findMany({ where: { name: { contains: 'x', mode: 'insensitive' } } })],
-    ['where in OR', () => prisma.company.findMany({ where: { OR: [{ city: 'a' }, { status: 'inquiry' }] } })],
+    ['where in OR', () => prisma.company.findMany({ where: { OR: [{ city: 'a' }, { source: 'form' }] } })],
     ['where NOT', () => prisma.company.count({ where: { NOT: { iban: 'x' } } })],
     ['orderBy', () => prisma.company.findMany({ orderBy: { name: 'asc' } })],
-    ['orderBy Liste', () => prisma.company.findMany({ orderBy: [{ status: 'asc' }, { name: 'asc' }] })],
+    ['orderBy Liste', () => prisma.company.findMany({ orderBy: [{ source: 'asc' }, { name: 'asc' }] })],
     ['Relationsfilter', () => prisma.invoice.findMany({ where: { company: { name: 'x' } } })],
     ['Relationsfilter some', () => prisma.company.findMany({ where: { noteEntries: { some: { text: { contains: 'x' } } } } })],
     ['verschachteltes where im include', () => prisma.company.findMany({ include: { noteEntries: { where: { text: 'x' } } } })],
     ['verschachteltes orderBy im select', () => prisma.company.findMany({ select: { noteEntries: { orderBy: { text: 'asc' } } } })],
     ['Relation orderBy', () => prisma.invoice.findMany({ orderBy: { company: { name: 'asc' } } })],
     ['Consent.email', () => prisma.consent.findMany({ where: { email: 'a@example.com' } })],
-    ['updateMany where', () => prisma.company.updateMany({ where: { name: 'x' }, data: { status: 'inquiry' } })],
+    ['updateMany where', () => prisma.company.updateMany({ where: { name: 'x' }, data: { source: 'form' } })],
     ['deleteMany where', () => prisma.company.deleteMany({ where: { name: 'nicht-vorhanden-xyz' } })],
     ['groupBy', () => (prisma.company as any).groupBy({ by: ['city'], _count: true })],
     ['distinct', () => prisma.company.findMany({ distinct: ['city'] })],
@@ -283,14 +283,14 @@ describe('Feldverschlüsselung: Filter und Sortierung auf verschlüsselten Felde
   });
 
   it('unverschlüsselte Felder und Blind-Index-Spalten bleiben filterbar', async () => {
-    await expect(prisma.company.findMany({ where: { status: 'inquiry' }, orderBy: { createdAt: 'desc' }, take: 1 })).resolves.toBeDefined();
+    await expect(prisma.company.findMany({ where: { source: 'form' }, orderBy: { createdAt: 'desc' }, take: 1 })).resolves.toBeDefined();
     await expect(prisma.company.findMany({ where: { contactEmailIdx: blindIndex('a@example.com', 'Company.contactEmail') } })).resolves.toBeDefined();
   });
 
   it('updateMany auf verschlüsselten Feldern ohne id im where wirft; mit id geht es', async () => {
-    const c = await prisma.company.create({ data: { name: `${PREFIX} UM` } });
-    await expect(prisma.company.updateMany({ where: { status: 'inquiry' }, data: { city: 'X' } })).rejects.toBeInstanceOf(EncryptedFieldQueryError);
-    await prisma.company.updateMany({ where: { id: c.id, status: 'inquiry' }, data: { city: 'Sonst' } });
+    const c = await prisma.company.create({ data: { name: `${PREFIX} UM`, source: 'form' } });
+    await expect(prisma.company.updateMany({ where: { source: 'form' }, data: { city: 'X' } })).rejects.toBeInstanceOf(EncryptedFieldQueryError);
+    await prisma.company.updateMany({ where: { id: c.id, source: 'form' }, data: { city: 'Sonst' } });
     expect((await prisma.company.findUniqueOrThrow({ where: { id: c.id } })).city).toBe('Sonst');
   });
 });
@@ -379,6 +379,15 @@ describe('Klartext nach dem Einmal-Lauf (N2)', () => {
       .then(() => null, (e: unknown) => e);
     expect(error).toBeInstanceOf(FieldDecryptError);
     expect(error).toMatchObject({ model: 'Company', field: 'iban', id: company.id });
+  });
+
+  it('Company: ein per SQL gespeicherter leerer Text (auch nur Leerzeichen) ist leer, kein Entschlüsselungsfehler', async () => {
+    const company = await prisma.company.create({ data: { name: `${PREFIX} Leer`, contactEmail: 'leer@example.com' } });
+    for (const blank of ['', '   ']) {
+      await (prisma as any).$executeRawUnsafe('UPDATE "Company" SET "contactEmail" = $1 WHERE "id" = $2', blank, company.id);
+      const read = await prisma.company.findUniqueOrThrow({ where: { id: company.id } });
+      expect(read.contactEmail).toBeNull();
+    }
   });
 
   it('Entwurf einer Rechnung: Klartext im Feld wird nicht angenommen, festgeschriebene Altrechnung schon', async () => {

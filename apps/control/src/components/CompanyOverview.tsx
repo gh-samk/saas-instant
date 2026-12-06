@@ -118,6 +118,7 @@ const OUTCOME_LABEL: Record<string, string> = {
 };
 
 function kindLabel(kind: CompanyInquiry['kind']): string {
+  if (kind === 'paid') return t('components.companyOverview.paid');
   return kind === 'demo' ? t('components.companyOverview.text') : t('components.companyOverview.text2');
 }
 
@@ -387,7 +388,7 @@ export function CompanyOverview({
                     openSteps.length > 0 ? 'mt-3 border-t border-rahmen-leise pt-3' : ''
                   }`}
                 >
-                  <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded text-[13px] sm:min-h-0 text-leise list-none [&::-webkit-details-marker]:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fokus">
+                  <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded text-[13px] lg:min-h-0 text-leise list-none [&::-webkit-details-marker]:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fokus">
                     <Check className="h-4 w-4 shrink-0 text-erfolg-text" aria-hidden="true" />
                     {t('components.companyOverview.stepsDone', {
                       done: doneSteps.length,

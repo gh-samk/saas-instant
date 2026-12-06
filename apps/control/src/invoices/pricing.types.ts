@@ -73,6 +73,8 @@ export interface ContractTerms {
   tier: PriceTier | null;
   /** Rhythmus der Abrechnung — `null`, wenn keiner hinterlegt ist. */
   paymentInterval: 'yearly' | 'half_yearly' | 'monthly' | null;
+  /** App des Abos, zu dem der Vertrag gehört; Posten aus dem Vertrag tragen sie als `appId`. */
+  appId: string;
 }
 
 /**

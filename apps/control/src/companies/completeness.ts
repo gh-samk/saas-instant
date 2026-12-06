@@ -1,4 +1,4 @@
-import type { Company } from '.prisma/control-client';
+import type { Company, PaymentInterval } from '.prisma/control-client';
 
 /**
  * ===========================================================================
@@ -36,7 +36,10 @@ export interface MissingDetail {
  * auch auf ein noch nicht gespeichertes Formular anwenden — und genau das tut
  * der Aufnahmeweg, bevor er schreibt.
  */
-export type ToCheck = Pick<
+export type ToCheck = {
+  /** Rhythmus der Abos (UI 2.0: ein Rhythmus für alle Abos der Organisation). */
+  paymentInterval: PaymentInterval | null;
+} & Pick<
   Company,
   | 'name'
   | 'legalForm'
@@ -47,7 +50,6 @@ export type ToCheck = Pick<
   | 'contactName'
   | 'contactEmail'
   | 'contactPhone'
-  | 'paymentInterval'
   | 'paymentMethod'
   | 'iban'
   | 'accountHolder'

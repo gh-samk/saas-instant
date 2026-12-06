@@ -12,6 +12,8 @@ export interface InstanceEnvironmentInput {
   secrets: { metricsToken: string; setupToken: string };
   /** Umgebungsvorlagen aus dem Manifest (`provisioning.instanceEnv`). */
   templates: Readonly<Record<string, string>>;
+  /** Angaben der Registrierung; nur gesetzt, wenn das App-Manifest sie anfordert (`passRegistrationData`). */
+  registration?: { email: string; name: string | null };
 }
 
 /**
@@ -19,7 +21,8 @@ export interface InstanceEnvironmentInput {
  *
  * Frische Geheimnisse je Instanz — nichts wird zwischen Kunden geteilt. Die
  * Vorlagen aus dem Manifest kommen NACH den Grundwerten (sie dürfen sie
- * ergänzen oder überschreiben), `SETUP_TOKEN` und `METRICS_TOKEN` setzt
+ * ergänzen oder überschreiben), `SETUP_TOKEN`, `METRICS_TOKEN` und (nur auf
+ * Wunsch des App-Manifests) `SETUP_EMAIL` und `SETUP_NAME` setzt
  * immer die Verwaltung (Instanz-Vertrag, `docs/instance-contract.md`).
  *
  * WURF STATT STUMMER INSTANZ: Diese Funktion läuft VOR dem Anlegen beim
@@ -68,5 +71,12 @@ export function buildInstanceEnvironment(input: InstanceEnvironmentInput): Recor
     // Zeile im Kundenschema — R1 kennt genau zwei Schreibvorgänge.
     METRICS_TOKEN: input.secrets.metricsToken,
     SETUP_TOKEN: input.secrets.setupToken,
+    // Registrierungsdaten als Umgebung, nie in der Einladungs-URL; ohne Wert gar nicht erst setzen.
+    ...(input.registration && input.registration.email.trim() !== ''
+      ? { SETUP_EMAIL: input.registration.email.trim() }
+      : {}),
+    ...(input.registration?.name && input.registration.name.trim() !== ''
+      ? { SETUP_NAME: input.registration.name.trim() }
+      : {}),
   };
 }

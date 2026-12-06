@@ -1,14 +1,10 @@
-import { Injectable, Optional } from '@nestjs/common';
-import {
-  IntakeSendService,
-  type IntakeLinkSend,
-} from '../intake/intake-send.service';
+import { Injectable } from '@nestjs/common';
 import type {
-  CompanyStatus,
   Prisma,
   InvoiceStatus,
   PaymentMethod,
   PaymentInterval,
+  SubscriptionPhase,
 } from '.prisma/control-client';
 import { today, toDate } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
@@ -18,11 +14,12 @@ import { writeSystemNote } from '../notes/system-note';
 import { readLenient } from '../prisma/field-encryption';
 import { PrismaService } from '../prisma/prisma.service';
 import { decimalAsCent } from '../invoices/invoice.amount';
-import { PriceTierUnknownError } from '../invoices/invoice.errors';
-import { PricingConfigService } from '../invoices/pricing.config';
 import { sum, paymentStateFrom } from '../invoices/invoice.response';
+import { derivedStatus, lastChange } from '../subscriptions/subscription.status';
+import { withTierLabels } from '../subscriptions/subscription.response';
 import {
   asResponse,
+  COMPANY_INCLUDE,
   type InquiriesResponse,
   asPaymentDetails,
   dayOrNull,
@@ -37,10 +34,8 @@ import {
   MonthlyOnlyDirectDebitError,
   CompanyNotFoundError,
   CompanyNotDeletableError,
-  StatusUnchangedError,
   type DeletionBlocker,
 } from './company.errors';
-import { performStatusChange } from './status-change';
 import type {
   ContactPersonChangeDto,
   CompanyCreateDto,
@@ -64,10 +59,13 @@ export interface Actor {
 const PER_PAGE_DEFAULT = 25;
 const SEARCH_CACHE_TTL_MS = 60_000;
 
+/** Welche Instanz in der Liste zählt, wenn es mehrere gibt: die aktivste zuerst. */
+const INSTANCE_RANK = ['active', 'provisioning', 'paused', 'stopped', 'archived'] as const;
+
 interface CompanySearchEntry {
   id: string;
   name: string;
-  status: CompanyStatus;
+  status: SubscriptionPhase;
   /** Name, Kontakt, E-Mail, Ort in Kleinschreibung. */
   haystack: string[];
 }
@@ -88,14 +86,14 @@ const UNREADABLE_NAME = '(nicht lesbar)';
 const SHORT_SELECT = {
   id: true,
   name: true,
-  status: true,
   city: true,
   contactName: true,
   contactEmail: true,
-  lastStatusChangeAt: true,
   createdAt: true,
-  // Fuer die Spalte „Instanz". 1:1-Beziehung, also hoechstens eine Zeile.
-  instance: { select: { status: true } },
+  // Fuer Status, letzten Wechsel und die Spalte „Instanz": je Abo hoechstens eine Instanz.
+  subscriptions: {
+    select: { phase: true, lastPhaseChangeAt: true, instance: { select: { status: true } } },
+  },
   // Fuer die Spalte „Offen". Entwuerfe und Stornos bleiben draussen: ein
   // Entwurf fordert kein Geld, eine stornierte Rechnung keines mehr.
   invoices: {
@@ -172,27 +170,7 @@ export class CompanyService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly intakeSend: IntakeSendService,
-    /** Prüft `priceTier` gegen die aktiven Preisstufen; ohne ihn entfällt die Prüfung. */
-    @Optional() private readonly priceConfig?: PricingConfigService,
   ) {}
-
-  /**
-   * `priceTier` muss eine AKTIVE Stufe der Preisliste sein. TOLERANT bei
-   * Altwerten: Ein unveränderter Wert (auch ein freier Altwert oder eine
-   * inzwischen archivierte Stufe) bleibt stehen; geprüft wird nur, was neu
-   * gesetzt wird. Leer = keine Stufe.
-   */
-  private checkPriceTier(
-    next: string | null | undefined,
-    current: string | null,
-  ): void {
-    if (next === undefined || next === null || next.trim() === '') return;
-    if (next === current) return;
-    if (this.priceConfig && !this.priceConfig.isActive(next)) {
-      throw new PriceTierUnknownError(next);
-    }
-  }
 
   private searchCache: {
     fingerprint: string;
@@ -211,11 +189,15 @@ export class CompanyService {
    * Minute. Gedacht fuer Hunderte bis wenige Tausend Organisationen.
    */
   private async searchIndex(): Promise<CompanySearchEntry[]> {
-    const agg = await this.prisma.company.aggregate({
-      _count: { _all: true },
-      _max: { updatedAt: true },
-    });
-    const fingerprint = `${agg._count._all}:${agg._max.updatedAt?.getTime() ?? 0}`;
+    // Der Status steckt in den Abos: Auch deren Zahl und letzte Änderung gehören
+    // in den Fingerabdruck, sonst bliebe ein Phasenwechsel eine Minute unsichtbar.
+    const [agg, subs] = await Promise.all([
+      this.prisma.company.aggregate({ _count: { _all: true }, _max: { updatedAt: true } }),
+      this.prisma.subscription.aggregate({ _count: { _all: true }, _max: { updatedAt: true } }),
+    ]);
+    const fingerprint =
+      `${agg._count._all}:${agg._max.updatedAt?.getTime() ?? 0}:` +
+      `${subs._count._all}:${subs._max.updatedAt?.getTime() ?? 0}`;
     const cached = this.searchCache;
     if (
       cached &&
@@ -232,10 +214,10 @@ export class CompanyService {
         select: {
           id: true,
           name: true,
-          status: true,
           city: true,
           contactName: true,
           contactEmail: true,
+          subscriptions: { select: { phase: true } },
         },
       }),
     );
@@ -243,8 +225,7 @@ export class CompanyService {
       .map((r) => ({
         id: r.id,
         name: r.name ?? UNREADABLE_NAME,
-
-        status: r.status,
+        status: derivedStatus(r.subscriptions),
         haystack: [r.name, r.contactName, r.contactEmail, r.city].map((v) =>
           (v ?? '').toLowerCase(),
         ),
@@ -270,7 +251,7 @@ export class CompanyService {
      * Menge je Status — die Zahlen der Filterchips. Sie beachten die SUCHE,
      * aber nicht den Statusfilter.
      */
-    countPerStatus: Record<CompanyStatus, number>;
+    countPerStatus: Record<SubscriptionPhase, number>;
   }> {
     const page = filter.page ?? 1;
     const perPage = filter.perPage ?? PER_PAGE_DEFAULT;
@@ -288,7 +269,7 @@ export class CompanyService {
     const searched = needle
       ? index.filter((e) => e.haystack.some((h) => h.includes(needle)))
       : index;
-    const countPerStatus: Partial<Record<CompanyStatus, number>> = {};
+    const countPerStatus: Partial<Record<SubscriptionPhase, number>> = {};
     for (const e of searched) {
       countPerStatus[e.status] = (countPerStatus[e.status] ?? 0) + 1;
     }
@@ -321,26 +302,35 @@ export class CompanyService {
       companies: rows.map((row) => ({
         id: row.id,
         name: row.name ?? UNREADABLE_NAME,
-        status: row.status,
+        status: derivedStatus(
+          row.subscriptions.map((s) => ({ phase: s.phase })),
+        ),
         city: row.city,
         contactName: row.contactName,
         contactEmail: row.contactEmail,
-        lastStatusChangeAt: dayOrNull(row.lastStatusChangeAt),
+        lastStatusChangeAt: dayOrNull(
+          lastChange(row.subscriptions.map((s) => ({ lastPhaseChangeAt: s.lastPhaseChangeAt }))),
+        ),
         createdAt: row.createdAt.toISOString(),
-        instanceStatus: row.instance?.status ?? null,
+        // Mehrere Instanzen: die aktivste zählt (UI 2.0: eine Spalte je App).
+        instanceStatus:
+          INSTANCE_RANK.find((st) => row.subscriptions.some((s) => s.instance?.status === st)) ?? null,
         ...openState(row.invoices, todayDay),
       })),
       total,
       page,
       perPage,
-      countPerStatus: countPerStatus as Record<CompanyStatus, number>,
+      countPerStatus: countPerStatus as Record<SubscriptionPhase, number>,
     };
   }
 
   async detail(id: string): Promise<CompanyResponse> {
-    const row = await this.prisma.company.findUnique({ where: { id } });
+    const row = await this.prisma.company.findUnique({ where: { id }, include: COMPANY_INCLUDE });
     if (!row) throw new CompanyNotFoundError();
-    return asResponse(row as CompanyRow);
+    return asResponse({
+      ...row,
+      subscriptions: await withTierLabels(this.prisma, row.subscriptions),
+    } as CompanyRow);
   }
 
   /** Die Anfragen über die Webseite, älteste zuerst. */
@@ -369,10 +359,10 @@ export class CompanyService {
     actor: Actor,
     source: InquirySource,
   ): Promise<CompanyResponse> {
-    this.checkPriceTier(dto.priceTier, null);
     const row = await this.prisma.$transaction(async (tx) => {
       const created = await tx.company.create({
         data: createAfterPrisma(dto),
+        include: COMPANY_INCLUDE,
       });
       await this.audit.log(
         {
@@ -410,22 +400,22 @@ export class CompanyService {
   ): Promise<CompanyResponse> {
     const row = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Company" WHERE "id" = ${id} FOR UPDATE`;
-      const before = await tx.company.findUnique({ where: { id } });
+      const before = await tx.company.findUnique({ where: { id }, include: COMPANY_INCLUDE });
       if (!before) throw new CompanyNotFoundError();
-      this.checkPriceTier(dto.priceTier, before.priceTier);
 
-      // GEPRÜFT WIRD GEGEN DEN ZUSTAND NACH DER ÄNDERUNG, nicht gegen den
-      // Rumpf allein: Wer nur `paymentInterval` schickt, ändert die Paarung
-      // genauso wie jemand, der nur `paymentMethod` schickt. Ein Blick auf das
-      // eine Feld ohne das andere übersähe die Hälfte der Fälle.
+      // GEPRÜFT WIRD GEGEN DEN ZUSTAND NACH DER ÄNDERUNG: Der Rhythmus steht an
+      // den Abos, die Zahlungsart hier. Hat irgendein Abo `monthly`, darf die
+      // Zahlungsart nicht auf Überweisung wechseln (die Gegenrichtung prüft
+      // `SubscriptionService`).
       checkPaymentPairing(
-        dto.paymentInterval ?? before.paymentInterval,
+        before.subscriptions.some((s) => s.paymentInterval === 'monthly') ? 'monthly' : null,
         dto.paymentMethod ?? before.paymentMethod,
       );
 
       const after = await tx.company.update({
         where: { id },
         data: masterDataAfterPrisma(dto),
+        include: COMPANY_INCLUDE,
       });
 
       const { old, newValue } = differences(
@@ -450,89 +440,6 @@ export class CompanyService {
     return asResponse(row as CompanyRow);
   }
 
-  /**
-   * Statuswechsel von Hand.
-   *
-   * Eigener Endpunkt und kein Feld-Update: jeder Wechsel hinterlässt eine
-   * systemerzeugte Notiz und einen Audit-Eintrag mit Vorher/Nachher (R6).
-   */
-  async statusChange(
-    id: string,
-    targetStatus: CompanyStatus,
-    actor: Actor,
-    source: InquirySource,
-  ): Promise<CompanyResponse & { intakeLink: IntakeLinkSend | null }> {
-    const before = await this.prisma.company.findUnique({
-      where: { id },
-      select: {
-        status: true,
-        name: true,
-        contactEmail: true,
-        intakeLinkSentAt: true,
-      },
-    });
-    if (!before) throw new CompanyNotFoundError();
-
-    /**
-     * =====================================================================
-     * DER AUFNAHMELINK GEHT GENAU EINMAL HINAUS [A.35]
-     * =====================================================================
-     *
-     * Ausloeser ist der Wechsel auf `trial`. Der Riegel ist
-     * `intakeLinkSentAt` und ausdruecklich NICHT der Status: Es gibt
-     * keine Vorwaerts-Regel, jeder Status laesst sich auf jeden anderen
-     * setzen (`StatusChangeDialog.tsx` begruendet, warum bewusst keine
-     * Zustandsmaschine erfunden wurde). Ein Hin und Her zwischen Status
-     * loeste die Mail sonst erneut aus.
-     *
-     * Das Feld wird IM SELBEN bedingten UPDATE gesetzt wie der Status —
-     * dasselbe Muster wie die Quittung der Ueberpruefung ([K2]). Damit
-     * koennen auch zwei gleichzeitige Wechsel nicht zwei Mails ausloesen:
-     * Nur einer trifft eine Zeile.
-     *
-     * OHNE ADRESSE GEHT NICHTS HINAUS, und das Feld bleibt LEER. Der
-     * Automatikversand ist dann noch offen, nicht verbraucht — die Karte in
-     * der Verwaltung bietet ihn an, sobald eine Adresse eingetragen ist.
-     */
-    const linkDue =
-      targetStatus === 'trial' &&
-      before.intakeLinkSentAt === null &&
-      (before.contactEmail ?? '').trim() !== '';
-
-    const result = await performStatusChange(this.prisma, this.audit, {
-      companyId: id,
-      fromStatus: before.status,
-      afterStatus: targetStatus,
-      action: AUDIT_ACTION.companyStatusChanged,
-      actor: actor.name,
-      userId: actor.userId,
-      introduction: 'Status gewechselt',
-      extraData: linkDue ? { intakeLinkSentAt: new Date() } : {},
-      source,
-    });
-    if (result === 'unchanged') {
-      throw new StatusUnchangedError(before.status);
-    }
-
-    // NACH dem Statuswechsel und AUSSERHALB seiner Transaktion: Ein
-    // haengender SMTP-Server darf den Wechsel nicht offen halten, und ein
-    // gescheiterter Versand darf ihn nicht zurueckrollen — dieselbe
-    // Abwaegung wie beim Anfrageweg.
-    const send = linkDue
-      ? await this.intakeSend.send(
-          id,
-          before.name,
-          before.contactEmail,
-          actor,
-          true,
-        )
-      : null;
-
-    return { ...(await this.detail(id)), intakeLink: send };
-  }
-
-
-
   // --- Zahlungsdaten (hinter dem ZweitfaktorGuard) ------------------------
 
   /**
@@ -554,7 +461,6 @@ export class CompanyService {
         iban: true,
         sepaMandateReference: true,
         sepaMandateDate: true,
-        customAmount: true,
       },
     });
     if (!row) throw new CompanyNotFoundError();
@@ -588,7 +494,6 @@ export class CompanyService {
           iban: true,
           sepaMandateReference: true,
           sepaMandateDate: true,
-          customAmount: true,
         },
       });
       if (!before) throw new CompanyNotFoundError();
@@ -607,16 +512,12 @@ export class CompanyService {
                   : null,
               }
             : {}),
-          ...(dto.customAmount !== undefined
-            ? { customAmount: dto.customAmount }
-            : {}),
         },
         select: {
           id: true,
           iban: true,
           sepaMandateReference: true,
           sepaMandateDate: true,
-          customAmount: true,
         },
       });
 
@@ -796,6 +697,9 @@ export class CompanyService {
           data: {
             recipientAddress: ADDRESS_AFTER_DELETION,
             contentSnapshot: `Wortlaut bei der Kontaktdatenlöschung entfernt, ${dayReadable(day)}`,
+            // Auch die HTML-Fassung trägt den Namen. Der Blind-Index der Adresse (`recipientIdx`) wird beim Schreiben der
+            // Platzhalteradresse von der Verschlüsselungsschicht neu berechnet und verrät die alte Adresse nicht mehr.
+            contentSnapshotHtml: null,
             consentId: null,
           },
         });
@@ -953,7 +857,7 @@ export class CompanyService {
   }> {
     const work = async (tx: Prisma.TransactionClient) => {
       await tx.$queryRaw`SELECT "id" FROM "Company" WHERE "id" = ${id} FOR UPDATE`;
-      const before = await tx.company.findUnique({ where: { id } });
+      const before = await tx.company.findUnique({ where: { id }, include: COMPANY_INCLUDE });
       if (!before) throw new CompanyNotFoundError();
       if (confirmation.trim() !== before.name.trim()) {
         throw new ConfirmationMatchesNotError();
@@ -963,7 +867,7 @@ export class CompanyService {
       // braucht, um zu erfahren, was alles im Weg steht, hört nach dem
       // zweiten auf.
       const [instance, invoices, marketingMails] = await Promise.all([
-        tx.instance.count({ where: { companyId: id } }),
+        tx.instance.count({ where: { subscription: { companyId: id } } }),
         tx.invoice.count({ where: { companyId: id } }),
         tx.mailDelivery.count({
           where: { companyId: id, channel: 'marketing' },
@@ -985,8 +889,11 @@ export class CompanyService {
       const { count: deletedNotes } = await tx.note.deleteMany({
         where: { companyId: id },
       });
-      const { count: deletedPreviews } =
-        await tx.instancePreview.deleteMany({ where: { companyId: id } });
+      const { count: deletedPreviews } = await tx.instancePreview.deleteMany({
+        where: { subscription: { companyId: id } },
+      });
+      // Ohne Instanz (oben geprüft) und ohne Vorschau hängt nichts mehr am Abo.
+      await tx.subscription.deleteMany({ where: { companyId: id } });
       const { count: deletedSendRows } = await tx.mailDelivery.deleteMany(
         { where: { companyId: id } },
       );
@@ -1036,7 +943,7 @@ export class CompanyService {
           // hinzuschreiben täuschte einen Inhalt vor, den der Eintrag nicht
           // hat. Die Kennung steht in `objectId`.
           beforeValue: {
-            status: before.status,
+            status: derivedStatus(before.subscriptions),
             createdAt: dayOrNull(before.createdAt),
           },
           afterValue: {
@@ -1104,6 +1011,7 @@ export class CompanyService {
           contactPhone: dto.phone ?? null,
           contactRole: dto.functionValue ?? null,
         },
+        include: COMPANY_INCLUDE,
       });
 
       await writeSystemNote(
@@ -1166,7 +1074,7 @@ export function differences(
   for (const field of Object.keys(afterRaw)) {
     // Der technische Zeitstempel ändert sich bei jedem Speichern und sagt
     // über die Änderung selbst nichts aus.
-    if (field === 'updatedAt') continue;
+    if (field === 'updatedAt' || field === 'subscriptions') continue;
     if (beforeRaw[field] !== afterRaw[field]) {
       old[field] = beforeRaw[field];
       newValue[field] = afterRaw[field];
@@ -1201,7 +1109,13 @@ export const ContactFields = [
   'billingCity',
   'billingEmail',
   'iban',
+  'bic',
+  'accountHolder',
   'sepaMandateReference',
+  'sepaMandateText',
+  'sepaMandateIp',
+  'sepaMandateDate',
+  'sepaMandateGrantedAt',
   'notes',
 ] as const;
 

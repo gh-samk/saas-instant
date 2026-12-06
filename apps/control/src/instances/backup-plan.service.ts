@@ -58,16 +58,22 @@ export class BackupPlanService {
   }
 
   async plan(): Promise<AgentInstance[]> {
-    const backup = this.manifest.provisioning.backup;
-    // Ohne Abschnitt im Manifest weiß niemand, wo die Daten liegen: leerer Plan.
-    if (backup === null) return [];
     const instances = await this.prisma.instance.findMany({
       where: { status: 'active' },
       orderBy: { subdomain: 'asc' },
-      select: { subdomain: true, providerRef: true },
+      select: {
+        subdomain: true,
+        providerRef: true,
+        subscription: { select: { app: { select: { slug: true } } } },
+      },
     });
     return instances
-      .map((instance) => agentInstanceFor(backup, instance))
+      .map((instance) => {
+        // Je App ihr eigener Abschnitt; ohne ihn weiß niemand, wo die Daten
+        // liegen — diese Instanz steht dann nicht im Plan.
+        const backup = this.manifest.app(instance.subscription.app.slug)?.provisioning.backup ?? null;
+        return backup === null ? null : agentInstanceFor(backup, instance);
+      })
       .filter((entry): entry is AgentInstance => entry !== null);
   }
 }

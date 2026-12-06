@@ -151,7 +151,7 @@ function table() {
 /** Wartet, bis die Aufgabenliste geladen ist (irgendeine Gruppe steht). */
 function ready() {
   return screen.findAllByRole('heading', {
-    name: /^(Neue Anfragen|Rechnungen|Zu überprüfen|Instanzen|Sonstiges)/,
+    name: /^(Registrierungen|Neue Anfragen|Rechnungen|Zu überprüfen|Instanzen|Sonstiges)/,
   });
 }
 
@@ -622,10 +622,8 @@ describe('Heute — Gruppen statt Reiter', () => {
     expect(screen.queryByText('Überfällige Rechnungen')).toBeNull();
   });
 
-  it('DIE ZEILENAKTION IST EIN TEXTLINK, KEIN KNOPF', async () => {
-    // In einer Liste mit neun Zeilen stuenden neun umrandete Knoepfe
-    // untereinander, und das Auge findet die Zeile nicht mehr, auf die es
-    // ankommt. Eine ausdrueckliche Festlegung des Entwurfs.
+  it('DIE ZEILENAKTION IST EIN ERKENNBARER KNOPF, KEIN TEXTLINK', async () => {
+    // Projektregel: keine Textlinks als Bedienelemente.
     setFetchReady(TASKS);
     window.history.pushState({}, '', '/');
     renderWithI18n(<App />);
@@ -634,7 +632,7 @@ describe('Heute — Gruppen statt Reiter', () => {
     const link = screen.getAllByRole('link', {
       name: /Anfrage bearbeiten/,
     })[0];
-    expect(link.className).not.toContain('border-rahmen');
+    expect(link.className).toContain('border-rahmen-ui');
   });
 
   it('zeigt den Erklärtext zu überfälligen Rechnungen genau EINMAL', async () => {
@@ -746,5 +744,61 @@ describe('Heute — Direktaktionen an überfälligen Rechnungen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Zahlung erfassen' }));
     expect(await screen.findByText('Kaputt.')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('Heute — Registrierung und Pausierung', () => {
+  const base = {
+    dueAt: '2026-08-30',
+    urgency: 'medium',
+    action: { kind: 'company_open', label: 'Organisation öffnen', target: `/companies/${COMPANY.id}` },
+    company: COMPANY,
+  };
+
+  it('führt „Registrierung prüfen" per Knopf auf die Detailseite, ohne Tabelle auf „Heute"', async () => {
+    setFetchReady({
+      ...TASKS,
+      tasks: [
+        {
+          ...base,
+          kind: 'registration_review',
+          subscriptionId: 'sub-77',
+          title: 'Registrierung prüfen: Solawi Rheintal (SozioLog)',
+          reason: 'Bitte die Buchung freigeben oder ablehnen.',
+        },
+      ],
+    });
+    window.history.pushState({}, '', '/');
+    renderWithI18n(<App />);
+
+    await screen.findByRole('heading', { name: /^Registrierungen/ });
+    const link = screen.getByRole('link', { name: 'Prüfen' });
+    expect(link).toHaveAttribute('href', '/registrations/sub-77');
+    expect(link.className).toContain('border-rahmen-ui');
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Freigeben' })).toBeNull();
+  });
+
+  it('zeigt „pause_failed" mit verständlichem Text und Ziel auf die Instanz', async () => {
+    setFetchReady({
+      ...TASKS,
+      tasks: [
+        {
+          ...base,
+          kind: 'pause_failed',
+          title: 'Pausieren von Solawi Rheintal fehlgeschlagen',
+          reason: 'Das Abo ist pausiert, die Instanz läuft aber noch.',
+        },
+      ],
+    });
+    window.history.pushState({}, '', '/');
+    renderWithI18n(<App />);
+
+    await screen.findByRole('heading', { name: /^Instanzen/ });
+    expect(screen.getByText('Pausieren von Solawi Rheintal fehlgeschlagen')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Instanz öffnen' })).toHaveAttribute(
+      'href',
+      `/companies/${COMPANY.id}?tab=instance`,
+    );
   });
 });

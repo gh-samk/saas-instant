@@ -13,7 +13,7 @@ import { PREVIEW_VALID_MINUTES } from './instance.rules';
  * DAS RENNEN UM DIE PFLICHT-VORSCHAU — ISOLIERT.
  *
  * Warum eine eigene Suite: Beim vollständigen Anlegen fangen zusätzlich zwei
- * Datenbankschlüssel zu (`Instanz.companyId` und `Instanz.subdomain`
+ * Datenbankschlüssel zu (`Instanz.subscriptionId` und `Instanz.subdomain`
  * sind eindeutig). Ein Test über den ganzen Weg wäre deshalb auch dann grün,
  * wenn der Vorschau-Verbrauch NICHT atomar wäre — er prüfte in Wahrheit die
  * Schlüssel und nicht die Vorschau.
@@ -30,12 +30,12 @@ async function withPreview(subdomain: string): Promise<string> {
   const company = await createCompany(PREFIX);
   await prisma.instancePreview.create({
     data: {
-      companyId: company.id,
+      subscriptionId: company.subscriptionId,
       subdomain,
       validUntil: new Date(Date.now() + PREVIEW_VALID_MINUTES * 60_000),
     },
   });
-  return company.id;
+  return company.subscriptionId;
 }
 
 afterAll(async () => {
@@ -95,7 +95,7 @@ describe('consumePreview', () => {
     const company = await createCompany(PREFIX);
     await prisma.instancePreview.create({
       data: {
-        companyId: company.id,
+        subscriptionId: company.subscriptionId,
         subdomain: 'abgelaufen',
         validUntil: new Date(Date.now() - 1_000),
       },

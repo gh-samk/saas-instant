@@ -6,6 +6,7 @@ const NO_WAIT = async () => undefined;
 const REQUEST = {
   name: 'instance-muster',
   host: 'app-muster.example.com',
+  source: { repository: 'git@example:repo.git', composePath: '/docker-compose.coolify.yml' },
   environment: { APP_URL: 'https://app-muster.example.com', SETUP_TOKEN: 'a', METRICS_TOKEN: 'b', EXTRA: 'c' },
 };
 

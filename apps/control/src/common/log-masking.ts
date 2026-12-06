@@ -46,6 +46,8 @@ export const SECRET_PATHS = [
   '/consent/unsubscribe',
   '/api/intake',
   '/intake',
+  '/api/registration/confirm',
+  '/registration/confirm',
 ] as const;
 
 function maskPath(path: string): string {
@@ -96,4 +98,12 @@ export function maskUrl(url: string): string {
   });
 
   return `${path}?${parts.join('&')}`;
+}
+
+/**
+ * Maskiert Geheimnisse in allen Links eines Textes (Wortlaut einer Mail im Mail-Protokoll): Token im Pfad
+ * (Bestätigungs-, Aufnahme-, Abmeldelinks) und die Parameter `token`, `setup-token`, `code`. Host und Rest bleiben lesbar.
+ */
+export function maskLinksIn(text: string): string {
+  return text.replace(/https?:\/\/[^\s<>"']+/gi, (link) => maskReferer(link));
 }
