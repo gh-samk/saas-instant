@@ -4,7 +4,7 @@ import { join } from 'node:path';
 /**
  * R1/R4 für die Sicherungs-Anbindung — nachgeprüft, nicht versprochen.
  *
- * Ergänzt `coolify/no-delete-path.spec.ts` um die neuen Dateien (Teil F):
+ * Ergänzt `mock/no-delete-path.spec.ts` um die neuen Dateien (Teil F):
  * Der Agent-Client kennt nur GET/PUT/POST, die Wiederherstellungs-Dateien
  * kennen gegenüber dem Provisioner nur create/status/stop, und nirgends steht
  * ein Löschaufruf gegen Coolify, Instanzen oder Datenbanken.
@@ -63,12 +63,12 @@ describe('R1/R4 — kein Löschpfad in der Sicherungs-Anbindung', () => {
     }
   });
 
-  it('der Plan nennt Löschkandidaten nur über expiredArchiveCoolifyGone (archiviert, Frist um, Coolify schon gelöscht)', () => {
-    expect(code('instances/backup-plan.service.ts')).toContain('where: expiredArchiveCoolifyGone()');
-    expect(code('instances/backup.service.ts')).toContain('...expiredArchiveCoolifyGone()');
+  it('der Plan nennt Löschkandidaten nur über expiredArchiveProviderGone (archiviert, Frist um, Coolify schon gelöscht)', () => {
+    expect(code('instances/backup-plan.service.ts')).toContain('where: expiredArchiveProviderGone()');
+    expect(code('instances/backup.service.ts')).toContain('...expiredArchiveProviderGone()');
     const due = code('instances/expired-archive.ts');
     expect(due).toContain("status: 'archived'");
-    expect(due).toContain('coolifyApplicationId: null');
+    expect(due).toContain('providerRef: null');
     // Im Plan steht nur der Name; weder Rechnungen noch ein Pfad.
     expect(code('instances/backup-plan.service.ts')).not.toMatch(/invoices?\//);
   });
@@ -81,7 +81,7 @@ describe('R1/R4 — kein Löschpfad in der Sicherungs-Anbindung', () => {
 
   it('die Übernahme stoppt die alte Instanz und löscht sie nicht', () => {
     const text = code('instances/instance-restore.service.ts');
-    expect(text).toContain('this.provisioner.stop(old.coolifyApplicationId)');
+    expect(text).toContain('this.provisioners.get(old.provider).stop(old.providerRef)');
     expect(text).not.toMatch(/instance\.(delete|deleteMany)/);
   });
 });

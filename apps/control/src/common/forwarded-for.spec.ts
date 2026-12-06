@@ -52,12 +52,12 @@ describe('X-Forwarded-For und CONTROL_TRUST_PROXY', () => {
   });
 
   it('die Compose-Vorgaben passen zur Kette', () => {
-    const coolify = readFileSync(
+    const composeFile = readFileSync(
       join(ROOT, 'reference/docker-compose.control.coolify.yml'),
       'utf8',
     );
     const local = readFileSync(join(ROOT, 'docker-compose.yml'), 'utf8');
-    expect(coolify).toMatch(/CONTROL_TRUST_PROXY: \$\{CONTROL_TRUST_PROXY:-2\}/);
+    expect(composeFile).toMatch(/CONTROL_TRUST_PROXY: \$\{CONTROL_TRUST_PROXY:-2\}/);
     expect(local).toMatch(/CONTROL_TRUST_PROXY: \$\{CONTROL_TRUST_PROXY:-1\}/);
   });
 });

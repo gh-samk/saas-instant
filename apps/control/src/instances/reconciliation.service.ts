@@ -1,11 +1,12 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import type { Prisma } from '.prisma/control-client';
 import { dateStringFromDate, today } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
-import { CoolifyConfigService, PRESETS, instanceHost } from '../coolify/coolify.config';
-import { PROVISIONER, type Provisioner } from '../provisioning/provisioner';
+import { InstanceContractService, instanceHost } from './instance-contract.service';
+import type { ProvisionedInstance } from '../provisioning/provisioner';
+import { ProvisionerRegistry } from '../provisioning/provisioner-registry';
 import { PrismaService } from '../prisma/prisma.service';
 import type { ReconciliationDeviation, OrphanedApplication } from './instance.types';
 
@@ -15,9 +16,6 @@ export interface ReconciliationResult {
   orphanedApplications: OrphanedApplication[];
   deviations: ReconciliationDeviation[];
 }
-
-/** Coolify-Zustände, die wir als „läuft" lesen. */
-const RUNNING = ['running', 'running:healthy', 'degraded'];
 
 /**
  * DER TÄGLICHE ABGLEICH — ER MELDET, ER KORRIGIERT NICHT (E3-16).
@@ -45,15 +43,15 @@ export class ReconciliationService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly config: ConfigService,
-    private readonly coolifyConfig: CoolifyConfigService,
-    @Inject(PROVISIONER) private readonly provisioner: Provisioner,
+    private readonly instanceContract: InstanceContractService,
+    private readonly provisioners: ProvisionerRegistry,
   ) {}
 
   /** Täglich um 4:30 Uhr — nach dem Kennzahlen-Abruf. */
-  @Cron('0 30 4 * * *', { name: 'coolify-reconciliation' })
+  @Cron('0 30 4 * * *', { name: 'provider-reconciliation' })
   async dailyRun(): Promise<void> {
     if (this.config.get<string>('CONTROL_RECONCILIATION_ENABLED', 'ja') === 'nein') {
-      this.logger.log('Der Coolify-Abgleich ist abgeschaltet.');
+      this.logger.log('Der Abgleich ist abgeschaltet.');
       return;
     }
     if (this.running) {
@@ -62,7 +60,7 @@ export class ReconciliationService {
     }
     this.running = true;
     try {
-      await this.executeFrom({ actor: 'coolify-reconciliation', userId: null });
+      await this.executeFrom({ actor: 'provider-reconciliation', userId: null });
     } finally {
       this.running = false;
     }
@@ -72,17 +70,19 @@ export class ReconciliationService {
     actor: string;
     userId: string | null;
   }): Promise<ReconciliationResult> {
-    const set = this.coolifyConfig.read();
-    const contract = this.coolifyConfig.contract();
+    const contract = this.instanceContract.contract();
     const prefix = `${contract.instancePrefix}-`;
-    const own = new Set(
-      set?.ownApplications ?? PRESETS.ownApplications,
-    );
+    const own = new Set(this.instanceContract.ownApplications());
     const todayDay = today();
 
-    let applications;
+    // Je Anbieter getrennt abgefragt: eine Instanz wird nur gegen IHREN Anbieter abgeglichen.
+    const byProvider = new Map<string, ProvisionedInstance[]>();
+    let applications: ProvisionedInstance[];
     try {
-      applications = await this.provisioner.status();
+      for (const name of this.provisioners.names()) {
+        byProvider.set(name, await this.provisioners.get(name).status());
+      }
+      applications = [...byProvider.values()].flat();
     } catch (exception) {
       // EIN GESCHEITERTER LAUF IST KEIN LEERER BEFUND. Ohne `erfolgreich:
       // false` läse die Oberfläche „keine Abweichungen" — die beruhigendste
@@ -90,7 +90,7 @@ export class ReconciliationService {
       const reason = exception instanceof Error ? exception.message : String(exception);
       const result: ReconciliationResult = {
         successful: false,
-        message: `Coolify war nicht erreichbar: ${reason}`,
+        message: `Der Anbieter war nicht erreichbar: ${reason}`,
         orphanedApplications: [],
         deviations: [],
       };
@@ -105,25 +105,21 @@ export class ReconciliationService {
         companyId: true,
         subdomain: true,
         status: true,
-        coolifyApplicationId: true,
+        provider: true,
+        providerRef: true,
       },
     });
-
-    const byUuid = new Map(applications.map((a) => [a.ref, a]));
-    const byDomain = new Map<string, (typeof applications)[number]>();
-    for (const application of applications) {
-      for (const domain of application.domains) byDomain.set(domain, application);
-    }
 
     const deviations: ReconciliationDeviation[] = [];
     const assigned = new Set<string>();
 
     for (const instance of instances) {
       const fqdn = instanceHost(contract, instance.subdomain);
+      const theirs = byProvider.get(instance.provider) ?? [];
       const found =
-        (instance.coolifyApplicationId !== null
-          ? byUuid.get(instance.coolifyApplicationId)
-          : undefined) ?? byDomain.get(fqdn);
+        (instance.providerRef !== null
+          ? theirs.find((a) => a.ref === instance.providerRef)
+          : undefined) ?? theirs.find((a) => a.domains.includes(fqdn));
 
       if (found === undefined) {
         // Eine Instanz, die gerade erst angelegt wird, ist in Coolify
@@ -133,15 +129,15 @@ export class ReconciliationService {
         deviations.push({
           instanceId: instance.id,
           companyId: instance.companyId,
-          kind: 'without_coolify_application',
+          kind: 'without_provider_application',
           crmStatus: instance.status,
-          coolifyStatus: null,
+          providerStatus: null,
         });
         continue;
       }
 
       assigned.add(found.ref);
-      const runningThere = RUNNING.some((z) => found.status.startsWith(z));
+      const runningThere = found.status === 'running';
       const shouldRun = instance.status === 'active';
       if (runningThere !== shouldRun) {
         deviations.push({
@@ -149,7 +145,7 @@ export class ReconciliationService {
           companyId: instance.companyId,
           kind: 'statusunterschied',
           crmStatus: instance.status,
-          coolifyStatus: found.status,
+          providerStatus: found.status,
         });
       }
     }
@@ -191,7 +187,7 @@ export class ReconciliationService {
       .filter((a) => !own.has(a.name))
       .map((a) => ({
         subdomain: a.name.slice(prefix.length),
-        coolifyUrl: a.domains[0] ? `https://${a.domains[0]}` : null,
+        providerUrl: a.domains[0] ? `https://${a.domains[0]}` : null,
         detectedAt: todayDay,
       }))
       .filter((a) => !knownSubdomains.has(a.subdomain));
@@ -212,7 +208,7 @@ export class ReconciliationService {
         (hidden === 0
           ? '.'
           : `, ${hidden} eigene Anwendung(en) ausgeblendet ` +
-            `(CONTROL_COOLIFY_OWN_APPLICATIONS).`),
+            `(eigene Anwendungen laut Konfiguration).`),
     );
     return result;
   }
@@ -268,7 +264,7 @@ export class ReconciliationService {
     await this.audit.log({
       userId: trigger.userId,
       actor: trigger.actor,
-      action: AUDIT_ACTION.coolifyReconciliation,
+      action: AUDIT_ACTION.providerReconciliation,
       objectType: 'ReconciliationRun',
       objectId: null,
       afterValue: {

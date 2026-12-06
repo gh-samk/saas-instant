@@ -1,10 +1,10 @@
 import type { ConfigService } from '@nestjs/config';
-import { CoolifyConfigService } from '../coolify/coolify.config';
-import { CoolifyProvisioner } from '../coolify/coolify.provisioner';
+import { InstanceContractService } from './instance-contract.service';
 import { checkProvisioning } from '../manifest/sections/provisioning';
 import type { ManifestService } from '../manifest/manifest.service';
-import { CoolifyMock } from '../test-support/coolify-mock';
 import { InstanceProvisioningService } from './instance-provisioning.service';
+import { CryptoService } from '../crypto/crypto.service';
+import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
 
 /**
  * Das Manifest STEUERT die Anlage: Hostmuster, Umgebungsvorlagen, Compose-Quelle
@@ -22,11 +22,11 @@ function setup(provisioning: Record<string, unknown>) {
     CONTROL_INSTANCE_SMTP_HOST: 'mail.example.com',
     CONTROL_INSTANCE_SMTP_FROM: 'a@example.com',
   };
-  const config = new CoolifyConfigService(
+  const config = new InstanceContractService(
     { get: (n: string) => values[n] } as unknown as ConfigService,
     { provisioning: section } as unknown as ManifestService,
   );
-  const coolify = new CoolifyMock();
+  const mock = new ProviderMock();
   const updates: unknown[] = [];
   const prisma = {
     instance: {
@@ -36,15 +36,18 @@ function setup(provisioning: Record<string, unknown>) {
   };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const health = jest.fn().mockResolvedValue(true);
+  const crypto = new CryptoService({ get: () => 'test-schluessel-mindestens-32-zeichen-lang-x' } as never);
+  const registry = registryOf(mockProvisioner(mock));
   const service = new InstanceProvisioningService(
     prisma as never,
     audit as never,
     config,
-    new CoolifyProvisioner(coolify, async () => undefined),
+    registry,
     async () => undefined,
     health,
+    crypto,
   );
-  return { service, coolify, health, config, updates };
+  return { service, mock, health, config, updates, crypto, provider: registry.defaultName() };
 }
 
 describe('Manifest-gesteuerte Anlage einer Instanz', () => {
@@ -57,14 +60,14 @@ describe('Manifest-gesteuerte Anlage einer Instanz', () => {
   };
 
   it('nimmt Hostmuster, Namenspräfix und Umgebungsvorlagen aus dem Manifest', async () => {
-    const { service, coolify, updates } = setup(MANIFEST);
+    const { service, mock, updates, provider } = setup(MANIFEST);
 
-    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' });
+    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider);
 
-    const app = coolify.applicationsList[0];
+    const app = mock.applicationsList[0];
     expect(app.name).toBe('crm-muster');
     expect(app.domains).toEqual(['app-muster.kunden.example.com']);
-    const env = coolify.environment.get(app.uuid) ?? {};
+    const env = mock.environment.get(app.uuid) ?? {};
     expect(env).toMatchObject({
       APP_URL: 'https://app-muster.kunden.example.com',
       TENANT: 'muster',
@@ -74,24 +77,42 @@ describe('Manifest-gesteuerte Anlage einer Instanz', () => {
       SETUP_TOKEN: 'st',
       METRICS_TOKEN: 'mt',
     });
-    expect(updates).toContainEqual({ where: { id: 'i1' }, data: { coolifyApplicationId: app.uuid } });
+    expect(updates).toContainEqual({ where: { id: 'i1' }, data: { providerRef: app.uuid } });
   });
 
   it('prüft die Gesundheit am deklarierten Pfad des richtigen Hosts', async () => {
-    const { service, health } = setup(MANIFEST);
-    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' });
+    const { service, health, provider } = setup(MANIFEST);
+    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider);
     expect(health).toHaveBeenCalledWith('app-muster.kunden.example.com', '/gesund');
   });
 
-  it('gibt dem Anbieter die Compose-Quelle aus dem Manifest (Git-URL)', () => {
-    const { config } = setup({ composeSource: 'git@git.example.com:x/compose.git' });
-    expect(config.read()?.repository).toBe('git@git.example.com:x/compose.git');
+  it('legt die Umgebung VERSCHLÜSSELT an der Instanz ab — lesbar nur mit dem Schlüssel', async () => {
+    const { service, updates, crypto, provider } = setup(MANIFEST);
+    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider);
+    const stored = (
+      updates as { where: { id: string }; data: { environmentEncrypted?: string } }[]
+    ).find((u) => u.data.environmentEncrypted !== undefined);
+    expect(stored?.where).toEqual({ id: 'i1' });
+    const cipher = stored?.data.environmentEncrypted as string;
+    // Weder die Geheimnisse noch die Schlüsselnamen stehen im Klartext da.
+    expect(cipher).not.toContain('SETUP_TOKEN');
+    const environment = JSON.parse(crypto.decrypt(cipher)) as Record<string, string>;
+    expect(environment).toMatchObject({ SETUP_TOKEN: 'st', METRICS_TOKEN: 'mt' });
+    expect(environment['JWT_SECRET']).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('lässt bei unbekanntem Anbieter nichts entstehen und meldet es der Karte', async () => {
+    const { service, mock, updates } = setup(MANIFEST);
+    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, 'unbekannt');
+    expect(mock.calls).not.toContain('createApplication');
+    const last = updates[updates.length - 1] as { data: { message: string } };
+    expect(last.data.message).toContain('Unbekannter Anbieter');
   });
 
   it('meldet das Scheitern des Anbieters im Klartext an die Karte', async () => {
-    const { service, coolify, updates } = setup(MANIFEST);
-    coolify.deployments.set('attrappe-deploy-attrappe-app-1', 'failed');
-    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' });
+    const { service, mock, updates, provider } = setup(MANIFEST);
+    mock.deployments.set('attrappe-deploy-attrappe-app-1', 'failed');
+    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider);
     const last = updates[updates.length - 1] as { data: { message: string } };
     expect(last.data.message).toContain('Fehlgeschlagen: Das erste Deployment endete mit „failed"');
   });

@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { today, toDate } from '@saas-instant/shared';
-import { CoolifyConfigService, instanceHost } from '../coolify/coolify.config';
+import { InstanceContractService, instanceHost } from './instance-contract.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { invitationOpenFrom, toMetrics } from './instance.response';
 import type { InstanceStatus } from './instance.types';
@@ -38,7 +38,7 @@ export class SetupStatusService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly coolifyConfig: CoolifyConfigService,
+    private readonly instanceContract: InstanceContractService,
     @Inject(SETUP_STATUS_FETCH) private readonly fetch: SetupStatusFetch,
   ) {}
 
@@ -62,7 +62,7 @@ export class SetupStatusService {
       );
       if (!wouldBeOpen) return;
 
-      const contract = this.coolifyConfig.contract();
+      const contract = this.instanceContract.contract();
       // Optionaler Endpunkt des Instanz-Vertrags: nicht deklariert = nicht fragen.
       if (contract.setupStatusPath === null) return;
       const state = await this.fetch(

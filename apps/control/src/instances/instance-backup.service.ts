@@ -112,7 +112,7 @@ export class InstanceBackupService {
   ): Promise<{ jobId: string }> {
     const instance = await this.prisma.instance.findUnique({
       where: { id: instanceId },
-      select: { id: true, subdomain: true, status: true, coolifyApplicationId: true },
+      select: { id: true, subdomain: true, status: true, providerRef: true },
     });
     if (instance === null) throw new InstanceNotFoundError();
     if (instance.status !== 'active') {

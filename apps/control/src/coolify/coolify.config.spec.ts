@@ -1,13 +1,6 @@
 import type { ConfigService } from '@nestjs/config';
 import type { ManifestService } from '../manifest/manifest.service';
-import {
-  CoolifyConfigService,
-  CONTRACT_PRESET,
-  instanceHost,
-  isSimpleValue,
-  sanitize,
-  PRESETS,
-} from './coolify.config';
+import { CoolifyConfigService, isSimpleValue, PRESETS } from './coolify.config';
 
 /**
  * ===========================================================================
@@ -94,25 +87,7 @@ describe('Die Coolify-Falle bleibt gefangen', () => {
   });
 });
 
-describe('Werte werden entwertet, bevor sie hinausgehen', () => {
-  it('streift genau EIN Paar Anfuehrungszeichen ab', () => {
-    expect(sanitize('"main"')).toBe('main');
-    expect(sanitize("'main'")).toBe('main');
-    expect(sanitize('  main  ')).toBe('main');
-  });
-
-  it('laesst einzelne Anfuehrungszeichen stehen', () => {
-    // `"main` ist kaputt und soll kaputt bleiben, damit die Pruefung anschlaegt.
-    expect(sanitize('"main')).toBe('"main');
-  });
-
-  it('macht aus leer `undefined`, damit die Vorgabe greift', () => {
-    expect(sanitize('')).toBeUndefined();
-    expect(sanitize('   ')).toBeUndefined();
-    expect(sanitize('""')).toBeUndefined();
-    expect(sanitize(undefined)).toBeUndefined();
-  });
-
+describe('Werte werden geprüft, bevor sie hinausgehen', () => {
   it('erkennt brauchbare von unbrauchbaren Werten', () => {
     expect(isSimpleValue('main')).toBe(true);
     expect(isSimpleValue('release/2026-09')).toBe(true);
@@ -123,109 +98,12 @@ describe('Werte werden entwertet, bevor sie hinausgehen', () => {
   });
 });
 
-/**
- * Der geteilte Postausgang der Kundeninstanzen ([11.09.2026]). Ohne ihn hätte
- * Coolify `SMTP_HOST` aus der Pflichtform der Compose mit einem deutschen
- * Satz belegt.
- */
-describe('Die Versanddaten für neue Instanzen', () => {
-  const WITH = {
-    COOLIFY_TOKEN: 't',
-    CONTROL_INSTANCE_SMTP_HOST: 'mail.example.com',
-    CONTROL_INSTANCE_SMTP_USER: 'noreply@example.com',
-    CONTROL_INSTANCE_SMTP_PASS: 'geheim',
-    CONTROL_INSTANCE_SMTP_FROM: 'Mein Produkt <noreply@example.com>',
-  };
-
-  it('liest sie aus dem eigenen Namensraum', () => {
-    expect(coolifyConfig(WITH).read()?.instanceSmtp).toEqual({
-      host: 'mail.example.com',
-      port: '587',
-      user: 'noreply@example.com',
-      pass: 'geheim',
-      from: 'Mein Produkt <noreply@example.com>',
-    });
-  });
-
-  it('ist null ohne Host — dann wird keine Instanz angelegt', () => {
-    const { CONTROL_INSTANCE_SMTP_HOST: _gone, ...without } = WITH;
-    expect(coolifyConfig(without).read()?.instanceSmtp).toBeNull();
-  });
-
-  it('ist null ohne Absender — sonst griffe die Vorgabe noreply@example.com', () => {
-    // Der Postausgang bindet den Absender an das Konto und wiese sie mit 553 ab.
-    const { CONTROL_INSTANCE_SMTP_FROM: _gone, ...without } = WITH;
-    expect(coolifyConfig(without).read()?.instanceSmtp).toBeNull();
-  });
-
-  it('nimmt NICHT die Versanddaten der Verwaltung selbst', () => {
-    // Zwei Rollen: Wer den Postausgang der Verwaltung umstellt, soll nicht
-    // nebenbei den aller Kunden umstellen.
-    const k = coolifyConfig({ COOLIFY_TOKEN: 't', SMTP_HOST: 'x', SMTP_FROM: 'y' });
-    expect(k.read()?.instanceSmtp).toBeNull();
-  });
-});
-
-/**
- * Der Instanz-Vertrag: Adressierung und Schnittstelle der Instanzen kommen aus
- * Umgebung, Manifest oder neutraler Vorgabe — nie aus dem Quelltext eines
- * Betreibers. Er gilt auch ohne Coolify-Token.
- */
-describe('Der Instanz-Vertrag', () => {
+describe('Die Compose-Quelle', () => {
   function withManifest(values: Record<string, string>, provisioning: object) {
     const config = { get: (name: string) => values[name] } as unknown as ConfigService;
     const manifest = { provisioning } as unknown as ManifestService;
     return new CoolifyConfigService(config, manifest);
   }
-
-  it('ist ohne jede Einstellung neutral', () => {
-    expect(coolifyConfig({}).contract()).toEqual({
-      baseDomain: 'example.com',
-      subdomainPattern: '{slug}.{base}',
-      healthPath: '/api/health',
-      instancePrefix: 'instance',
-      setupPath: '/api/setup/start',
-      setupStatusPath: '/api/setup/status',
-      metricsPath: '/api/intern/kennzahlen',
-    });
-  });
-
-  it('liest das Manifest — auch ohne Coolify-Token', () => {
-    const k = withManifest(
-      {},
-      {
-        instanceDomainBase: 'kunden.example.com',
-        subdomainPattern: 'app-{slug}.{base}',
-        healthPath: '/gesund',
-        instancePrefix: 'crm',
-        setupPath: '/einrichtung/start',
-        setupStatusPath: '/einrichtung/status',
-        metricsPath: '/intern/zahlen',
-      },
-    );
-    expect(k.read()).toBeNull();
-    expect(k.contract()).toEqual({
-      baseDomain: 'kunden.example.com',
-      subdomainPattern: 'app-{slug}.{base}',
-      healthPath: '/gesund',
-      instancePrefix: 'crm',
-      setupPath: '/einrichtung/start',
-      setupStatusPath: '/einrichtung/status',
-      metricsPath: '/intern/zahlen',
-    });
-  });
-
-  it('kennt bei einer Software ohne metrics-/setup-status-Pfad keinen (optional, null)', () => {
-    const k = withManifest({}, { metricsPath: null, setupStatusPath: null });
-    expect(k.contract().metricsPath).toBeNull();
-    expect(k.contract().setupStatusPath).toBeNull();
-  });
-
-  it('baut den Hostnamen nach dem Muster des Manifests', () => {
-    const k = withManifest({}, { instanceDomainBase: 'kunden.example.com', subdomainPattern: 'app-{slug}.{base}' });
-    expect(instanceHost(k.contract(), 'muster')).toBe('app-muster.kunden.example.com');
-    expect(instanceHost(CONTRACT_PRESET, 'muster')).toBe('muster.example.com');
-  });
 
   it('nimmt die Compose-Quelle: Git-URL als Repository, Pfad als Compose-Pfad', () => {
     const env = { CONTROL_COOLIFY_TOKEN: 't', CONTROL_COOLIFY_PROJECT_UUID: 'p', CONTROL_COOLIFY_SERVER_UUID: 's', CONTROL_COOLIFY_DEPLOY_KEY_UUID: 'k' };
@@ -236,19 +114,5 @@ describe('Der Instanz-Vertrag', () => {
     expect(path?.composePath).toBe('/deploy/compose.yml');
     // `repository` hat Vorrang vor `composeSource`.
     expect(withManifest(env, { repository: 'git@a:b.git', composeSource: 'git@c:d.git' }).read()?.repository).toBe('git@a:b.git');
-  });
-
-  it('reicht die Umgebungsvorlagen des Manifests weiter', () => {
-    expect(withManifest({}, { instanceEnv: { A: '{subdomain}' } }).instanceEnvTemplates()).toEqual({ A: '{subdomain}' });
-    expect(coolifyConfig({}).instanceEnvTemplates()).toEqual({});
-  });
-
-  it('laesst die Umgebung das Manifest uebertrumpfen', () => {
-    const k = withManifest(
-      { CONTROL_INSTANCE_BASE_DOMAIN: 'env.example.com', CONTROL_INSTANCE_PREFIX: 'env' },
-      { instanceDomainBase: 'manifest.example.com', instancePrefix: 'manifest' },
-    );
-    expect(k.contract().baseDomain).toBe('env.example.com');
-    expect(k.contract().instancePrefix).toBe('env');
   });
 });

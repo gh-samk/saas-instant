@@ -70,10 +70,10 @@ export const backupMissing: TaskSource = {
         reason:
           lastDay === null
             ? `Für ${row.subdomain} ist noch nie eine Sicherung gemeldet ` +
-              'worden. Bitte in Coolify prüfen, ob die Sicherung eingerichtet ist.'
+              'worden. Bitte beim Anbieter prüfen, ob die Sicherung eingerichtet ist.'
             : `Seit ${daysBetween(lastDay, context.todayDay)} Tagen keine ` +
               `neue Sicherung für ${row.subdomain}. Die letzte war am ` +
-              `${lastDay}. Zurückgespielt wird von Hand in Coolify — ` +
+              `${lastDay}. Zurückgespielt wird von Hand beim Anbieter — ` +
               'dieses System spielt nichts ein.',
         action: {
           kind: 'company_open',

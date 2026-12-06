@@ -531,7 +531,7 @@ export class MailService {
     const text =
       `Hallo,\n\n` +
       `die archivierte Instanz „${subdomain}" wird in ${daysLeft} Tagen, am ${day}, ` +
-      `automatisch gelöscht: Anwendung und Daten in Coolify, die Sicherungen im ` +
+      `automatisch gelöscht: Anwendung und Daten beim Anbieter, die Sicherungen im ` +
       `Sicherungsziel und die Zeilen in der Verwaltung. Rechnungen und das ` +
       `Rechnungsarchiv bleiben.\n\n` +
       `Soll etwas übernommen werden, geht das nur noch bis dahin (Wiederherstellung ` +

@@ -2,9 +2,10 @@
  * DIE SCHNITTSTELLE ZUR BEREITSTELLUNG VON INSTANZEN (Provisioner).
  *
  * Die Verwaltung weiss nicht, WIE eine Instanz entsteht — nur, dass es einen
- * Anbieter gibt, der vier Dinge kann: anlegen, Auskunft geben, stoppen, löschen. In v1
- * gibt es genau einen Anbieter (`CoolifyProvisioner`); ein zweiter hinge an
- * derselben Schnittstelle.
+ * Anbieter gibt, der vier Dinge kann: anlegen, Auskunft geben, stoppen, löschen.
+ * Welcher Anbieter eine Instanz betreibt, steht an der Instanz (`provider`);
+ * die `ProvisionerRegistry` liefert den passenden. Ein weiterer Anbieter hinge
+ * an derselben Schnittstelle.
  *
  * REGEL R1 ALS EIGENSCHAFT DER SCHNITTSTELLE: Es gibt "Instanz anlegen",
  * "Instanz stoppen" und, seit 1.2.0, das Löschen 90 Tage nach der Archivierung
@@ -14,16 +15,21 @@
  * prüft die abschliessende Methodenliste über den Quellbaum nach.
  */
 
+/**
+ * Neutraler Betriebszustand. Die Übersetzung aus der Sprache des Anbieters
+ * (bei Coolify `running:healthy`, `exited` …) leistet allein der Anbieter.
+ */
+export type ProvisionStatus = 'running' | 'stopped' | 'failed' | 'unknown';
+
 /** Was der Anbieter über eine Instanz weiss. */
 export interface ProvisionedInstance {
-  /** Kennung beim Anbieter (bei Coolify: die UUID der Anwendung). */
+  /** Kennung beim Anbieter (z. B. die UUID der Anwendung). */
   ref: string;
   /** Name beim Anbieter, z. B. `instance-musterverein`. */
   name: string;
   /** Voll qualifizierte Domänen (Hostnamen ohne Schema). */
   domains: string[];
-  /** Betriebszustand in der Sprache des Anbieters, z. B. `running`, `exited`. */
-  status: string;
+  status: ProvisionStatus;
 }
 
 /** Was zum Anlegen nötig ist. Alles Instanzspezifische steht hier — nichts im Anbieter. */
@@ -73,9 +79,6 @@ export interface Provisioner {
    */
   deleteApplication(ref: string, deleteVolumes: boolean): Promise<void>;
 }
-
-/** Injektionsmarke der Schnittstelle. */
-export const PROVISIONER = 'PROVISIONER';
 
 /**
  * Das Anlegen ist gescheitert; `message` ist der fertige Klartext für den

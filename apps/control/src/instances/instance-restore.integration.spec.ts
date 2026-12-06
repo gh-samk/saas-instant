@@ -5,13 +5,11 @@ import { AuditService } from '../audit/audit.service';
 import { BackupAgentClient } from '../backup-settings/backup-agent.client';
 import { BackupAgentUnavailableError } from '../backup-settings/backup-agent.errors';
 import { BackupSettingsService } from '../backup-settings/backup-settings.service';
-import { CoolifyConfigService } from '../coolify/coolify.config';
-import { CoolifyProvisioner } from '../coolify/coolify.provisioner';
+import { InstanceContractService } from './instance-contract.service';
 import { CryptoService } from '../crypto/crypto.service';
 import type { ManifestService } from '../manifest/manifest.service';
 import { FakeBackupAgent } from '../test-support/fake-backup-agent';
 import { captureLogs } from '../test-support/log-capture';
-import { CoolifyMock } from '../test-support/coolify-mock';
 import {
   cleanUp,
   createCompany,
@@ -36,6 +34,7 @@ import {
 import { SubdomainTakenError } from './instance.errors';
 import { InstanceService } from './instance.service';
 import type { RestoreStartDto } from './dto/instance-backup.dto';
+import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
 
 const ACTIVE = { isActive: () => true } as unknown as PurgeService;
 
@@ -60,14 +59,13 @@ const AGE_IDENTITY = 'AGE-SECRET-KEY-1ZYXWVUTSRQPNMLKJHGFEDCBA9876543210ZYXWVUTS
 const OLD_TOKENS = { metrics: 'alt-metrics-token-1234567890', setup: 'alt-setup-token-1234567890' };
 
 const config = new ConfigService({
-  COOLIFY_TOKEN: 'attrappe-token-mindestens-32-zeichen-lang',
   CONTROL_INSTANCE_BASE_DOMAIN: 'example.com',
   CONTROL_INSTANCE_SMTP_HOST: 'mail.example.com',
   CONTROL_INSTANCE_SMTP_USER: 'noreply@example.com',
   CONTROL_INSTANCE_SMTP_PASS: 'attrappe-passwort',
   CONTROL_INSTANCE_SMTP_FROM: 'Mein Produkt <noreply@example.com>',
 });
-const coolifyConfig = new CoolifyConfigService(config);
+const instanceContract = new InstanceContractService(config);
 const audit = new AuditService(prisma);
 const crypto = new CryptoService({
   get: () => 'test-schluessel-mindestens-32-zeichen-lang-x',
@@ -93,25 +91,26 @@ function suffix(): string {
 }
 
 function build() {
-  const coolify = new CoolifyMock();
-  const provisioner = new CoolifyProvisioner(coolify, async () => undefined);
+  const mock = new ProviderMock();
+  const provisioner = registryOf(mockProvisioner(mock));
   const noWait = async () => undefined;
   const provisioning = new InstanceProvisioningService(
     prisma,
     audit,
-    coolifyConfig,
+    instanceContract,
     provisioner,
     noWait,
     async () => true,
+    crypto,
   );
-  const instances = new InstanceService(prisma, audit, crypto, coolifyConfig, provisioning, provisioner);
+  const instances = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, provisioner);
   const client = new BackupAgentClient(
     new ConfigService({ BACKUP_AGENT_URL: agentUrl, BACKUP_AGENT_SECRET: AGENT_SECRET }),
   );
   const restores = new InstanceRestoreService(
     prisma,
     audit,
-    coolifyConfig,
+    instanceContract,
     provisioner,
     noWait,
     async () => true,
@@ -121,20 +120,20 @@ function build() {
     manifest,
   );
   const backups = new InstanceBackupService(prisma, audit, client, manifest);
-  return { coolify, restores, backups, client };
+  return { mock, restores, backups, client };
 }
 
 /** Eine aktive Instanz mit alter Anwendung und einer gemeldeten Sicherung. */
-async function withInstanceAndBackup(coolify: CoolifyMock) {
+async function withInstanceAndBackup(mock: ProviderMock) {
   const company = await createCompany(PREFIX);
   const subdomain = `rs-${suffix()}`;
-  const old = coolify.setUp(`instanz-${subdomain}`, `${subdomain}.example.com`);
+  const old = mock.setUp(`instanz-${subdomain}`, `${subdomain}.example.com`);
   const instance = await prisma.instance.create({
     data: {
       companyId: company.id,
       subdomain,
       status: 'active',
-      coolifyApplicationId: old.uuid,
+      providerRef: old.uuid,
       metricsTokenEncrypted: crypto.encrypt(OLD_TOKENS.metrics),
       setupTokenEncrypted: crypto.encrypt(OLD_TOKENS.setup),
     },
@@ -241,8 +240,8 @@ describe('Sicherungsziel (Einstellungen) gegen die echte Datenbank', () => {
 
 describe('Meldeweg und Sicherungsplan', () => {
   it('speichert kind, objectKey und sha256; control/invoices stehen nur im Audit-Log', async () => {
-    const { coolify } = build();
-    const { backup, objectKey, instance } = await withInstanceAndBackup(coolify);
+    const { mock } = build();
+    const { backup, objectKey, instance } = await withInstanceAndBackup(mock);
     expect(backup).toMatchObject({ kind: 'instance', objectKey, sha256: 'b'.repeat(64), uploadsSha256: 'c'.repeat(64), status: 'ok', verifiedAt: null });
 
     const service = new BackupService(prisma, audit);
@@ -255,8 +254,8 @@ describe('Meldeweg und Sicherungsplan', () => {
   });
 
   it('der Plan nennt aktive Instanzen mit Compose-Projekt und ohne Geheimnisse', async () => {
-    const { coolify } = build();
-    const { instance, old } = await withInstanceAndBackup(coolify);
+    const { mock } = build();
+    const { instance, old } = await withInstanceAndBackup(mock);
     const plan = await new BackupPlanService(prisma, manifest, ACTIVE).plan();
     const entry = plan.find((p) => p.subdomain === instance.subdomain);
     expect(entry).toEqual({
@@ -274,8 +273,8 @@ describe('Meldeweg und Sicherungsplan', () => {
   });
 
   it('die Antwort des Plans trägt die Aufbewahrungsfrist (Manifest, sonst 8) und die Instanzen', async () => {
-    const { coolify } = build();
-    const { instance } = await withInstanceAndBackup(coolify);
+    const { mock } = build();
+    const { instance } = await withInstanceAndBackup(mock);
     const withYears = { ...manifest, billing: { retentionYears: 10 } } as never;
     const answer = await new BackupPlanService(prisma, withYears, ACTIVE).response();
     expect(answer.retentionYears).toBe(10);
@@ -289,8 +288,8 @@ describe('Meldeweg und Sicherungsplan', () => {
 
 describe('Sicherung jetzt, Liste, Prüfung', () => {
   it('stößt den Auftrag an, zeigt die Liste und vermerkt eine gelungene Prüfung', async () => {
-    const { coolify, backups } = build();
-    const { instance, backup, objectKey } = await withInstanceAndBackup(coolify);
+    const { mock, backups } = build();
+    const { instance, backup, objectKey } = await withInstanceAndBackup(mock);
 
     const list = await backups.list(instance.id, true);
     expect(list.backups).toHaveLength(1);
@@ -315,8 +314,8 @@ describe('Sicherung jetzt, Liste, Prüfung', () => {
   });
 
   it('eine Prüfung mit FREMDEM Objektschlüssel vermerkt nichts', async () => {
-    const { coolify, backups } = build();
-    const { instance, backup } = await withInstanceAndBackup(coolify);
+    const { mock, backups } = build();
+    const { instance, backup } = await withInstanceAndBackup(mock);
     const verify = await backups.verify(instance.id, backup.id, ACTOR, SOURCE);
     agent.jobs.get(verify.jobId)!['result'] = { objectKey: 'si/instances/anderer/x.dump.age' };
     await backups.job(instance.id, verify.jobId, backup.id);
@@ -326,8 +325,8 @@ describe('Sicherung jetzt, Liste, Prüfung', () => {
   });
 
   it('meldet einen nicht erreichbaren Agent mit 503 und ändert nichts', async () => {
-    const { coolify } = build();
-    const { instance } = await withInstanceAndBackup(coolify);
+    const { mock } = build();
+    const { instance } = await withInstanceAndBackup(mock);
     const dead = new BackupAgentClient(
       new ConfigService({ BACKUP_AGENT_URL: 'http://127.0.0.1:9', BACKUP_AGENT_SECRET: AGENT_SECRET }),
     );
@@ -342,8 +341,8 @@ describe('Sicherung jetzt, Liste, Prüfung', () => {
 
 describe('Wiederherstellung als NEUE Instanz', () => {
   it('legt eine neue Anwendung an, spielt per Agent ein und endet auf „ready" — ohne Schlüssel zu speichern', async () => {
-    const { coolify, restores } = build();
-    const { instance, backup, objectKey, company } = await withInstanceAndBackup(coolify);
+    const { mock, restores } = build();
+    const { instance, backup, objectKey, company } = await withInstanceAndBackup(mock);
     const input = dto(backup.id, instance.subdomain);
     const logs = captureLogs();
     let started!: RestoreView;
@@ -360,7 +359,7 @@ describe('Wiederherstellung als NEUE Instanz', () => {
 
     const row = await prisma.instanceRestore.findUniqueOrThrow({ where: { id: started.id } });
     expect(row).toMatchObject({ instanceId: instance.id, backupId: backup.id, newSubdomain: input.newSubdomain });
-    expect(row.coolifyApplicationId).toMatch(/^attrappe-app-/);
+    expect(row.providerRef).toMatch(/^attrappe-app-/);
 
     // Der Agent bekam genau den Auftrag mit Schlüssel, Objekt und Ziel-Stapel ...
     const job = agent.jobBodies('restore').at(-1) as Record<string, unknown>;
@@ -370,16 +369,16 @@ describe('Wiederherstellung als NEUE Instanz', () => {
       sha256: 'b'.repeat(64),
       uploadsSha256: 'c'.repeat(64),
       ageIdentity: AGE_IDENTITY,
-      target: { subdomain: input.newSubdomain, composeProject: `proj-${row.coolifyApplicationId}`, dbName: 'app' },
+      target: { subdomain: input.newSubdomain, composeProject: `proj-${row.providerRef}`, dbName: 'app' },
     });
     // ... NUR NEUE Coolify-Anwendung, keine zweite Instanz-Zeile, alte unberührt.
-    expect(coolify.calls.filter((c) => c === 'createApplication')).toHaveLength(1);
-    expect(coolify.stopped).toHaveLength(0);
+    expect(mock.calls.filter((c) => c === 'createApplication')).toHaveLength(1);
+    expect(mock.stopped).toHaveLength(0);
     expect(await prisma.instance.count({ where: { companyId: company.id } })).toBe(1);
     const untouched = await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } });
-    expect(untouched).toMatchObject({ subdomain: instance.subdomain, status: 'active', coolifyApplicationId: instance.coolifyApplicationId });
+    expect(untouched).toMatchObject({ subdomain: instance.subdomain, status: 'active', providerRef: instance.providerRef });
     // Die neue Anwendung bekam dieselben Geheimnisse wie die alte (Übernahme ohne Umschlüsseln).
-    const env = coolify.environment.get(row.coolifyApplicationId as string) ?? {};
+    const env = mock.environment.get(row.providerRef as string) ?? {};
     expect(env['METRICS_TOKEN']).toBe(OLD_TOKENS.metrics);
     expect(env['SETUP_TOKEN']).toBe(OLD_TOKENS.setup);
 
@@ -393,29 +392,29 @@ describe('Wiederherstellung als NEUE Instanz', () => {
   });
 
   it('eine Sicherung ohne gemeldete Prüfsumme lässt sich nicht wiederherstellen — nichts wird angelegt', async () => {
-    const { coolify, restores } = build();
-    const { instance, backup } = await withInstanceAndBackup(coolify);
+    const { mock, restores } = build();
+    const { instance, backup } = await withInstanceAndBackup(mock);
     await prisma.backup.update({ where: { id: backup.id }, data: { sha256: null } });
     await expect(restores.start(instance.id, dto(backup.id, instance.subdomain), ACTOR, SOURCE)).rejects.toBeInstanceOf(
       BackupNotRestorableError,
     );
     expect(await prisma.instanceRestore.count({ where: { instanceId: instance.id } })).toBe(0);
-    expect(coolify.calls.filter((c) => c === 'createApplication')).toHaveLength(0);
+    expect(mock.calls.filter((c) => c === 'createApplication')).toHaveLength(0);
   });
 
   it('verlangt den eingetippten Instanznamen — sonst passiert NICHTS', async () => {
-    const { coolify, restores } = build();
-    const { instance, backup } = await withInstanceAndBackup(coolify);
+    const { mock, restores } = build();
+    const { instance, backup } = await withInstanceAndBackup(mock);
     await expect(restores.start(instance.id, dto(backup.id, 'falscher-name'), ACTOR, SOURCE)).rejects.toBeInstanceOf(
       RestoreConfirmationError,
     );
     expect(await prisma.instanceRestore.count({ where: { instanceId: instance.id } })).toBe(0);
-    expect(coolify.calls.filter((c) => c === 'createApplication')).toHaveLength(0);
+    expect(mock.calls.filter((c) => c === 'createApplication')).toHaveLength(0);
   });
 
   it('lehnt eine vergebene oder ungültige neue Subdomain ab', async () => {
-    const { coolify, restores } = build();
-    const { instance, backup } = await withInstanceAndBackup(coolify);
+    const { mock, restores } = build();
+    const { instance, backup } = await withInstanceAndBackup(mock);
     await expect(
       restores.start(instance.id, dto(backup.id, instance.subdomain, { newSubdomain: instance.subdomain }), ACTOR, SOURCE),
     ).rejects.toBeInstanceOf(SubdomainTakenError);
@@ -426,8 +425,8 @@ describe('Wiederherstellung als NEUE Instanz', () => {
   });
 
   it('lässt keine zweite Wiederherstellung zugleich zu', async () => {
-    const { coolify, restores } = build();
-    const { instance, backup } = await withInstanceAndBackup(coolify);
+    const { mock, restores } = build();
+    const { instance, backup } = await withInstanceAndBackup(mock);
     agent.runningPolls = 1_000_000;
     try {
       await restores.start(instance.id, dto(backup.id, instance.subdomain), ACTOR, SOURCE);
@@ -440,8 +439,8 @@ describe('Wiederherstellung als NEUE Instanz', () => {
   });
 
   it('meldet einen Fehlschlag des Agents sichtbar als „failed", ohne Schlüssel und ohne etwas zu löschen', async () => {
-    const { coolify, restores } = build();
-    const { instance, backup } = await withInstanceAndBackup(coolify);
+    const { mock, restores } = build();
+    const { instance, backup } = await withInstanceAndBackup(mock);
     agent.finalStatus = 'failed';
     agent.finalMessage = `pg_restore: Fehler beim Entschlüsseln mit ${AGE_IDENTITY}`;
     let started!: RestoreView;
@@ -468,17 +467,17 @@ describe('Wiederherstellung als NEUE Instanz', () => {
   });
 
   it('endet bei nicht erreichbarem Agent auf „failed" mit klarem Text (kein stilles Scheitern)', async () => {
-    const { coolify } = build();
-    const { instance, backup } = await withInstanceAndBackup(coolify);
+    const { mock } = build();
+    const { instance, backup } = await withInstanceAndBackup(mock);
     const deadClient = new BackupAgentClient(
       new ConfigService({ BACKUP_AGENT_URL: 'http://127.0.0.1:9', BACKUP_AGENT_SECRET: AGENT_SECRET }),
     );
-    const provisioner = new CoolifyProvisioner(coolify, async () => undefined);
+    const provisioner = registryOf(mockProvisioner(mock));
     const noWait = async () => undefined;
-    const provisioning = new InstanceProvisioningService(prisma, audit, coolifyConfig, provisioner, noWait, async () => true);
-    const instances = new InstanceService(prisma, audit, crypto, coolifyConfig, provisioning, provisioner);
+    const provisioning = new InstanceProvisioningService(prisma, audit, instanceContract, provisioner, noWait, async () => true, crypto);
+    const instances = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, provisioner);
     const restores = new InstanceRestoreService(
-      prisma, audit, coolifyConfig, provisioner, noWait, async () => true, crypto, instances, deadClient, manifest,
+      prisma, audit, instanceContract, provisioner, noWait, async () => true, crypto, instances, deadClient, manifest,
     );
     const started = await restores.start(instance.id, dto(backup.id, instance.subdomain), ACTOR, SOURCE);
     await waitUntil(
@@ -493,7 +492,7 @@ describe('Wiederherstellung als NEUE Instanz', () => {
 describe('Übernahme', () => {
   async function readyRestore() {
     const ctx = build();
-    const base = await withInstanceAndBackup(ctx.coolify);
+    const base = await withInstanceAndBackup(ctx.mock);
     const started = await ctx.restores.start(base.instance.id, dto(base.backup.id, base.instance.subdomain), ACTOR, SOURCE);
     await waitUntil(
       async () => (await prisma.instanceRestore.findUniqueOrThrow({ where: { id: started.id } })).status === 'ready',
@@ -504,7 +503,7 @@ describe('Übernahme', () => {
   }
 
   it('stoppt die alte Instanz, stellt Subdomain und Anwendungs-ID atomar um und löscht NICHTS', async () => {
-    const { coolify, restores, instance, old, restore, company } = await readyRestore();
+    const { mock, restores, instance, old, restore, company } = await readyRestore();
     const instancesBefore = await prisma.instance.count();
     const backupsBefore = await prisma.backup.count({ where: { instanceId: instance.id } });
 
@@ -513,16 +512,17 @@ describe('Übernahme', () => {
     expect(adopted.adoptedAt).not.toBeNull();
 
     // Alte Instanz GESTOPPT (nicht gelöscht):
-    expect(coolify.stopped).toEqual([old.uuid]);
-    expect(coolify.applicationsList.some((a) => a.uuid === old.uuid)).toBe(true);
+    expect(mock.stopped).toEqual([old.uuid]);
+    expect(mock.applicationsList.some((a) => a.uuid === old.uuid)).toBe(true);
     // Zeile umgestellt:
     const row = await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } });
     expect(row).toMatchObject({
       subdomain: restore.newSubdomain,
-      coolifyApplicationId: restore.coolifyApplicationId,
-      coolifyDatabaseId: null,
+      providerRef: restore.providerRef,
       status: 'active',
     });
+    // Die Umgebung der neuen Anwendung ist mit übergegangen (verschlüsselt, nicht leer).
+    expect(row.environmentEncrypted).not.toBeNull();
     // Nichts verschwunden:
     expect(await prisma.instance.count()).toBe(instancesBefore);
     expect(await prisma.backup.count({ where: { instanceId: instance.id } })).toBe(backupsBefore);
@@ -531,7 +531,7 @@ describe('Übernahme', () => {
     const trail = await prisma.auditLog.findFirstOrThrow({
       where: { action: 'instance.restore_adopted', objectId: instance.id },
     });
-    expect(trail.beforeValue).toMatchObject({ subdomain: instance.subdomain, coolifyApplicationId: old.uuid });
+    expect(trail.beforeValue).toMatchObject({ subdomain: instance.subdomain, providerRef: old.uuid });
     expect(trail.afterValue).toMatchObject({ subdomain: restore.newSubdomain });
     const notes = await prisma.note.findMany({ where: { companyId: company.id, bySystem: true } });
     expect(notes.some((n) => n.text.includes('gestoppt, NICHT gelöscht'))).toBe(true);
@@ -551,10 +551,10 @@ describe('Übernahme', () => {
   });
 
   it('stellt NICHTS um, wenn die alte Instanz sich nicht stoppen lässt', async () => {
-    const { coolify, restores, instance, restore } = await readyRestore();
-    coolify.failsAt = 'stopApplication';
+    const { mock, restores, instance, restore } = await readyRestore();
+    mock.failsAt = 'stopApplication';
     await expect(restores.adopt(instance.id, restore.id, ACTOR, SOURCE)).rejects.toBeInstanceOf(AdoptStopFailedError);
-    coolify.failsAt = null;
+    mock.failsAt = null;
     const row = await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } });
     expect(row.subdomain).toBe(instance.subdomain);
     const still = await prisma.instanceRestore.findUniqueOrThrow({ where: { id: restore.id } });

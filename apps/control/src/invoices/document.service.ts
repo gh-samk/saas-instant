@@ -484,7 +484,7 @@ export class InvoiceDocumentService {
     }
 
     const currentIssuer = await this.issuer.current();
-    const coolifyConfig = currentIssuer.issuer;
+    const issuerSettings = currentIssuer.issuer;
     // GoBD: Darstellung aus dem Festschreibzeitpunkt; nur Altzeilen ohne
     // Schnappschuss fallen auf das aktuelle Profil zurück.
     const layout =
@@ -572,7 +572,7 @@ export class InvoiceDocumentService {
         ? {
             directDebit: {
               mandateReference: r.directDebitMandateReference as string,
-              creditorId: coolifyConfig.creditorId,
+              creditorId: issuerSettings.creditorId,
             },
           }
         : {}),
@@ -604,7 +604,7 @@ export class InvoiceDocumentService {
         // gibt keine Spalte dafür. Wäre sie eine, müsste sie in den
         // Schnappschuss — solange sie eine Hauseigenschaft bleibt, ist sie
         // dieselbe wie beim Kontaktweg.
-        creditorId: coolifyConfig.creditorId,
+        creditorId: issuerSettings.creditorId,
         registerIdentifier: r.issuerCommercialRegisterA ?? '',
         registerCourt: r.issuerRegisterCourt ?? '',
         generalPartner: {
@@ -621,9 +621,9 @@ export class InvoiceDocumentService {
         // jede Angabe des Belegs); nur bei älteren Zeilen ohne diese Felder
         // gilt die laufende Konfiguration.
         contact: {
-          name: r.issuerContactName ?? coolifyConfig.contact.name,
-          phone: r.issuerContactPhone ?? coolifyConfig.contact.phone,
-          email: r.issuerContactEmail ?? coolifyConfig.contact.email,
+          name: r.issuerContactName ?? issuerSettings.contact.name,
+          phone: r.issuerContactPhone ?? issuerSettings.contact.phone,
+          email: r.issuerContactEmail ?? issuerSettings.contact.email,
         },
         // Bank STRUKTURIERT aus dem Schnappschuss; der Freitext wird nur noch
         // für Zeilen ohne die strukturierten Felder zerlegt.
@@ -633,7 +633,7 @@ export class InvoiceDocumentService {
               iban: r.issuerIban,
               bic: r.issuerBic ?? '',
             }
-          : bankFrom(r.issuerBankDetails, coolifyConfig.bank),
+          : bankFrom(r.issuerBankDetails, issuerSettings.bank),
         // BT-33 — die Pflichtangaben des Geschäftsbriefs, Zeilen mit " | ".
         legalAddition: layout.legalAddition,
         // Darstellung: Zeilenblöcke, Logo und Akzentfarbe des Firmenprofils.
@@ -690,7 +690,7 @@ export class InvoiceDocumentService {
           ? preNotification(
               dueAt,
               r.directDebitMandateReference,
-              coolifyConfig.creditorId,
+              issuerSettings.creditorId,
             )
           : 'Zahlbar ohne Abzug bis zum Fälligkeitsdatum auf das unten genannte Konto, Verwendungszweck: Rechnungsnummer.',
       // Nur gesetzlich nötige Hinweise (Steuerbefreiung, Reverse Charge,

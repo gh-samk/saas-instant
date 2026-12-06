@@ -8,20 +8,15 @@ import {
 } from '../backup-settings/backup-agent.errors';
 import type { AgentInstance, AgentJob } from '../backup-settings/backup-agent.types';
 import type { InquirySource } from '../common/inquiry-source';
-import { CoolifyConfigService, instanceHost } from '../coolify/coolify.config';
-import { normalizeSubdomain, subdomainError } from '../coolify/subdomain';
+import { InstanceContractService, instanceHost } from './instance-contract.service';
+import { normalizeSubdomain, subdomainError } from './subdomain';
 import { CryptoService } from '../crypto/crypto.service';
 import { composeProjectFor } from '../manifest/sections/provisioning';
 import { ManifestService } from '../manifest/manifest.service';
 import { writeSystemNote } from '../notes/system-note';
 import { PrismaService } from '../prisma/prisma.service';
-import {
-  PROVISIONER,
-  ProvisioningFailedError,
-  WAIT,
-  type Provisioner,
-  type Wait,
-} from '../provisioning/provisioner';
+import { ProvisioningFailedError, WAIT, type Wait } from '../provisioning/provisioner';
+import { ProvisionerRegistry } from '../provisioning/provisioner-registry';
 import { agentInstanceFor } from './backup-plan';
 import { buildInstanceEnvironment } from './instance-environment';
 import {
@@ -116,8 +111,8 @@ export class InstanceRestoreService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly coolifyConfig: CoolifyConfigService,
-    @Inject(PROVISIONER) private readonly provisioner: Provisioner,
+    private readonly instanceContract: InstanceContractService,
+    private readonly provisioners: ProvisionerRegistry,
     @Inject(WAIT) private readonly wait: Wait,
     @Inject(HEALTH_CHECK) private readonly checkHealth: HealthCheck,
     private readonly crypto: CryptoService,
@@ -152,6 +147,7 @@ export class InstanceRestoreService {
       select: {
         id: true,
         subdomain: true,
+        provider: true,
         status: true,
         metricsTokenEncrypted: true,
         setupTokenEncrypted: true,
@@ -189,7 +185,7 @@ export class InstanceRestoreService {
     const newSubdomain = normalizeSubdomain(dto.newSubdomain);
     const reason = subdomainError(newSubdomain);
     if (reason !== null) throw new SubdomainInvalidError(reason);
-    // CRM UND Coolify (im Zweifel „vergeben"), plus bereits geplante Wiederherstellungen.
+    // CRM UND Anbieter (im Zweifel „vergeben"), plus bereits geplante Wiederherstellungen.
     const free = await this.instances.checkSubdomain(newSubdomain);
     const planned = await this.prisma.instanceRestore.findUnique({
       where: { newSubdomain },
@@ -206,8 +202,12 @@ export class InstanceRestoreService {
     // Die neue Anwendung bekommt dieselben Geheimnisse wie die alte, damit die
     // Instanz-Zeile nach der Übernahme ohne Umschlüsseln weiterpasst.
     const secrets = this.tokensOf(instance);
-    const config = this.coolifyConfig.read();
-    if (config !== null && config.instanceSmtp === null) throw new InstanceSendMissingError();
+    if (
+      this.provisioners.isConfigured(instance.provider) &&
+      this.instanceContract.instanceSmtp() === null
+    ) {
+      throw new InstanceSendMissingError();
+    }
 
     let row;
     try {
@@ -217,7 +217,7 @@ export class InstanceRestoreService {
           backupId: backup.id,
           newSubdomain,
           status: 'provisioning',
-          message: 'Neue Anwendung wird in Coolify angelegt …',
+          message: 'Neue Anwendung wird beim Anbieter angelegt …',
         },
       });
     } catch (exception) {
@@ -247,7 +247,7 @@ export class InstanceRestoreService {
 
     const objectKey = backup.objectKey;
     const sha256 = backup.sha256;
-    void this.carryOut(row.id, newSubdomain, objectKey, sha256, backup.uploadsSha256, dto.ageIdentity, secrets).catch(
+    void this.carryOut(row.id, newSubdomain, objectKey, sha256, backup.uploadsSha256, dto.ageIdentity, secrets, instance.provider).catch(
       (exception: unknown) => {
         const text = exception instanceof Error ? exception.message : String(exception);
         this.logger.error(`Wiederherstellung ${row.id} abgebrochen: ${scrub(text, [dto.ageIdentity])}`);
@@ -271,7 +271,7 @@ export class InstanceRestoreService {
       where: { id: restoreId, instanceId },
     });
     if (restore === null) throw new RestoreNotFoundError();
-    if (restore.status !== 'ready' || restore.coolifyApplicationId === null) {
+    if (restore.status !== 'ready' || restore.providerRef === null) {
       throw new RestoreNotAdoptableError(
         'Nur eine Wiederherstellung im Zustand „bereit" lässt sich übernehmen.',
       );
@@ -285,9 +285,9 @@ export class InstanceRestoreService {
     // 1. Die alte Instanz anhalten. Scheitert das, ist NICHTS umgestellt.
     //    Stoppen ist wiederholbar; ein zweiter, gleichzeitiger Aufruf gewinnt
     //    nicht gegen die bedingte Umstellung unten.
-    if (old.coolifyApplicationId !== null && (old.status === 'active' || old.status === 'stopped')) {
+    if (old.providerRef !== null && (old.status === 'active' || old.status === 'stopped')) {
       try {
-        await this.provisioner.stop(old.coolifyApplicationId);
+        await this.provisioners.get(old.provider).stop(old.providerRef);
       } catch (exception) {
         const text = exception instanceof Error ? exception.message : String(exception);
         this.logger.error(`Übernahme ${restoreId}: alte Instanz nicht stoppbar: ${scrub(text)}`);
@@ -297,14 +297,12 @@ export class InstanceRestoreService {
 
     const before = {
       subdomain: old.subdomain,
-      coolifyApplicationId: old.coolifyApplicationId,
-      coolifyDatabaseId: old.coolifyDatabaseId,
+      providerRef: old.providerRef,
       status: old.status,
     };
     const after = {
       subdomain: restore.newSubdomain,
-      coolifyApplicationId: restore.coolifyApplicationId,
-      coolifyDatabaseId: null,
+      providerRef: restore.providerRef,
       status: 'active',
     };
 
@@ -314,7 +312,8 @@ export class InstanceRestoreService {
       await this.prisma.$transaction(async (tx) => {
         const claimed = await tx.instanceRestore.updateMany({
           where: { id: restoreId, instanceId, status: 'ready' },
-          data: { status: 'adopted', adoptedAt: new Date(), message: 'Übernommen.' },
+          // Die Umgebung (Geheimnisse) liegt ab jetzt nur noch an der Instanz.
+          data: { status: 'adopted', adoptedAt: new Date(), message: 'Übernommen.', environmentEncrypted: null },
         });
         if (claimed.count !== 1) {
           throw new RestoreNotAdoptableError('Die Wiederherstellung wurde bereits übernommen.');
@@ -324,12 +323,12 @@ export class InstanceRestoreService {
           where: {
             id: instanceId,
             subdomain: old.subdomain,
-            coolifyApplicationId: old.coolifyApplicationId,
+            providerRef: old.providerRef,
           },
           data: {
             subdomain: after.subdomain,
-            coolifyApplicationId: after.coolifyApplicationId,
-            coolifyDatabaseId: null,
+            providerRef: after.providerRef,
+            environmentEncrypted: restore.environmentEncrypted,
             status: 'active',
             archivedAt: null,
             message: null,
@@ -358,7 +357,7 @@ export class InstanceRestoreService {
           tx,
           old.companyId,
           `Wiederhergestellte Instanz übernommen: ${old.subdomain} → ${restore.newSubdomain}. ` +
-            'Die alte Anwendung wurde gestoppt, NICHT gelöscht; sie steht weiterhin in Coolify.',
+            'Die alte Anwendung wurde gestoppt, NICHT gelöscht; sie steht weiterhin beim Anbieter.',
         );
       });
     } catch (exception) {
@@ -402,8 +401,9 @@ export class InstanceRestoreService {
     uploadsSha256: string | null,
     ageIdentity: string,
     secrets: { metricsToken: string; setupToken: string },
+    provider: string,
   ): Promise<void> {
-    const contract = this.coolifyConfig.contract();
+    const contract = this.instanceContract.contract();
     const host = instanceHost(contract, newSubdomain);
     const declaration = this.manifest.provisioning.backup;
     try {
@@ -411,20 +411,27 @@ export class InstanceRestoreService {
       const environment = buildInstanceEnvironment({
         host,
         subdomain: newSubdomain,
-        smtp: this.coolifyConfig.read()?.instanceSmtp ?? null,
+        smtp: this.instanceContract.instanceSmtp(),
         secrets,
-        templates: this.coolifyConfig.instanceEnvTemplates(),
+        templates: this.instanceContract.instanceEnvTemplates(),
+      });
+
+      // Die Umgebung der neuen Anwendung liegt verschlüsselt an der Wiederherstellung
+      // und geht bei der Übernahme an die Instanz-Zeile über.
+      await this.prisma.instanceRestore.update({
+        where: { id: restoreId },
+        data: { environmentEncrypted: this.crypto.encrypt(JSON.stringify(environment)) },
       });
 
       // NUR `create` — keine neue Instanz-Zeile, kein Löschen, kein Überschreiben.
-      const created = await this.provisioner.create(
+      const created = await this.provisioners.get(provider).create(
         { name: `${contract.instancePrefix}-${newSubdomain}`, host, environment },
         {
           onProgress: (text) => this.setMessage(restoreId, text),
           onCreated: async (ref) => {
             await this.prisma.instanceRestore.update({
               where: { id: restoreId },
-              data: { coolifyApplicationId: ref },
+              data: { providerRef: ref },
             });
           },
         },
@@ -434,14 +441,14 @@ export class InstanceRestoreService {
         where: { id: restoreId },
         data: {
           status: 'restoring',
-          coolifyApplicationId: created.ref,
+          providerRef: created.ref,
           message: 'Die Daten werden eingespielt …',
         },
       });
 
       const target = agentInstanceFor(declaration, {
         subdomain: newSubdomain,
-        coolifyApplicationId: created.ref,
+        providerRef: created.ref,
       });
       if (target === null) throw new BackupPlanIncompleteError();
       const jobId = await this.startAgentJob(objectKey, sha256, uploadsSha256, ageIdentity, target);
@@ -455,7 +462,7 @@ export class InstanceRestoreService {
       if (!(await this.waitOnHealth(host, contract.healthPath))) {
         throw new Error(
           `Die Daten sind eingespielt, aber https://${host}${contract.healthPath} antwortet nicht. ` +
-            'Bitte in Coolify nachsehen',
+            'Bitte beim Anbieter nachsehen',
         );
       }
       await this.prisma.instanceRestore.update({

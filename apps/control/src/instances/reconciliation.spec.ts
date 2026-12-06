@@ -1,28 +1,30 @@
 import { ReconciliationService } from './reconciliation.service';
-import { CONTRACT_PRESET } from '../coolify/coolify.config';
-import { CoolifyProvisioner } from '../coolify/coolify.provisioner';
-import { CoolifyMock } from '../test-support/coolify-mock';
+import { CONTRACT_PRESET } from './instance-contract.service';
+import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
 
 interface InstanceRow {
   id: string;
   companyId: string;
   subdomain: string;
   status: string;
-  coolifyApplicationId: string | null;
+  providerRef: string | null;
 }
 
 function build(
   instances: InstanceRow[],
-  coolify = new CoolifyMock(),
+  mock = new ProviderMock(),
   ownApplications: readonly string[] = [],
 ) {
   const stored: Record<string, unknown>[] = [];
+  const registry = registryOf(mockProvisioner(mock));
+  // Wie die Datenbank: die Spalte hat eine Vorgabe.
+  const rows = instances.map((i) => ({ provider: registry.defaultName(), ...i }));
   const prisma = {
     instance: {
       // Wie die Datenbank: je nach Statusfilter nur die passenden Zeilen.
       findMany: jest.fn().mockImplementation(({ where }: { where: { status: string | { in: string[] } } }) =>
         Promise.resolve(
-          instances.filter((i) =>
+          rows.filter((i) =>
             typeof where.status === 'string' ? i.status === where.status : where.status.in.includes(i.status),
           ),
         ),
@@ -38,29 +40,29 @@ function build(
   };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const config = { get: (_k: string, d?: string) => d };
-  const coolifyConfig = {
+  const instanceContract = {
     contract: () => ({ ...CONTRACT_PRESET, baseDomain: 'example.com' }),
-    read: () => ({ ownApplications }),
+    ownApplications: () => ownApplications,
   };
   const service = new ReconciliationService(
     prisma as never,
     audit as never,
     config as never,
-    coolifyConfig as never,
-    new CoolifyProvisioner(coolify, async () => undefined),
+    instanceContract as never,
+    registry,
   );
-  return { service, coolify, stored, prisma };
+  return { service, mock, stored, prisma };
 }
 
 const TRIGGER = { actor: 'test', userId: null };
 
 describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
   it('meldet die gestoppte Anwendung einer archivierten Instanz nicht als verwaist', async () => {
-    const coolify = new CoolifyMock();
-    coolify.setUp('instance-altverein', 'altverein.example.com', 'exited');
+    const mock = new ProviderMock();
+    mock.setUp('instance-altverein', 'altverein.example.com', 'exited');
     const { service } = build(
-      [{ id: 'i1', companyId: 'o1', subdomain: 'altverein', status: 'archived', coolifyApplicationId: null }],
-      coolify,
+      [{ id: 'i1', companyId: 'o1', subdomain: 'altverein', status: 'archived', providerRef: null }],
+      mock,
     );
 
     const result = await service.executeFrom(TRIGGER);
@@ -71,7 +73,7 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
 
   it('meldet nach der Löschung nichts: weder Anwendung noch Abweichung', async () => {
     const { service } = build([
-      { id: 'i1', companyId: 'o1', subdomain: 'geloescht', status: 'archived', coolifyApplicationId: null },
+      { id: 'i1', companyId: 'o1', subdomain: 'geloescht', status: 'archived', providerRef: null },
     ]);
 
     const result = await service.executeFrom(TRIGGER);
@@ -86,7 +88,7 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
         companyId: 'o1',
         subdomain: 'verschwunden',
         status: 'active',
-        coolifyApplicationId: 'weg',
+        providerRef: 'weg',
       },
     ]);
 
@@ -96,16 +98,16 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
       {
         instanceId: 'i1',
         companyId: 'o1',
-        kind: 'without_coolify_application',
+        kind: 'without_provider_application',
         crmStatus: 'active',
-        coolifyStatus: null,
+        providerStatus: null,
       },
     ]);
   });
 
   it('meldet einen Statusunterschied', async () => {
-    const coolify = new CoolifyMock();
-    const application = coolify.setUp(
+    const mock = new ProviderMock();
+    const application = mock.setUp(
       'instance-gestoppt-dort',
       'gestoppt-dort.example.com',
       'exited',
@@ -117,10 +119,10 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
           companyId: 'o1',
           subdomain: 'gestoppt-dort',
           status: 'active',
-          coolifyApplicationId: application.uuid,
+          providerRef: application.uuid,
         },
       ],
-      coolify,
+      mock,
     );
 
     const result = await service.executeFrom(TRIGGER);
@@ -129,13 +131,13 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
     expect(result.deviations[0]).toMatchObject({
       kind: 'statusunterschied',
       crmStatus: 'active',
-      coolifyStatus: 'exited',
+      providerStatus: 'stopped',
     });
   });
 
   it('meldet nichts, wenn beide Seiten übereinstimmen', async () => {
-    const coolify = new CoolifyMock();
-    const application = coolify.setUp('instance-passt', 'passt.example.com', 'running');
+    const mock = new ProviderMock();
+    const application = mock.setUp('instance-passt', 'passt.example.com', 'running');
     const { service } = build(
       [
         {
@@ -143,10 +145,10 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
           companyId: 'o1',
           subdomain: 'passt',
           status: 'active',
-          coolifyApplicationId: application.uuid,
+          providerRef: application.uuid,
         },
       ],
-      coolify,
+      mock,
     );
 
     const result = await service.executeFrom(TRIGGER);
@@ -156,23 +158,23 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
   });
 
   it('meldet eine Coolify-Anwendung ohne CRM-Eintrag als verwaist', async () => {
-    const coolify = new CoolifyMock();
-    coolify.setUp('instance-fremd', 'fremd.example.com');
-    const { service } = build([], coolify);
+    const mock = new ProviderMock();
+    mock.setUp('instance-fremd', 'fremd.example.com');
+    const { service } = build([], mock);
 
     const result = await service.executeFrom(TRIGGER);
 
     expect(result.orphanedApplications).toHaveLength(1);
     expect(result.orphanedApplications[0]).toMatchObject({
       subdomain: 'fremd',
-      coolifyUrl: 'https://fremd.example.com',
+      providerUrl: 'https://fremd.example.com',
     });
   });
 
   it('übergeht fremde Anwendungen im selben Coolify-Projekt', async () => {
-    const coolify = new CoolifyMock();
-    coolify.setUp('ganz-andere-anwendung', 'andere.example.com');
-    const { service } = build([], coolify);
+    const mock = new ProviderMock();
+    mock.setUp('ganz-andere-anwendung', 'andere.example.com');
+    const { service } = build([], mock);
 
     expect((await service.executeFrom(TRIGGER)).orphanedApplications).toEqual([]);
   });
@@ -186,7 +188,7 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
         companyId: 'o1',
         subdomain: 'frisch',
         status: 'provisioning',
-        coolifyApplicationId: null,
+        providerRef: null,
       },
     ]);
 
@@ -194,8 +196,8 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
   });
 
   it('ändert weder in Coolify noch am CRM-Register etwas', async () => {
-    const coolify = new CoolifyMock();
-    coolify.setUp('instance-fremd', 'fremd.example.com');
+    const mock = new ProviderMock();
+    mock.setUp('instance-fremd', 'fremd.example.com');
     const { service, prisma } = build(
       [
         {
@@ -203,18 +205,18 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
           companyId: 'o1',
           subdomain: 'weg',
           status: 'active',
-          coolifyApplicationId: null,
+          providerRef: null,
         },
       ],
-      coolify,
+      mock,
     );
 
     await service.executeFrom(TRIGGER);
 
     // Gelesen wurde; geschrieben wurde ausschliesslich in die EIGENE
     // Lauf-Historie.
-    expect(coolify.calls).toEqual(['applications']);
-    expect(coolify.stopped).toEqual([]);
+    expect(mock.calls).toEqual(['applications']);
+    expect(mock.stopped).toEqual([]);
     expect(prisma.instance.findMany).toHaveBeenCalled();
     expect(prisma.reconciliationRun.create).toHaveBeenCalledTimes(1);
   });
@@ -222,9 +224,9 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
 
 describe('Ein gescheiterter Lauf ist kein leerer Befund', () => {
   it('speichert `erfolgreich: false` samt Grund, statt „keine Abweichungen" zu melden', async () => {
-    const coolify = new CoolifyMock();
-    coolify.failsAt = 'applications';
-    const { service, stored } = build([], coolify);
+    const mock = new ProviderMock();
+    mock.failsAt = 'applications';
+    const { service, stored } = build([], mock);
 
     const result = await service.executeFrom(TRIGGER);
 
@@ -236,15 +238,15 @@ describe('Ein gescheiterter Lauf ist kein leerer Befund', () => {
 
 describe('Verwaiste behalten den Tag des ERSTEN Befunds', () => {
   it('übernimmt `detectedAt` aus dem vorherigen Lauf', async () => {
-    const coolify = new CoolifyMock();
-    coolify.setUp('instance-alt', 'alt.example.com');
-    const { service, prisma } = build([], coolify);
+    const mock = new ProviderMock();
+    mock.setUp('instance-alt', 'alt.example.com');
+    const { service, prisma } = build([], mock);
     prisma.reconciliationRun.findFirst = jest.fn().mockResolvedValue({
       successful: true,
       message: null,
       deviations: [],
       orphanedApplications: [
-        { subdomain: 'alt', coolifyUrl: null, detectedAt: '2026-07-01' },
+        { subdomain: 'alt', providerUrl: null, detectedAt: '2026-07-01' },
       ],
       executedAt: new Date('2026-07-01T04:30:00.000Z'),
     });
@@ -274,11 +276,11 @@ describe('Verwaiste behalten den Tag des ERSTEN Befunds', () => {
  */
 describe('Eigene Anwendungen bleiben aus der Waisenliste heraus', () => {
   /** Der Bestand des Betreibers, wie er in Coolify liegt. */
-  function withOwn(coolify: CoolifyMock): void {
-    coolify.setUp('instance-app', 'demo.example.com');
-    coolify.setUp('instance-control', 'verwaltung.example.com');
-    coolify.setUp('instance-webseite', 'vorschau.example.com');
-    coolify.setUp('instance-platzhalter', 'platzhalter.example');
+  function withOwn(mock: ProviderMock): void {
+    mock.setUp('instance-app', 'demo.example.com');
+    mock.setUp('instance-control', 'verwaltung.example.com');
+    mock.setUp('instance-webseite', 'vorschau.example.com');
+    mock.setUp('instance-platzhalter', 'platzhalter.example');
   }
 
   const OWN = [
@@ -289,9 +291,9 @@ describe('Eigene Anwendungen bleiben aus der Waisenliste heraus', () => {
   ];
 
   it('MELDET SIE NICHT MEHR, wenn sie in der Liste stehen', async () => {
-    const coolify = new CoolifyMock();
-    withOwn(coolify);
-    const { service } = build([], coolify, OWN);
+    const mock = new ProviderMock();
+    withOwn(mock);
+    const { service } = build([], mock, OWN);
 
     const result = await service.executeFrom(TRIGGER);
     expect(result.orphanedApplications).toEqual([]);
@@ -300,9 +302,9 @@ describe('Eigene Anwendungen bleiben aus der Waisenliste heraus', () => {
   it('MELDET SIE SEHR WOHL, wenn die Liste leer ist', async () => {
     // Die Gegenprobe im Test selbst: Ohne sie belegte der Test oben nur, dass
     // die Attrappe nichts liefert.
-    const coolify = new CoolifyMock();
-    withOwn(coolify);
-    const { service } = build([], coolify, []);
+    const mock = new ProviderMock();
+    withOwn(mock);
+    const { service } = build([], mock, []);
 
     const result = await service.executeFrom(TRIGGER);
     expect(result.orphanedApplications).toHaveLength(4);
@@ -311,10 +313,10 @@ describe('Eigene Anwendungen bleiben aus der Waisenliste heraus', () => {
   it('LÄSST ONE ECHTE WAISE DANEBEN STEHEN', async () => {
     // Der Kern der Sache: Die Ausblendung darf den Befund nicht mitnehmen,
     // für den es die Liste gibt.
-    const coolify = new CoolifyMock();
-    withOwn(coolify);
-    coolify.setUp('instance-beispiel', 'beispiel.example.com');
-    const { service } = build([], coolify, OWN);
+    const mock = new ProviderMock();
+    withOwn(mock);
+    mock.setUp('instance-beispiel', 'beispiel.example.com');
+    const { service } = build([], mock, OWN);
 
     const result = await service.executeFrom(TRIGGER);
     expect(result.orphanedApplications).toHaveLength(1);
@@ -324,10 +326,10 @@ describe('Eigene Anwendungen bleiben aus der Waisenliste heraus', () => {
   it('blendet nur EXAKTE Namen aus, keine Präfixe', async () => {
     // `instance-app` darf nicht auch `instance-appenzell` verdecken — sonst
     // wäre die Liste ein Filter mit unabsehbarer Reichweite.
-    const coolify = new CoolifyMock();
-    coolify.setUp('instance-app', 'demo.example.com');
-    coolify.setUp('instance-appenzell', 'appenzell.example.com');
-    const { service } = build([], coolify, ['instance-app']);
+    const mock = new ProviderMock();
+    mock.setUp('instance-app', 'demo.example.com');
+    mock.setUp('instance-appenzell', 'appenzell.example.com');
+    const { service } = build([], mock, ['instance-app']);
 
     const result = await service.executeFrom(TRIGGER);
     expect(result.orphanedApplications.map((a) => a.subdomain)).toEqual([
@@ -338,8 +340,8 @@ describe('Eigene Anwendungen bleiben aus der Waisenliste heraus', () => {
   it('rührt die ABWEICHUNGEN nicht an', async () => {
     // Eine CRM-Instanz ohne Coolify-Anwendung ist ein anderer Befund. Die
     // Ausblendung gilt nur für Waisen; sie darf keine Abweichung schlucken.
-    const coolify = new CoolifyMock();
-    withOwn(coolify);
+    const mock = new ProviderMock();
+    withOwn(mock);
     const { service } = build(
       [
         {
@@ -347,16 +349,16 @@ describe('Eigene Anwendungen bleiben aus der Waisenliste heraus', () => {
           companyId: 'o1',
           subdomain: 'beispiel',
           status: 'active',
-          coolifyApplicationId: null,
+          providerRef: null,
         },
       ],
-      coolify,
+      mock,
       OWN,
     );
 
     const result = await service.executeFrom(TRIGGER);
     expect(result.orphanedApplications).toEqual([]);
     expect(result.deviations).toHaveLength(1);
-    expect(result.deviations[0]!.kind).toBe('without_coolify_application');
+    expect(result.deviations[0]!.kind).toBe('without_provider_application');
   });
 });

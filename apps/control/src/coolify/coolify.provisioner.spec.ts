@@ -1,6 +1,6 @@
 import { ProvisioningFailedError } from '../provisioning/provisioner';
-import { CoolifyMock } from '../test-support/coolify-mock';
-import { CoolifyProvisioner } from './coolify.provisioner';
+import { ProviderMock } from '../test-support/provider-mock';
+import { CoolifyProvisioner, toProvisionStatus } from './coolify.provisioner';
 
 const NO_WAIT = async () => undefined;
 const REQUEST = {
@@ -11,7 +11,7 @@ const REQUEST = {
 
 describe('CoolifyProvisioner — create', () => {
   it('legt an, setzt JEDE Umgebungsvariable und die Domäne des Requests, rollt zweimal aus', async () => {
-    const coolify = new CoolifyMock();
+    const coolify = new ProviderMock();
     const provisioner = new CoolifyProvisioner(coolify, NO_WAIT);
     const created: string[] = [];
     const progress: string[] = [];
@@ -39,7 +39,7 @@ describe('CoolifyProvisioner — create', () => {
   });
 
   it('meldet ein gescheitertes Deployment als ProvisioningFailedError mit Klartext', async () => {
-    const coolify = new CoolifyMock();
+    const coolify = new ProviderMock();
     coolify.deployments.set('attrappe-deploy-attrappe-app-1', 'failed');
     const provisioner = new CoolifyProvisioner(coolify, NO_WAIT);
 
@@ -51,7 +51,7 @@ describe('CoolifyProvisioner — create', () => {
   });
 
   it('wirft einen fremden Fehler unverändert (kein Klartext vorgetäuscht)', async () => {
-    const coolify = new CoolifyMock();
+    const coolify = new ProviderMock();
     coolify.failsAt = 'createApplication';
     await expect(new CoolifyProvisioner(coolify, NO_WAIT).create(REQUEST)).rejects.not.toBeInstanceOf(
       ProvisioningFailedError,
@@ -61,7 +61,7 @@ describe('CoolifyProvisioner — create', () => {
 
 describe('CoolifyProvisioner — status und stop', () => {
   it('listet, liest eine einzelne und kennt Unbekanntes als null', async () => {
-    const coolify = new CoolifyMock();
+    const coolify = new ProviderMock();
     const app = coolify.setUp('instance-a', 'a.example.com', 'running');
     const provisioner = new CoolifyProvisioner(coolify, NO_WAIT);
 
@@ -73,9 +73,42 @@ describe('CoolifyProvisioner — status und stop', () => {
   });
 
   it('stoppt — und mehr gibt es nicht', async () => {
-    const coolify = new CoolifyMock();
+    const coolify = new ProviderMock();
     const app = coolify.setUp('instance-a', 'a.example.com', 'running');
     await new CoolifyProvisioner(coolify, NO_WAIT).stop(app.uuid);
     expect(coolify.stopped).toEqual([app.uuid]);
+  });
+});
+
+describe('CoolifyProvisioner — neutraler Status', () => {
+  it('übersetzt die Zustände von Coolify in running | stopped | failed | unknown', () => {
+    expect(['running', 'running:healthy', 'degraded:unhealthy'].map(toProvisionStatus)).toEqual([
+      'running',
+      'running',
+      'running',
+    ]);
+    expect(['exited', 'exited:unhealthy', 'stopped'].map(toProvisionStatus)).toEqual([
+      'stopped',
+      'stopped',
+      'stopped',
+    ]);
+    expect(['error', 'failed'].map(toProvisionStatus)).toEqual(['failed', 'failed']);
+    expect(['', 'restarting', 'unknown', 'etwas-neues'].map(toProvisionStatus)).toEqual([
+      'unknown',
+      'unknown',
+      'unknown',
+      'unknown',
+    ]);
+  });
+
+  it('liefert status() nur mit neutralen Werten — einzeln und als Liste', async () => {
+    const mock = new ProviderMock();
+    const provisioner = new CoolifyProvisioner(mock, NO_WAIT);
+    const app = mock.setUp('instance-a', 'a.example.com', 'running:healthy');
+    mock.setUp('instance-b', 'b.example.com', 'exited');
+
+    expect((await provisioner.status(app.uuid))?.status).toBe('running');
+    expect((await provisioner.status()).map((a) => a.status)).toEqual(['running', 'stopped']);
+    expect(await provisioner.status('gibt-es-nicht')).toBeNull();
   });
 });

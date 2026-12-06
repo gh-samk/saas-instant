@@ -1,4 +1,4 @@
-import { CONTRACT_PRESET } from '../coolify/coolify.config';
+import { CONTRACT_PRESET } from './instance-contract.service';
 import {
   SETUP_SNAPSHOT,
   InvitationSendService,
@@ -29,7 +29,7 @@ function build(company: unknown, mailFails = false) {
   };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const crypto = { decrypt: jest.fn(() => TOKEN) };
-  const coolifyConfig = {
+  const instanceContract = {
     contract: () => ({ ...CONTRACT_PRESET, baseDomain: 'example.com' }),
   };
   const mail = {
@@ -41,7 +41,7 @@ function build(company: unknown, mailFails = false) {
     prisma as never,
     audit as never,
     crypto as never,
-    coolifyConfig as never,
+    instanceContract as never,
     mail as never,
   );
   return { service, mail, mailDelivery, audit };

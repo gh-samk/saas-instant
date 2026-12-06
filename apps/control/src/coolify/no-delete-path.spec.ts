@@ -70,14 +70,21 @@ function sourceFiles(): { path: string; content: string }[] {
   return found;
 }
 
-/** Nur die Dateien, die tatsächlich mit Coolify oder Instanzen zu tun haben. */
+/** Die Ordner ALLER Anbieter: überall, wo eine `*.provisioner.ts` liegt. */
+function providerFolders(): string[] {
+  return [
+    ...new Set(
+      sourceFiles()
+        .filter((d) => d.path.endsWith('.provisioner.ts'))
+        .map((d) => d.path.slice(0, d.path.lastIndexOf('/') + 1)),
+    ),
+  ];
+}
+
+/** Nur die Dateien, die mit einem Anbieter oder mit Instanzen zu tun haben. */
 function instanceFiles(): { path: string; content: string }[] {
-  return sourceFiles().filter(
-    (d) =>
-      d.path.startsWith('coolify/') ||
-      d.path.startsWith('instances/') ||
-      d.path.startsWith('provisioning/'),
-  );
+  const folders = ['instances/', 'provisioning/', ...providerFolders()];
+  return sourceFiles().filter((d) => folders.some((folder) => d.path.startsWith(folder)));
 }
 
 interface Location {
@@ -143,9 +150,9 @@ const DELETE_PATH: { path: string; row: RegExp }[] = [
   { path: 'coolify/coolify.provisioner.ts', row: /^await this\.client\.deleteApplication\(ref, deleteVolumes\);$/ },
   { path: 'provisioning/provisioner.ts', row: /^deleteApplication\(ref: string, deleteVolumes: boolean\): Promise<void>;$/ },
   // Der einzige Aufrufer — und die Zeilen, die er danach in der EIGENEN Datenbank löscht (R4/R6, siehe unten).
-  { path: 'instances/purge.service.ts', row: /^await this\.provisioner\.deleteApplication\(instance\.coolifyApplicationId, true\);$/ },
+  { path: 'instances/purge.service.ts', row: /^await this\.provisioners\.get\(instance\.provider\)\.deleteApplication\(instance\.providerRef, true\);$/ },
   { path: 'instances/purge.service.ts', row: /^const (restores|backups|metrics) = await tx\.(instanceRestore|backup|metric)\.deleteMany\(\{ where: \{ instanceId: instance\.id \} \}\);$/ },
-  { path: 'instances/purge.service.ts', row: /^const gone = await tx\.instance\.deleteMany\(\{ where: \{ id: instance\.id, \.\.\.expiredArchiveCoolifyGone\(\) \} \}\);$/ },
+  { path: 'instances/purge.service.ts', row: /^const gone = await tx\.instance\.deleteMany\(\{ where: \{ id: instance\.id, \.\.\.expiredArchiveProviderGone\(\) \} \}\);$/ },
 ];
 
 function isAllowedDeleteRow(t: Location): boolean {
@@ -158,7 +165,7 @@ function methodsFrom(klass: new (...args: never[]) => unknown): string[] {
     .sort();
 }
 
-describe('R1 — kein Löschpfad gegen Coolify', () => {
+describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
   it('findet überhaupt Dateien (sonst prüft der Test nichts)', () => {
     expect(instanceFiles().length).toBeGreaterThanOrEqual(6);
   });
@@ -168,7 +175,7 @@ describe('R1 — kein Löschpfad gegen Coolify', () => {
     // Massenlöschpfad des Baums.
     const paths = sourceFiles().map((d) => d.path);
     expect(paths).toContain('test-support/company-provisioning.ts');
-    expect(paths).toContain('test-support/coolify-mock.ts');
+    expect(paths).toContain('test-support/provider-mock.ts');
   });
 
   it('lässt die Schnittstelle nur die zehn aufgezählten Methoden zu', () => {
@@ -177,6 +184,27 @@ describe('R1 — kein Löschpfad gegen Coolify', () => {
     expect(Object.keys(mock).length).toBe(0);
     expect(methodsFrom(CoolifyNotConfiguredClient)).toEqual(ALLOWED_METHODS);
     expect(methodsFrom(CoolifyHttpClient)).toEqual(ALLOWED_METHODS);
+  });
+
+  it('kennt mindestens den Coolify-Anbieter und prüft JEDEN Provisioner auf die vier Methoden', () => {
+    const files = sourceFiles().filter((d) => d.path.endsWith('.provisioner.ts'));
+    expect(files.map((d) => d.path)).toContain('coolify/coolify.provisioner.ts');
+    for (const file of files) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const loaded = require(join(SRC, file.path)) as Record<string, unknown>;
+      const classes = Object.entries(loaded).filter(
+        ([name, value]) => name.endsWith('Provisioner') && typeof value === 'function',
+      );
+      expect(classes.length).toBeGreaterThan(0);
+      for (const [, klass] of classes) {
+        expect(methodsFrom(klass as new (...args: never[]) => unknown)).toEqual([
+          'create',
+          'deleteApplication',
+          'status',
+          'stop',
+        ]);
+      }
+    }
   });
 
   it('lässt die Schnittstelle Provisioner nur create, status, stop und deleteApplication zu', () => {
@@ -190,7 +218,7 @@ describe('R1 — kein Löschpfad gegen Coolify', () => {
       .split('\n')
       .filter((row) => !row.trim().startsWith('//'))
       .join('\n');
-    const body = code.slice(code.indexOf('export interface Provisioner'), code.indexOf('export const PROVISIONER'));
+    const body = code.slice(code.indexOf('export interface Provisioner'), code.indexOf('export class ProvisioningFailedError'));
     const declared = [...body.matchAll(/^\s{2}([a-z][A-Za-z]*)(?:\(|<)/gm)].map((m) => m[1]);
     expect([...new Set(declared)].sort()).toEqual(['create', 'deleteApplication', 'status', 'stop']);
   });
@@ -213,7 +241,8 @@ describe('R1 — kein Löschpfad gegen Coolify', () => {
   it('ruft deleteApplication nur im PurgeService auf', () => {
     const callers = codeLines()
       .filter(({ row }) => /\.deleteApplication\(/.test(row))
-      .filter(({ path }) => path !== 'coolify/coolify.provisioner.ts')
+      // Nur die eingetragenen Zeilen der Provisioner (Deklaration, Durchreichen) sind keine Aufrufer.
+      .filter((l) => !(l.path.endsWith('.provisioner.ts') && isAllowedDeleteRow(l)))
       .map((l) => l.path);
     expect(callers).toEqual(['instances/purge.service.ts']);
   });
@@ -238,10 +267,10 @@ describe('R1 — kein Löschpfad gegen Coolify', () => {
 
   it('gibt der Ausnahme nur die eingetragenen Zeilen an den eingetragenen Orten', () => {
     const at = (path: string, row: string): Location => ({ path, number: 1, row });
-    expect(isAllowedDeleteRow(at('instances/purge.service.ts', '  await this.provisioner.deleteApplication(instance.coolifyApplicationId, true);'))).toBe(true);
+    expect(isAllowedDeleteRow(at('instances/purge.service.ts', '  await this.provisioners.get(instance.provider).deleteApplication(instance.providerRef, true);'))).toBe(true);
     // Derselbe Aufruf an anderer Stelle oder mit anderen Argumenten fällt.
-    expect(isAllowedDeleteRow(at('instances/instance.service.ts', 'await this.provisioner.deleteApplication(instance.coolifyApplicationId, true);'))).toBe(false);
-    expect(isAllowedDeleteRow(at('instances/purge.service.ts', 'await this.provisioner.deleteApplication(other, true);'))).toBe(false);
+    expect(isAllowedDeleteRow(at('instances/instance.service.ts', 'await this.provisioners.get(instance.provider).deleteApplication(instance.providerRef, true);'))).toBe(false);
+    expect(isAllowedDeleteRow(at('instances/purge.service.ts', 'await this.provisioners.get(instance.provider).deleteApplication(other, true);'))).toBe(false);
     expect(isAllowedDeleteRow(at('instances/purge.service.ts', 'await tx.auditLog.deleteMany({});'))).toBe(false);
   });
 
@@ -322,7 +351,7 @@ describe('R4/R6 — nichts wird automatisch gelöscht', () => {
     'instances/instance.service.ts': [/^const result = await this\.prisma\.instance\.deleteMany\(\{$/],
     'instances/purge.service.ts': [
       /^const (restores|backups|metrics) = await tx\.(instanceRestore|backup|metric)\.deleteMany\(\{ where: \{ instanceId: instance\.id \} \}\);$/,
-      /^const gone = await tx\.instance\.deleteMany\(\{ where: \{ id: instance\.id, \.\.\.expiredArchiveCoolifyGone\(\) \} \}\);$/,
+      /^const gone = await tx\.instance\.deleteMany\(\{ where: \{ id: instance\.id, \.\.\.expiredArchiveProviderGone\(\) \} \}\);$/,
     ],
   };
 
@@ -373,7 +402,7 @@ describe('R4/R6 — nichts wird automatisch gelöscht', () => {
     // BEDINGUNG 2 — „in Coolify existiert nichts" — in ihrer neuen Form
     // =================================================================
     //
-    // Hier stand `toContain('coolifyApplicationId: null')`. Das war die alte
+    // Hier stand `toContain('providerRef: null')`. Das war die alte
     // Form: nur eine Zeile ohne Kennung durfte weg. Sie führte am 11.09.2026
     // in eine Sackgasse — nach einem halben Aufbau verlangte die Meldung, die
     // Anwendung in Coolify von Hand zu löschen, und danach ging es trotzdem
@@ -385,14 +414,14 @@ describe('R4/R6 — nichts wird automatisch gelöscht', () => {
     // 1. Gelöscht wird mit GENAU der Kennung, die eben geprüft wurde — nicht
     //    pauschal. Hat der Aufbau inzwischen eine andere eingetragen, trifft
     //    die Bedingung nicht.
-    expect(text).toContain('coolifyApplicationId: instance.coolifyApplicationId');
+    expect(text).toContain('providerRef: instance.providerRef');
     // 2. Ob die Anwendung noch da ist, wird aus Coolify GELESEN, nicht
     //    angenommen.
-    expect(text).toContain('status(instance.coolifyApplicationId)');
+    expect(text).toContain('status(instance.providerRef)');
     // 3. Scheitert das Lesen, wird VERWEIGERT — ein Ausfall ist kein „weg"
     //    ([K2]). Sonst verschwände die Zeile neben einer laufenden Anwendung.
     expect(text).toMatch(
-      /status\(instance\.coolifyApplicationId\)[\s\S]{0,120}\}\s*catch\s*\{\s*throw new DiscardNotPossibleError/,
+      /status\(instance\.providerRef\)[\s\S]{0,120}\}\s*catch\s*\{\s*throw new DiscardNotPossibleError/,
     );
   });
 
@@ -406,11 +435,11 @@ describe('R4/R6 — nichts wird automatisch gelöscht', () => {
     expect((due as { content: string }).content).toContain("status: 'archived'");
     // Nur beendete Organisationen; die Zeilen werden bedingt und gezählt gelöscht.
     expect((due as { content: string }).content).toContain("status: 'ended', endedAt:");
-    expect(text).toContain('...expiredArchiveCoolifyGone()');
+    expect(text).toContain('...expiredArchiveProviderGone()');
     expect(text).toContain('gone.count !== 1');
     // Reihenfolge: Coolify, dann Bestätigung des Agenten, dann die Zeilen, dann die Organisation.
     const order = [
-      'this.provisioner.deleteApplication(',
+      'this.provisioners.get(instance.provider).deleteApplication(',
       'AUDIT_ACTION.instanceStoragePurged',
       "if (confirmed === 0) return 'waiting'",
       'tx.instanceRestore.deleteMany',

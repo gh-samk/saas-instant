@@ -17,7 +17,7 @@ export type OutboxState =
   /** Die letzte Prüfung (oder der letzte Versand) ist gelungen. */
   | 'in_ordnung'
   | 'gestoert'
-  /** Nur `instanzen`: Coolify ist eingerichtet, der Postausgang dafür nicht. */
+  /** Nur `instanzen`: der Anbieter ist eingerichtet, der Postausgang dafür nicht. */
   | 'nicht_eingerichtet'
   /** Noch keine Prüfung gelaufen, oder es gibt nichts zu prüfen. */
   | 'ungeprueft';

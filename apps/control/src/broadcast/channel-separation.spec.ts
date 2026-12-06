@@ -14,7 +14,7 @@ import { join } from 'path';
  * Integrationstests. Hier geht es um das, was eine Laufzeitprüfung NICHT
  * zeigen kann: dass es die verbotenen Wege gar nicht gibt. Diese Suite liest
  * den Quelltext und hält ihn gegen die Regel — nach demselben Muster wie
- * `coolify/kein-loeschpfad.spec.ts` (R1) und `controller-schutz.spec.ts`.
+ * `mock/kein-loeschpfad.spec.ts` (R1) und `controller-schutz.spec.ts`.
  *
  * Sie schlägt fehl, sobald jemand
  * - eine Sammeladresse in bcc einführt,

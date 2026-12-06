@@ -5,10 +5,8 @@ import { PURGE_DAYS, datePlusDays, today, toDate } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import { CompanyService } from '../companies/company.service';
 import { performStatusChange } from '../companies/status-change';
-import { CoolifyProvisioner } from '../coolify/coolify.provisioner';
 import type { MailService } from '../mail/mail.service';
 import type { VaultService } from '../vault/vault.service';
-import { CoolifyMock } from '../test-support/coolify-mock';
 import {
   createCompany,
   disconnect,
@@ -21,6 +19,7 @@ import { BackupPlanService } from './backup-plan.service';
 import { BackupService } from './backup.service';
 import { PurgeService } from './purge.service';
 import { purgeFailed } from '../tasks/sources/purge-failed.source';
+import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
 
 /**
  * Löschung 90 Tage nach der Archivierung gegen eine ECHTE Datenbank, mit
@@ -36,7 +35,7 @@ const ADMIN = `${PREFIX}@example.test`;
 const audit = new AuditService(prisma);
 const companies = new CompanyService(prisma, audit, sendDouble());
 
-let coolify: CoolifyMock;
+let mock: ProviderMock;
 let warnings: { email: string; subdomain: string; day: string; daysLeft: number }[];
 let ready: boolean;
 let env: Record<string, string>;
@@ -57,7 +56,7 @@ function build(): PurgeService {
     vault,
     mail,
     companies,
-    new CoolifyProvisioner(coolify, async () => undefined),
+    registryOf(mockProvisioner(mock)),
   );
 }
 
@@ -71,14 +70,14 @@ async function archived(
     endedAt: status === 'ended' ? toDate(datePlusDays(today(), -(opts.endedDaysAgo ?? opts.daysAgo))) : null,
   });
   const subdomain = `${label}-${randomUUID().slice(0, 6)}`;
-  const application = opts.app === false ? null : coolify.setUp(`instance-${subdomain}`, `${subdomain}.example.com`, 'exited');
+  const application = opts.app === false ? null : mock.setUp(`instance-${subdomain}`, `${subdomain}.example.com`, 'exited');
   const instance = await prisma.instance.create({
     data: {
       companyId: company.id,
       subdomain,
       status: 'archived',
       archivedAt: toDate(datePlusDays(today(), -opts.daysAgo)),
-      coolifyApplicationId: application?.uuid ?? null,
+      providerRef: application?.uuid ?? null,
     },
   });
   const backup = await prisma.backup.create({
@@ -121,7 +120,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  coolify = new CoolifyMock();
+  mock = new ProviderMock();
   warnings = [];
   ready = true;
   env = {};
@@ -153,11 +152,11 @@ describe('Löschung nach 90 Tagen', () => {
 
     // Lauf 1: Coolify wird gelöscht (mit Volumes), der Agent hat noch nichts bestätigt: alles andere bleibt.
     const first = await service.run();
-    expect(coolify.deleted).toEqual([{ uuid: a.application!.uuid, deleteVolumes: true }]);
+    expect(mock.deleted).toEqual([{ uuid: a.application!.uuid, deleteVolumes: true }]);
     expect(first.waiting).toBeGreaterThanOrEqual(1);
     expect(await exists(a.instance.id)).toBe(true);
     expect(await prisma.backup.count({ where: { instanceId: a.instance.id } })).toBe(1);
-    expect((await prisma.instance.findUniqueOrThrow({ where: { id: a.instance.id } })).coolifyApplicationId).toBeNull();
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: a.instance.id } })).providerRef).toBeNull();
 
     // Jetzt steht die Instanz im Plan des Agenten — und erst jetzt.
     const plan = new BackupPlanService(prisma, { provisioning: { backup: null }, billing: {} } as never, build());
@@ -180,9 +179,9 @@ describe('Löschung nach 90 Tagen', () => {
     await service.run();
     await confirmByAgent(a.subdomain);
     await service.run();
-    const deletedBefore = coolify.deleted.length;
+    const deletedBefore = mock.deleted.length;
     const again = await service.run();
-    expect(coolify.deleted.length).toBe(deletedBefore);
+    expect(mock.deleted.length).toBe(deletedBefore);
     expect(again.error).toBe(0);
     expect(await exists(a.instance.id)).toBe(false);
   });
@@ -211,27 +210,27 @@ describe('Löschung nach 90 Tagen', () => {
   it('ein Teilfehler (Coolify) lässt den Rest stehen und der nächste Lauf macht weiter', async () => {
     const a = await archived('teilfehler');
     const b = await archived('anderer');
-    coolify.failsAt = 'deleteApplication';
+    mock.failsAt = 'deleteApplication';
     const service = build();
     const failed = await service.run();
     expect(failed.error).toBeGreaterThanOrEqual(2);
     expect(await exists(a.instance.id)).toBe(true);
-    expect((await prisma.instance.findUniqueOrThrow({ where: { id: a.instance.id } })).coolifyApplicationId).toBe(a.application!.uuid);
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: a.instance.id } })).providerRef).toBe(a.application!.uuid);
     expect(await prisma.backup.count({ where: { instanceId: a.instance.id } })).toBe(1);
     expect(
       await prisma.auditLog.count({ where: { action: AUDIT_ACTION.instancePurgeFailed, objectId: b.instance.id } }),
     ).toBe(1);
 
-    coolify.failsAt = null;
+    mock.failsAt = null;
     await service.run();
-    expect(coolify.deleted.map((d) => d.uuid)).toEqual(expect.arrayContaining([a.application!.uuid, b.application!.uuid]));
+    expect(mock.deleted.map((d) => d.uuid)).toEqual(expect.arrayContaining([a.application!.uuid, b.application!.uuid]));
   });
 
   it('Coolify kennt die Anwendung nicht mehr (404): gilt als erledigt', async () => {
     const a = await archived('schonweg');
-    coolify.removeManually(a.application!.uuid);
+    mock.removeManually(a.application!.uuid);
     await build().run();
-    expect((await prisma.instance.findUniqueOrThrow({ where: { id: a.instance.id } })).coolifyApplicationId).toBeNull();
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: a.instance.id } })).providerRef).toBeNull();
   });
 
   it('ohne Sicherungsziel entfällt das Warten auf den Agenten', async () => {
@@ -244,7 +243,7 @@ describe('Löschung nach 90 Tagen', () => {
   it('eine Instanz vor Ablauf der Frist wird nicht angefasst', async () => {
     const a = await archived('frisch', { daysAgo: PURGE_DAYS - 1 });
     await build().run();
-    expect(coolify.deleted).toEqual([]);
+    expect(mock.deleted).toEqual([]);
     expect(await exists(a.instance.id)).toBe(true);
   });
 
@@ -273,17 +272,17 @@ describe('Löschung nach 90 Tagen', () => {
     const a = await archived('schalter');
     env['CONTROL_PURGE_ENABLED'] = 'nein';
     await expect(build().dailyRun()).resolves.toBeUndefined();
-    expect(coolify.deleted).toEqual([]);
+    expect(mock.deleted).toEqual([]);
 
     env = {};
     ready = false;
     await expect(build().dailyRun()).resolves.toBeUndefined();
-    expect(coolify.deleted).toEqual([]);
+    expect(mock.deleted).toEqual([]);
     expect(await exists(a.instance.id)).toBe(true);
 
     ready = true;
     await build().dailyRun();
-    expect(coolify.deleted.map((d) => d.uuid)).toContain(a.application!.uuid);
+    expect(mock.deleted.map((d) => d.uuid)).toContain(a.application!.uuid);
   });
 
   it('warnt 14 und 3 Tage vorher, je Frist genau einmal, nur mit Subdomain und Datum', async () => {
@@ -309,7 +308,7 @@ describe('Löschung nach 90 Tagen', () => {
     await service.run();
     await service.run();
     expect(mine().map((w) => w.daysLeft)).toEqual([14, 3]);
-    expect(coolify.deleted).toEqual([]);
+    expect(mock.deleted).toEqual([]);
   });
 
   it('scheitert der Versand für alle, gilt die Frist nicht als erledigt', async () => {
@@ -322,7 +321,7 @@ describe('Löschung nach 90 Tagen', () => {
       { isReady: () => true } as unknown as VaultService,
       { sendPurgeWarning: async () => { throw new Error('Relay nicht erreichbar'); } } as unknown as MailService,
       companies,
-      new CoolifyProvisioner(coolify, async () => undefined),
+      registryOf(mockProvisioner(mock)),
     );
     await failing.run();
     expect(await prisma.auditLog.count({ where: { action: AUDIT_ACTION.instancePurgeWarned3, objectId: a.instance.id } })).toBe(0);
@@ -347,7 +346,7 @@ describe('Löschung nach 90 Tagen', () => {
     const result = await service.run();
     expect(result.purged).toBe(0);
     expect(warnings.some((w) => w.subdomain === warn.subdomain)).toBe(false);
-    expect((await prisma.instance.findUniqueOrThrow({ where: { id: a.instance.id } })).coolifyApplicationId).toBe(a.application!.uuid);
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: a.instance.id } })).providerRef).toBe(a.application!.uuid);
 
     // Weder der Plan noch die Annahme von `purged` kennen sie.
     const plan = new BackupPlanService(prisma, { provisioning: { backup: null }, billing: {} } as never, service);
@@ -375,7 +374,7 @@ describe('Löschung nach 90 Tagen', () => {
     const service = build();
     await service.run();
     const stays = () => prisma.instance.findUniqueOrThrow({ where: { id: a.instance.id } });
-    expect((await stays()).coolifyApplicationId).toBe(a.application!.uuid);
+    expect((await stays()).providerRef).toBe(a.application!.uuid);
     // Keine Aufgabe: sie wartet nur auf die Frist der Organisation.
     const tasks = await purgeFailed.collect({ prisma, todayDay: today(), limit: 1000 } as never);
     expect(tasks.tasks.map((t) => t.company?.id)).not.toContain(a.company.id);
@@ -397,7 +396,7 @@ describe('Löschung nach 90 Tagen', () => {
     await change('trial', 'ended');
     expect((await prisma.company.findUniqueOrThrow({ where: { id: a.company.id } })).endedAt).not.toBeNull();
     await service.run();
-    expect((await stays()).coolifyApplicationId).toBe(a.application!.uuid);
+    expect((await stays()).providerRef).toBe(a.application!.uuid);
     expect(await exists(a.instance.id)).toBe(true);
   });
 
@@ -432,7 +431,7 @@ describe('Löschung nach 90 Tagen', () => {
     await prisma.instance.update({ where: { id: a.instance.id }, data: { status: 'active', archivedAt: null } });
     const outcome = await (build() as unknown as { process(due: { id: string }): Promise<string> }).process({ id: a.instance.id });
     expect(outcome).toBe('waiting');
-    expect(coolify.deleted).toEqual([]);
+    expect(mock.deleted).toEqual([]);
     expect(await exists(a.instance.id)).toBe(true);
     expect(await prisma.backup.count({ where: { instanceId: a.instance.id } })).toBe(1);
   });
@@ -490,9 +489,9 @@ describe('Löschung nach 90 Tagen', () => {
       { isReady: () => true } as unknown as VaultService,
       { sendPurgeWarning: async () => undefined } as unknown as MailService,
       companies,
-      new CoolifyProvisioner(coolify, async () => undefined),
+      registryOf(mockProvisioner(mock)),
     );
     await expect(service.run()).resolves.toBeDefined();
-    expect(coolify.deleted.map((d) => d.uuid)).toContain(b.application!.uuid);
+    expect(mock.deleted.map((d) => d.uuid)).toContain(b.application!.uuid);
   });
 });

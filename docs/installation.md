@@ -173,7 +173,7 @@ Ohne `CONTROL_COOLIFY_TOKEN` bleibt die Instanzverwaltung sichtbar aus (HTTP 503
 4. SMTP-Daten, die jede neue Instanz mitbekommt. Ohne Host und Absender wird **keine** Instanz angelegt.
 5. Im Manifest den Abschnitt `provisioning` (Basisdomain, Präfix, Pfade, Repository), siehe [manifest.md](manifest.md).
 
-Umgebungsvariablen, die der Code liest (`apps/control/src/coolify/coolify.config.ts`, Rangfolge: Umgebung, dann Manifest, dann Vorgabe):
+Umgebungsvariablen, die der Code liest (`apps/control/src/coolify/coolify.config.ts` für den Anbieter, `apps/control/src/instances/instance-contract.service.ts` für den Instanz-Vertrag; Rangfolge: Umgebung, dann Manifest, dann Vorgabe):
 
 | Variable | Bedeutung |
 |---|---|

@@ -55,7 +55,7 @@ describe('[W3] Der Sitz steht im Schnappschuss', () => {
   });
 
   it('lässt sich über die Umgebung setzen, falls sich der Sitz ändert', () => {
-    const coolifyConfig = new IssuerConfigService({
+    const issuerSettings = new IssuerConfigService({
       get: (name: string) =>
         name === 'CONTROL_INVOICE_SEAT'
           ? 'Kassel'
@@ -63,7 +63,7 @@ describe('[W3] Der Sitz steht im Schnappschuss', () => {
             ? 'Marburg'
             : undefined,
     } as unknown as ConfigService);
-    const a = coolifyConfig.read();
+    const a = issuerSettings.read();
     expect(a.seat).toBe('Kassel');
     expect(a.generalPartner.seat).toBe('Marburg');
   });

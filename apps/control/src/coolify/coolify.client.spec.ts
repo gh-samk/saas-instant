@@ -1,8 +1,7 @@
 import { CoolifyHttpClient, domainsFrom, listFrom } from './coolify.client';
-import { CONTRACT_PRESET, type CoolifyConfig } from './coolify.config';
+import type { CoolifyConfig } from './coolify.config';
 
 const CONFIG: CoolifyConfig = {
-  ...CONTRACT_PRESET,
   apiUrl: 'https://coolify.test/api/v1',
   token: 'geheim',
   projectUuid: 'p',
@@ -12,9 +11,6 @@ const CONFIG: CoolifyConfig = {
   branch: 'main',
   composePath: '/docker-compose.coolify.yml',
   environmentName: 'production',
-  baseDomain: 'example.com',
-  ownApplications: [],
-  instanceSmtp: null,
 };
 
 function withResponse(status: number, body: unknown): CoolifyHttpClient {
@@ -188,6 +184,17 @@ describe('setEnvironmentVariable — anlegen, und wenn es sie schon gibt: änder
   it('wirft bei jedem anderen Fehler, statt still weiterzumachen', async () => {
     const { client } = withOutcome({ status: 422, body: { message: 'kaputt' } });
     await expect(client.setEnvironmentVariable('app', 'X', 'y')).rejects.toThrow(/422/);
+  });
+
+  it('gibt einen zurückgespiegelten Geheimniswert NICHT in der Fehlermeldung weiter', async () => {
+    const secret = 'geheimer-wert-0123456789';
+    const { client } = withOutcome({
+      status: 422,
+      body: { message: `The value ${secret} is invalid.` },
+    });
+    const error = await client.setEnvironmentVariable('app', 'JWT_SECRET', secret).catch((e: Error) => e);
+    expect((error as Error).message).toMatch(/422/);
+    expect((error as Error).message).not.toContain(secret);
   });
 });
 

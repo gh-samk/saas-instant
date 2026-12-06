@@ -1,5 +1,5 @@
 import { randomBytes } from 'crypto';
-import type { InstanceSmtp } from '../coolify/coolify.config';
+import type { InstanceSmtp } from './instance-contract.service';
 import { fillEnvTemplate } from '../manifest/sections/provisioning';
 
 export interface InstanceEnvironmentInput {
@@ -31,7 +31,7 @@ export function buildInstanceEnvironment(input: InstanceEnvironmentInput): Recor
     throw new Error(
       'Die Versanddaten für neue Instanzen fehlen ' +
         '(CONTROL_INSTANCE_SMTP_HOST und CONTROL_INSTANCE_SMTP_FROM). ' +
-        'In Coolify wurde nichts angelegt',
+        'Beim Anbieter wurde nichts angelegt',
     );
   }
   const sender: Record<string, string> = {

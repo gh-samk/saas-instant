@@ -70,7 +70,7 @@ export interface InstanceDetail {
    * oder „erst in Coolify löschen, dann verwerfen". Ohne das Feld stand unter
    * dem Knopf „dort ist nichts entstanden" — auch wenn dort etwas stand.
    */
-  coolifyCreated: boolean;
+  providerCreated: boolean;
 }
 
 /**
@@ -125,7 +125,7 @@ export interface InstancePreviewResponse {
 /** Eine Coolify-Anwendung ohne passenden CRM-Eintrag. */
 export interface OrphanedApplication {
   subdomain: string;
-  coolifyUrl: string | null;
+  providerUrl: string | null;
   detectedAt: string;
 }
 
@@ -133,7 +133,7 @@ export interface OrphanedApplication {
 export interface ReconciliationDeviation {
   instanceId: string;
   companyId: string;
-  kind: 'without_coolify_application' | 'statusunterschied';
+  kind: 'without_provider_application' | 'statusunterschied';
   crmStatus: string;
-  coolifyStatus: string | null;
+  providerStatus: string | null;
 }

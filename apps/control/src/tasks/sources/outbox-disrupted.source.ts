@@ -17,7 +17,7 @@ const Role: Record<OutboxRole, { whose: string; consequence: string; wo: string 
     consequence:
       'Anmeldecodes, Aufnahmelinks, Rechnungen und Rundmails der Verwaltung ' +
       'gehen nicht hinaus.',
-    wo: 'SMTP_* der Verwaltung in Coolify',
+    wo: 'SMTP_* der Verwaltung (Umgebung der Anwendung)',
   },
   instances: {
     whose: 'der Instanzen',
@@ -26,7 +26,7 @@ const Role: Record<OutboxRole, { whose: string; consequence: string; wo: string 
       'und „Passwort vergessen" kommen dort nicht an. Bestehende Instanzen ' +
       'tragen eigene SMTP-Werte und sind betroffen, wenn sie dasselbe ' +
       'Postfach nutzen.',
-    wo: 'CONTROL_INSTANCE_SMTP_* der Verwaltung in Coolify',
+    wo: 'CONTROL_INSTANCE_SMTP_* der Verwaltung (Umgebung der Anwendung)',
   },
 };
 

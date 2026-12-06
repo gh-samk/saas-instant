@@ -4,7 +4,7 @@ import { ManifestService } from '../manifest/manifest.service';
 import { DEFAULT_RETENTION_YEARS } from '../manifest/sections/billing';
 import { PrismaService } from '../prisma/prisma.service';
 import { agentInstanceFor } from './backup-plan';
-import { expiredArchiveCoolifyGone } from './expired-archive';
+import { expiredArchiveProviderGone } from './expired-archive';
 import { PurgeService } from './purge.service';
 
 export interface BackupPlanResponse {
@@ -50,7 +50,7 @@ export class BackupPlanService {
   /** Archivierte Instanzen beendeter Organisationen nach Ablauf der Löschfrist, deren Coolify-Anwendung schon weg ist. */
   async subdomainsDue(): Promise<string[]> {
     const rows = await this.prisma.instance.findMany({
-      where: expiredArchiveCoolifyGone(),
+      where: expiredArchiveProviderGone(),
       orderBy: { subdomain: 'asc' },
       select: { subdomain: true },
     });
@@ -64,7 +64,7 @@ export class BackupPlanService {
     const instances = await this.prisma.instance.findMany({
       where: { status: 'active' },
       orderBy: { subdomain: 'asc' },
-      select: { subdomain: true, coolifyApplicationId: true },
+      select: { subdomain: true, providerRef: true },
     });
     return instances
       .map((instance) => agentInstanceFor(backup, instance))

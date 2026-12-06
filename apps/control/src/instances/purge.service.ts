@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '.prisma/control-client';
 import { Cron } from '@nestjs/schedule';
@@ -9,9 +9,9 @@ import { CompanyNotDeletableError } from '../companies/company.errors';
 import { CompanyService, type Actor } from '../companies/company.service';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { PROVISIONER, type Provisioner } from '../provisioning/provisioner';
+import { ProvisionerRegistry } from '../provisioning/provisioner-registry';
 import { VaultService } from '../vault/vault.service';
-import { endedCompany, expiredArchive, expiredArchiveCoolifyGone } from './expired-archive';
+import { endedCompany, expiredArchive, expiredArchiveProviderGone } from './expired-archive';
 
 /** Wie viele Tage vor der Löschung gewarnt wird — je Frist genau eine Mail. */
 const WARN_DAYS = [14, 3] as const;
@@ -39,7 +39,7 @@ export interface PurgeResult {
  * 1. Warnmails an die Admins, 14 und 3 Tage vorher (je Frist einmal; der
  *    Nachweis ist ein Audit-Eintrag).
  * 2. Coolify: Anwendung samt Volumes. 404 = schon erledigt. Danach wird
- *    `coolifyApplicationId` geleert — das ist das Zeichen für den Plan, dass
+ *    `providerRef` geleert — das ist das Zeichen für den Plan, dass
  *    der Agent den Speicher leeren darf.
  * 3. Sicherungs-Agent: löscht `instances/<subdomain>/` und meldet `purged`
  *    (Audit-Eintrag). Ohne Sicherungsziel entfällt der Schritt.
@@ -67,7 +67,7 @@ export class PurgeService {
     private readonly vault: VaultService,
     private readonly mail: MailService,
     private readonly companies: CompanyService,
-    @Inject(PROVISIONER) private readonly provisioner: Provisioner,
+    private readonly provisioners: ProvisionerRegistry,
   ) {}
 
   private enabled(): boolean {
@@ -209,22 +209,22 @@ export class PurgeService {
     // Neu lesen: zwischen Auswahl und Schritt kann die Instanz übernommen oder die Organisation wieder geöffnet worden sein.
     const instance = await this.prisma.instance.findFirst({
       where: { id: due.id, ...expiredArchive() },
-      select: { id: true, companyId: true, subdomain: true, coolifyApplicationId: true },
+      select: { id: true, companyId: true, subdomain: true, provider: true, providerRef: true },
     });
     if (instance === null) return 'waiting';
 
-    // 1) Coolify
-    if (instance.coolifyApplicationId !== null) {
-      await this.provisioner.deleteApplication(instance.coolifyApplicationId, true);
+    // 1) Anbieter
+    if (instance.providerRef !== null) {
+      await this.provisioners.get(instance.provider).deleteApplication(instance.providerRef, true);
       const cleared = await this.prisma.instance.updateMany({
-        where: { id: instance.id, ...expiredArchive(), coolifyApplicationId: instance.coolifyApplicationId },
-        data: { coolifyApplicationId: null },
+        where: { id: instance.id, ...expiredArchive(), providerRef: instance.providerRef },
+        data: { providerRef: null },
       });
       if (cleared.count !== 1) throw new Error('Die Instanz hat sich während der Löschung geändert.');
       await this.audit.log({
         userId: null,
         actor: ACTOR.name,
-        action: AUDIT_ACTION.instanceCoolifyDeleted,
+        action: AUDIT_ACTION.instanceProviderDeleted,
         objectType: 'Instance',
         objectId: instance.id,
         afterValue: { subdomain: instance.subdomain },
@@ -251,7 +251,7 @@ export class PurgeService {
         const backups = await tx.backup.deleteMany({ where: { instanceId: instance.id } });
         const metrics = await tx.metric.deleteMany({ where: { instanceId: instance.id } });
         // Bedingt und gezählt: nur die noch fällige, archivierte Instanz einer beendeten Organisation.
-        const gone = await tx.instance.deleteMany({ where: { id: instance.id, ...expiredArchiveCoolifyGone() } });
+        const gone = await tx.instance.deleteMany({ where: { id: instance.id, ...expiredArchiveProviderGone() } });
         if (gone.count !== 1) throw new Error('Die Instanz hat sich während der Löschung geändert.');
         await this.audit.log(
           {

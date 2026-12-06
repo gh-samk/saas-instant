@@ -12,7 +12,7 @@ import {
 } from 'class-validator';
 import { IsCalendarDate } from '../../common/validators/is-calendar-date';
 import { IsPastDay } from '../../common/validators/is-past-day';
-import { SUBDOMAIN_MAX } from '../../coolify/subdomain';
+import { SUBDOMAIN_MAX } from '../subdomain';
 
 /** Die gewünschte Subdomain — im Vorschau- wie im Anlege-Schritt. */
 export class SubdomainDto {

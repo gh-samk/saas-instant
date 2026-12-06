@@ -639,7 +639,7 @@ describe('Jeder Controller ist entschieden', () => {
  * R1 AN DER ROUTENOBERFLÄCHE.
  *
  * Die Schnittstelle `CoolifyClient` schliesst Löschen bereits aus
- * (`coolify/kein-loeschpfad.spec.ts`). Hier kommt die zweite Ebene dazu: Es
+ * (`mock/kein-loeschpfad.spec.ts`). Hier kommt die zweite Ebene dazu: Es
  * darf auch KEINE ROUTE geben, die so etwas anböte — weder ein `@Delete` noch
  * eine Route, deren Pfad nach Löschen oder Wiederherstellen klingt.
  */

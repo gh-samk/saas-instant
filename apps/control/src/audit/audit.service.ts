@@ -219,7 +219,7 @@ export const AUDIT_ACTION = {
   /** Wiederhergestellte Instanz uebernommen; die alte wurde GESTOPPT, nie geloescht. */
   instanceRestoreAdopted: 'instance.restore_adopted',
   /** Taeglicher Abgleich Coolify <-> CRM. Er meldet, er korrigiert nicht. */
-  coolifyReconciliation: 'coolify.reconciliation',
+  providerReconciliation: 'provider.reconciliation',
   /**
    * Löschung 90 Tage nach der Archivierung (`PurgeService`). Die Einträge nennen
    * nur Kennungen und Subdomain, nie Namen oder Kontaktdaten.
@@ -227,7 +227,7 @@ export const AUDIT_ACTION = {
   instancePurgeWarned14: 'instance.purge.warned_14',
   instancePurgeWarned3: 'instance.purge.warned_3',
   /** Coolify hat die Anwendung samt Volumes gelöscht (oder sie gab es nicht mehr). */
-  instanceCoolifyDeleted: 'instance.purge.coolify_deleted',
+  instanceProviderDeleted: 'instance.purge.provider_deleted',
   /** Der Sicherungs-Agent hat `instances/<subdomain>/` im Ziel gelöscht und es gemeldet. */
   instanceStoragePurged: 'instance.purge.storage_deleted',
   /** Ein Schritt der Löschung ist gescheitert; der Rest bleibt stehen. */

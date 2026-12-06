@@ -1,10 +1,8 @@
 import { ConfigService } from '@nestjs/config';
 import { datePlusDays, today, toDate } from '@saas-instant/shared';
 import { AuditService } from '../audit/audit.service';
-import { CoolifyConfigService } from '../coolify/coolify.config';
+import { InstanceContractService } from './instance-contract.service';
 import { CryptoService } from '../crypto/crypto.service';
-import { CoolifyProvisioner } from '../coolify/coolify.provisioner';
-import { CoolifyMock } from '../test-support/coolify-mock';
 import {
   createCompany,
   newPrefix,
@@ -21,6 +19,7 @@ import {
   PreviewMissingError,
 } from './instance.errors';
 import { InstanceService } from './instance.service';
+import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
 
 /**
  * Instanzen gegen eine ECHTE Postgres-Datenbank.
@@ -53,7 +52,6 @@ const crypto = new CryptoService({
   get: () => 'test-schluessel-mindestens-32-zeichen-lang-x',
 } as never);
 const config = new ConfigService({
-  COOLIFY_TOKEN: 'attrappe-token-mindestens-32-zeichen-lang',
   CONTROL_INSTANCE_BASE_DOMAIN: 'example.com',
   // Der geteilte Postausgang der Kundeninstanzen. Ohne ihn lehnt die
   // Verwaltung das Anlegen seit dem 11.09.2026 ab.
@@ -62,31 +60,32 @@ const config = new ConfigService({
   CONTROL_INSTANCE_SMTP_PASS: 'attrappe-passwort',
   CONTROL_INSTANCE_SMTP_FROM: 'Mein Produkt <noreply@example.com>',
 });
-const coolifyConfig = new CoolifyConfigService(config);
+const instanceContract = new InstanceContractService(config);
 
 /** Baut einen Dienst mit frischer Attrappe — je Fall eine eigene. */
-function build(): { service: InstanceService; coolify: CoolifyMock } {
-  const coolify = new CoolifyMock();
+function build(): { service: InstanceService; mock: ProviderMock } {
+  const mock = new ProviderMock();
   const provisioning = new InstanceProvisioningService(
     prisma,
     audit,
-    coolifyConfig,
-    new CoolifyProvisioner(coolify, async () => undefined),
+    instanceContract,
+    registryOf(mockProvisioner(mock)),
     // Nicht warten und nicht ins Netz greifen: geprüft wird der Ablauf, nicht
     // die Uhr und nicht ein Hostname, den es nicht gibt.
     async () => undefined,
     async () => true,
+    crypto,
   );
-  const service = new InstanceService(prisma, audit, crypto, coolifyConfig, provisioning, new CoolifyProvisioner(coolify, async () => undefined));
-  return { service, coolify };
+  const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)));
+  return { service, mock };
 }
 
 /** Legt Organisation und bestätigte Vorschau an — der reguläre Weg. */
 async function withPreview(subdomain: string) {
-  const { service, coolify } = build();
+  const { service, mock } = build();
   const company = await createCompany(PREFIX);
   await service.createPreview(company.id, subdomain, ACTOR, SOURCE);
-  return { service, coolify, company };
+  return { service, mock, company };
 }
 
 /**
@@ -193,16 +192,16 @@ describe('Rennen — zwei gleichzeitige Anfragen', () => {
   });
 
   it('stoppt bei zwei GLEICHZEITIGEN Archivierungen nur einmal in Coolify', async () => {
-    const { service, coolify, company } = await withPreview('rennen-archiv');
+    const { service, mock, company } = await withPreview('rennen-archiv');
     await service.create(company.id, 'rennen-archiv', ACTOR, SOURCE);
     const instance = await prisma.instance.findUniqueOrThrow({
       where: { companyId: company.id },
     });
     await prisma.instance.update({
       where: { id: instance.id },
-      data: { status: 'active', coolifyApplicationId: 'attrappe-app-1' },
+      data: { status: 'active', providerRef: 'attrappe-app-1' },
     });
-    coolify.stopped.length = 0;
+    mock.stopped.length = 0;
 
     const results = await Promise.allSettled([
       service.archive(company.id, ACTOR, SOURCE),
@@ -213,10 +212,10 @@ describe('Rennen — zwei gleichzeitige Anfragen', () => {
     // [W5]: Der Hintergrundlauf läuft mit `void`. Gewartet wird auf sein
     // ERGEBNIS, nicht auf die Uhr.
     await waitUntil(
-      () => coolify.stopped.length === 1,
+      () => mock.stopped.length === 1,
       'genau ein Stopp-Aufruf gegen Coolify',
     );
-    expect(coolify.stopped).toHaveLength(1);
+    expect(mock.stopped).toHaveLength(1);
   });
 });
 
@@ -232,11 +231,11 @@ describe('Subdomain — geprüft, bevor irgendetwas passiert', () => {
     });
   });
 
-  it('meldet eine nur in Coolify vorhandene Subdomain als vergeben', async () => {
-    const { service, coolify } = build();
-    coolify.setUp('instanz-nur-coolify', 'nur-coolify.example.com');
+  it('meldet eine nur beim Anbieter vorhandene Subdomain als vergeben', async () => {
+    const { service, mock } = build();
+    mock.setUp('instanz-nur-anbieter', 'nur-anbieter.example.com');
 
-    expect(await service.checkSubdomain('nur-coolify')).toEqual({
+    expect(await service.checkSubdomain('nur-anbieter')).toEqual({
       available: false,
       reason: 'taken',
     });
@@ -245,8 +244,8 @@ describe('Subdomain — geprüft, bevor irgendetwas passiert', () => {
   it('hält eine Subdomain für vergeben, wenn Coolify nicht antwortet', async () => {
     // EIN AUSFALL DARF NICHT „FREI" HEISSEN. Sonst führte er genau dann zum
     // Überschreiben, wenn ohnehin niemand hinsieht.
-    const { service, coolify } = build();
-    coolify.failsAt = 'applications';
+    const { service, mock } = build();
+    mock.failsAt = 'applications';
 
     // Nicht „vergeben", sondern „nicht prüfbar": die Oberfläche meldet beides
     // verschieden, gesperrt bleibt die Subdomain in beiden Fällen.
@@ -257,9 +256,9 @@ describe('Subdomain — geprüft, bevor irgendetwas passiert', () => {
   });
 
   it('lehnt das Anlegen ab, wenn die Subdomain zwischen Vorschau und Bestätigung vergeben wird', async () => {
-    const { service, coolify, company } = await withPreview('dazwischen');
+    const { service, mock, company } = await withPreview('dazwischen');
     // Zwischen Vorschau und Bestätigung taucht in Coolify dieselbe Domäne auf.
-    coolify.setUp('instanz-dazwischen', 'dazwischen.example.com');
+    mock.setUp('instanz-dazwischen', 'dazwischen.example.com');
 
     await expect(
       service.create(company.id, 'dazwischen', ACTOR, SOURCE),
@@ -273,7 +272,7 @@ describe('Subdomain — geprüft, bevor irgendetwas passiert', () => {
 
 describe('Anlegen — was danach in der Datenbank steht', () => {
   it('legt den Kennzahlen-Token ausschliesslich VERSCHLÜSSELT ab', async () => {
-    const { service, coolify, company } = await withPreview('token-test');
+    const { service, mock, company } = await withPreview('token-test');
     await service.create(company.id, 'token-test', ACTOR, SOURCE);
     // [W5] AUF DAS RICHTIGE ERGEBNIS WARTEN, NICHT AUF DAS ERSTBESTE.
     //
@@ -291,7 +290,7 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
     // Lauf. Reproduziert am 07.09.2026: einmal in zwölf Läufen dieser Datei
     // unter Volllast, isoliert und ohne Last nie.
     //
-    // `coolifyApplicationId` ist die Bedingung, die wirklich gemeint war: Diese
+    // `providerRef` ist die Bedingung, die wirklich gemeint war: Diese
     // Spalte schreibt der Aufbau unmittelbar NACH `createApplication`. Steht
     // sie, ist die Umgebung in der Attrappe gesetzt.
     await waitUntil(
@@ -300,7 +299,7 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
           await prisma.instance.findUniqueOrThrow({
             where: { companyId: company.id },
           })
-        ).coolifyApplicationId !== null,
+        ).providerRef !== null,
       'der Aufbau hat die Anwendung in Coolify angelegt',
     );
 
@@ -315,7 +314,7 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
     // Die Kennung kommt aus der DATENBANK, nicht aus einer festen
     // Zeichenkette: Damit belegt der Test zugleich, dass die Zeile und die
     // Anwendung in Coolify dieselbe meinen.
-    const plaintext = coolify.environment.get(instance.coolifyApplicationId as string)?.[
+    const plaintext = mock.environment.get(instance.providerRef as string)?.[
       'METRICS_TOKEN'
     ];
     expect(plaintext).toBeTruthy();
@@ -353,8 +352,39 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
     expect(JSON.stringify(entries)).not.toContain(plaintext);
   });
 
+  it('legt die gesamte Umgebung verschlüsselt an der Instanz ab — nie im Klartext, nie in der Antwort', async () => {
+    const { service, mock, company } = await withPreview('umgebung-ablage');
+    const response = await service.create(company.id, 'umgebung-ablage', ACTOR, SOURCE);
+    await waitUntil(
+      async () =>
+        (await prisma.instance.findUniqueOrThrow({ where: { companyId: company.id } })).status ===
+        'active',
+      'der Aufbau im Hintergrund ist durch',
+    );
+    const instance = await prisma.instance.findUniqueOrThrow({ where: { companyId: company.id } });
+    const stored = instance.environmentEncrypted as string;
+    expect(stored).not.toBeNull();
+    // Form `iv.tag.ciphertext` — weder Schlüsselnamen noch Werte im Klartext.
+    expect(stored.split('.')).toHaveLength(3);
+    expect(stored).not.toContain('JWT_SECRET');
+
+    // Entschlüsselt ist es genau die Umgebung, die der Anbieter bekam.
+    // (`SOURCE_COMMIT` setzt der Anbieter erst nach dem ersten Ausrollen, es gehört nicht zur abgelegten Umgebung.)
+    const { SOURCE_COMMIT: _commit, ...given } = mock.environment.get(instance.providerRef as string) ?? {};
+    const environment = JSON.parse(crypto.decrypt(stored)) as Record<string, string>;
+    expect(environment).toEqual(given);
+    expect(environment['JWT_SECRET']).toMatch(/^[0-9a-f]{64}$/);
+
+    // Keine API-Antwort und kein Audit-Eintrag trägt sie.
+    expect(JSON.stringify(response)).not.toContain(environment['JWT_SECRET']);
+    expect(JSON.stringify(response)).not.toContain('environmentEncrypted');
+    const trail = await prisma.auditLog.findMany({ where: { objectId: instance.id } });
+    expect(JSON.stringify(trail)).not.toContain(environment['JWT_SECRET']);
+    expect(JSON.stringify(trail)).not.toContain('environmentEncrypted');
+  });
+
   it('führt den Aufbau bis `aktiv` und meldet den Zwischenstand', async () => {
-    const { service, coolify, company } = await withPreview('aufbau-gut');
+    const { service, mock, company } = await withPreview('aufbau-gut');
     await service.create(company.id, 'aufbau-gut', ACTOR, SOURCE);
     await waitUntil(
       async () =>
@@ -371,14 +401,14 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
     });
     expect(instance.status).toBe('active');
     expect(instance.message).toBeNull();
-    expect(coolify.calls).toContain('createApplication');
-    expect(coolify.calls).toContain('setDomain');
-    expect(coolify.calls).toContain('startDeploy');
+    expect(mock.calls).toContain('createApplication');
+    expect(mock.calls).toContain('setDomain');
+    expect(mock.calls).toContain('startDeploy');
   });
 
   it('macht ein gescheitertes Deployment SICHTBAR statt still (E3-12)', async () => {
-    const { service, coolify, company } = await withPreview('aufbau-kaputt');
-    coolify.failsAt = 'setDomain';
+    const { service, mock, company } = await withPreview('aufbau-kaputt');
+    mock.failsAt = 'setDomain';
 
     await service.create(company.id, 'aufbau-kaputt', ACTOR, SOURCE);
     await waitUntil(
@@ -411,7 +441,7 @@ describe('Anlegen — was danach in der Datenbank steht', () => {
 
 describe('Archivieren — stoppen, sichern, nichts löschen', () => {
   it('stoppt, löst eine Sicherung aus und setzt den Status', async () => {
-    const { service, coolify, company } = await withPreview('archiv-gut');
+    const { service, mock, company } = await withPreview('archiv-gut');
     await service.create(company.id, 'archiv-gut', ACTOR, SOURCE);
     // [W5] ERST DEN HINTERGRUNDLAUF ABWARTEN, dann von Hand nachstellen.
     //
@@ -434,7 +464,7 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
     });
     await prisma.instance.update({
       where: { id: created.id },
-      data: { status: 'active', coolifyApplicationId: 'attrappe-app-1' },
+      data: { status: 'active', providerRef: 'attrappe-app-1' },
     });
     await prisma.backup.create({
       data: {
@@ -463,7 +493,7 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
     });
     expect(after.status).toBe('archived');
     expect(after.archivedAt).not.toBeNull();
-    expect(coolify.stopped).toEqual(['attrappe-app-1']);
+    expect(mock.stopped).toEqual(['attrappe-app-1']);
     // Der Sicherungsstand wird GENANNT, nicht behauptet ([W2]).
     expect(after.message).toContain('Letzte Sicherung');
 
@@ -503,7 +533,7 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
     });
     await prisma.instance.update({
       where: { id: created.id },
-      data: { status: 'active', coolifyApplicationId: 'attrappe-app-1' },
+      data: { status: 'active', providerRef: 'attrappe-app-1' },
     });
 
     await service.archive(company.id, ACTOR, SOURCE);
@@ -552,7 +582,7 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
     });
     await prisma.instance.update({
       where: { id: created.id },
-      data: { status: 'active', coolifyApplicationId: 'attrappe-app-1' },
+      data: { status: 'active', providerRef: 'attrappe-app-1' },
     });
     await prisma.backup.create({
       data: {
@@ -607,7 +637,7 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
     });
     await prisma.instance.update({
       where: { id: created.id },
-      data: { status: 'active', coolifyApplicationId: 'attrappe-app-1' },
+      data: { status: 'active', providerRef: 'attrappe-app-1' },
     });
     await prisma.metric.create({
       data: {
@@ -650,8 +680,8 @@ describe('Archivieren — stoppen, sichern, nichts löschen', () => {
 describe('Verwerfen — der Weg aus der Sackgasse ([W4])', () => {
   /** Legt eine Instanz an, deren Aufbau scheitert, BEVOR Coolify etwas anlegt. */
   async function failed(subdomain: string) {
-    const { service, coolify, company } = await withPreview(subdomain);
-    coolify.failsAt = 'createApplication';
+    const { service, mock, company } = await withPreview(subdomain);
+    mock.failsAt = 'createApplication';
     await service.create(company.id, subdomain, ACTOR, SOURCE);
     await waitUntil(
       async () =>
@@ -666,7 +696,7 @@ describe('Verwerfen — der Weg aus der Sackgasse ([W4])', () => {
       // vorher, nur ohne Uhr.
       'der gescheiterte Aufbau ist ENDGÜLTIG vermerkt',
     );
-    return { service, coolify, company };
+    return { service, mock, company };
   }
 
   it('lässt eine gescheiterte Erstellung verwerfen und danach neu anlegen', async () => {
@@ -676,7 +706,7 @@ describe('Verwerfen — der Weg aus der Sackgasse ([W4])', () => {
       where: { companyId: company.id },
     });
     expect(stuck.status).toBe('provisioning');
-    expect(stuck.coolifyApplicationId).toBeNull();
+    expect(stuck.providerRef).toBeNull();
 
     // OHNE Verwerfen ist hier Schluss: `Instanz.companyId` ist unique.
     await expect(
@@ -711,7 +741,7 @@ describe('Verwerfen — der Weg aus der Sackgasse ([W4])', () => {
       where: { companyId: company.id, bySystem: true },
     });
     expect(notes.some((n) => n.text.includes('verworfen'))).toBe(true);
-    expect(notes.some((n) => n.text.includes('In Coolify war nichts entstanden'))).toBe(
+    expect(notes.some((n) => n.text.includes('Beim Anbieter war nichts entstanden'))).toBe(
       true,
     );
   });
@@ -734,7 +764,7 @@ describe('Verwerfen — der Weg aus der Sackgasse ([W4])', () => {
     });
     await prisma.instance.update({
       where: { id: instance.id },
-      data: { status: 'provisioning', coolifyApplicationId: 'attrappe-app-1' },
+      data: { status: 'provisioning', providerRef: 'attrappe-app-1' },
     });
 
     await expect(
@@ -818,16 +848,16 @@ describe('Der Aufbau liest die Compose-Datei durch ein erstes Ausrollen', () => 
   }
 
   it('rollt zweimal aus: erst ohne Domäne, dann mit — und wartet nie auf die Warteschlange', async () => {
-    const { service, coolify, company } = await withPreview('compose-deploy');
+    const { service, mock, company } = await withPreview('compose-deploy');
     await service.create(company.id, 'compose-deploy', ACTOR, SOURCE);
 
     const end = await untilEnd(company.id);
     expect(end.status).toBe('active');
 
-    const first = coolify.calls.indexOf('startDeploy');
-    const domain = coolify.calls.indexOf('setDomain');
-    const second = coolify.calls.lastIndexOf('startDeploy');
-    expect(coolify.calls.filter((a) => a === 'startDeploy')).toHaveLength(2);
+    const first = mock.calls.indexOf('startDeploy');
+    const domain = mock.calls.indexOf('setDomain');
+    const second = mock.calls.lastIndexOf('startDeploy');
+    expect(mock.calls.filter((a) => a === 'startDeploy')).toHaveLength(2);
     // Die Reihenfolge ist der ganze Punkt.
     expect(first).toBeGreaterThan(-1);
     expect(first).toBeLessThan(domain);
@@ -835,8 +865,8 @@ describe('Der Aufbau liest die Compose-Datei durch ein erstes Ausrollen', () => 
   });
 
   it('scheitert SICHTBAR, wenn selbst das Ausrollen die Datei nicht liest — und setzt keine Domäne', async () => {
-    const { service, coolify, company } = await withPreview('compose-nie');
-    coolify.composeWhenDeploy = false;
+    const { service, mock, company } = await withPreview('compose-nie');
+    mock.composeWhenDeploy = false;
     await service.create(company.id, 'compose-nie', ACTOR, SOURCE);
 
     const end = await untilEnd(company.id);
@@ -844,8 +874,8 @@ describe('Der Aufbau liest die Compose-Datei durch ein erstes Ausrollen', () => 
     expect(end.message).toContain('Compose-Datei');
     expect(end.message).toContain('instance-compose-nie');
     // Die Domäne wurde versucht, aber nie angenommen.
-    expect(coolify.applicationsList.every((a) => a.domains.length === 0)).toBe(true);
-    expect(coolify.calls.filter((a) => a === 'startDeploy')).toHaveLength(1);
+    expect(mock.applicationsList.every((a) => a.domains.length === 0)).toBe(true);
+    expect(mock.calls.filter((a) => a === 'startDeploy')).toHaveLength(1);
   });
 });
 
@@ -857,14 +887,14 @@ describe('Der Aufbau liest die Compose-Datei durch ein erstes Ausrollen', () => 
  * Gemessen am 11.09.2026: Nach einem Fehlschlag MIT angelegter Anwendung
  * verlangte die Meldung, sie in Coolify von Hand zu löschen. Danach ging es
  * trotzdem nicht weiter — `discardCreation` sah nur auf
- * `coolifyApplicationId !== null`, und die Kennung blieb in der Zeile stehen.
+ * `providerRef !== null`, und die Kennung blieb in der Zeile stehen.
  * Die Anweisung führte in eine zweite Sackgasse.
  */
 describe('Verwerfen nach dem Aufräumen in Coolify', () => {
   /** Legt eine Instanz an, deren Aufbau NACH dem Anlegen in Coolify scheitert. */
   async function halfCreated(subdomain: string) {
-    const { service, coolify, company } = await withPreview(subdomain);
-    coolify.failsAt = 'setDomain';
+    const { service, mock, company } = await withPreview(subdomain);
+    mock.failsAt = 'setDomain';
     await service.create(company.id, subdomain, ACTOR, SOURCE);
     await waitUntil(
       async () =>
@@ -875,12 +905,12 @@ describe('Verwerfen nach dem Aufräumen in Coolify', () => {
         ).message?.startsWith('Fehlgeschlagen') === true,
       'der halbe Aufbau ist ENDGÜLTIG vermerkt',
     );
-    coolify.failsAt = null;
+    mock.failsAt = null;
     const instance = await prisma.instance.findUniqueOrThrow({
       where: { companyId: company.id },
     });
-    expect(instance.coolifyApplicationId).not.toBeNull();
-    return { service, coolify, company, uuid: instance.coolifyApplicationId! };
+    expect(instance.providerRef).not.toBeNull();
+    return { service, mock, company, uuid: instance.providerRef! };
   }
 
   it('verweigert, solange die Anwendung in Coolify noch steht', async () => {
@@ -894,8 +924,8 @@ describe('Verwerfen nach dem Aufräumen in Coolify', () => {
   });
 
   it('lässt verwerfen, sobald Coolify die Anwendung nicht mehr kennt — und danach neu anlegen', async () => {
-    const { service, coolify, company, uuid } = await halfCreated('halb-weg');
-    coolify.removeManually(uuid);
+    const { service, mock, company, uuid } = await halfCreated('halb-weg');
+    mock.removeManually(uuid);
 
     await service.discardCreation(company.id, ACTOR, SOURCE);
     expect(
@@ -907,7 +937,7 @@ describe('Verwerfen nach dem Aufräumen in Coolify', () => {
     });
     // Die Notiz sagt, was WIRKLICH war — nicht „nichts entstanden".
     expect(notes.some((n) => n.text.includes('von Hand entfernt'))).toBe(true);
-    expect(notes.some((n) => n.text.includes('In Coolify war nichts entstanden'))).toBe(false);
+    expect(notes.some((n) => n.text.includes('Beim Anbieter war nichts entstanden'))).toBe(false);
 
     await service.createPreview(company.id, 'halb-weg-2', ACTOR, SOURCE);
     const fresh = await service.create(company.id, 'halb-weg-2', ACTOR, SOURCE);
@@ -917,8 +947,8 @@ describe('Verwerfen nach dem Aufräumen in Coolify', () => {
   it('hält einen Coolify-AUSFALL nicht für „entfernt"', async () => {
     // Sonst würde ein nicht erreichbares Coolify zur Freigabe, und die Zeile
     // verschwände neben einer laufenden Anwendung ([K2]).
-    const { service, coolify, company } = await halfCreated('halb-ausfall');
-    coolify.failsAt = 'getApplication';
+    const { service, mock, company } = await halfCreated('halb-ausfall');
+    mock.failsAt = 'getApplication';
 
     await expect(
       service.discardCreation(company.id, ACTOR, SOURCE),
@@ -940,7 +970,7 @@ describe('Verwerfen nach dem Aufräumen in Coolify', () => {
  */
 describe('Jede neue Instanz bekommt den geteilten Postausgang', () => {
   it('gibt SMTP_HOST, SMTP_FROM und die Zugangsdaten mit', async () => {
-    const { service, coolify, company } = await withPreview('mit-versand');
+    const { service, mock, company } = await withPreview('mit-versand');
     await service.create(company.id, 'mit-versand', ACTOR, SOURCE);
     await waitUntil(
       async () =>
@@ -954,7 +984,7 @@ describe('Jede neue Instanz bekommt den geteilten Postausgang', () => {
     const instance = await prisma.instance.findUniqueOrThrow({
       where: { companyId: company.id },
     });
-    const environment = coolify.environment.get(instance.coolifyApplicationId as string) ?? {};
+    const environment = mock.environment.get(instance.providerRef as string) ?? {};
     expect(environment['SMTP_HOST']).toBe('mail.example.com');
     expect(environment['SMTP_FROM']).toBe('Mein Produkt <noreply@example.com>');
     expect(environment['SMTP_USER']).toBe('noreply@example.com');
@@ -964,22 +994,22 @@ describe('Jede neue Instanz bekommt den geteilten Postausgang', () => {
   });
 
   it('lehnt schon die VORSCHAU ab, wenn die Versanddaten fehlen', async () => {
-    const withoutSend = new CoolifyConfigService(
+    const withoutSend = new InstanceContractService(
       new ConfigService({
-        COOLIFY_TOKEN: 'attrappe-token-mindestens-32-zeichen-lang',
         CONTROL_INSTANCE_BASE_DOMAIN: 'example.com',
       }),
     );
-    const coolify = new CoolifyMock();
+    const mock = new ProviderMock();
     const provisioning = new InstanceProvisioningService(
       prisma,
       audit,
       withoutSend,
-      new CoolifyProvisioner(coolify, async () => undefined),
+      registryOf(mockProvisioner(mock)),
       async () => undefined,
       async () => true,
+    crypto,
     );
-    const service = new InstanceService(prisma, audit, crypto, withoutSend, provisioning, new CoolifyProvisioner(coolify, async () => undefined));
+    const service = new InstanceService(prisma, audit, crypto, withoutSend, provisioning, registryOf(mockProvisioner(mock)));
     const company = await createCompany(PREFIX);
 
     await expect(
@@ -989,7 +1019,7 @@ describe('Jede neue Instanz bekommt den geteilten Postausgang', () => {
     expect(
       await prisma.instance.findUnique({ where: { companyId: company.id } }),
     ).toBeNull();
-    expect(coolify.calls).not.toContain('createApplication');
+    expect(mock.calls).not.toContain('createApplication');
   });
 });
 
@@ -1008,17 +1038,18 @@ describe('Jede neue Instanz bekommt den geteilten Postausgang', () => {
 describe('Jeder Ausgang des Aufbaus hat einen Weg nach vorn', () => {
   /** Ein Dienst, dessen Health-Check der Test umschalten kann. */
   function buildWithHealth(healthy: { now: boolean }) {
-    const coolify = new CoolifyMock();
+    const mock = new ProviderMock();
     const provisioning = new InstanceProvisioningService(
       prisma,
       audit,
-      coolifyConfig,
-      new CoolifyProvisioner(coolify, async () => undefined),
+      instanceContract,
+      registryOf(mockProvisioner(mock)),
       async () => undefined,
       async () => healthy.now,
+    crypto,
     );
-    const service = new InstanceService(prisma, audit, crypto, coolifyConfig, provisioning, new CoolifyProvisioner(coolify, async () => undefined));
-    return { service, coolify };
+    const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)));
+    return { service, mock };
   }
 
   async function message(companyId: string) {
@@ -1026,8 +1057,8 @@ describe('Jeder Ausgang des Aufbaus hat einen Weg nach vorn', () => {
   }
 
   it('meldet ein gescheitertes Deployment mit „Fehlgeschlagen:" — sonst fehlte der Ausweg', async () => {
-    const { service, coolify, company } = await withPreview('deploy-kaputt');
-    coolify.deployments.set('attrappe-deploy-attrappe-app-1', 'failed');
+    const { service, mock, company } = await withPreview('deploy-kaputt');
+    mock.deployments.set('attrappe-deploy-attrappe-app-1', 'failed');
     await service.create(company.id, 'deploy-kaputt', ACTOR, SOURCE);
     await waitUntil(
       async () => (await message(company.id))?.startsWith('Fehlgeschlagen') === true,
@@ -1078,8 +1109,8 @@ describe('Jeder Ausgang des Aufbaus hat einen Weg nach vorn', () => {
   });
 
   it('verweigert „Erneut prüfen" nach einem echten Fehlschlag', async () => {
-    const { service, coolify, company } = await withPreview('pruefen-falsch');
-    coolify.failsAt = 'setDomain';
+    const { service, mock, company } = await withPreview('pruefen-falsch');
+    mock.failsAt = 'setDomain';
     await service.create(company.id, 'pruefen-falsch', ACTOR, SOURCE);
     await waitUntil(
       async () => (await message(company.id))?.startsWith('Fehlgeschlagen') === true,
@@ -1098,8 +1129,8 @@ describe('Jeder Ausgang des Aufbaus hat einen Weg nach vorn', () => {
  */
 describe('Das Setzen der Domäne wartet, statt nachzusehen', () => {
   it('versucht es erneut, solange Coolify „without docker_compose_raw" meldet', async () => {
-    const { service, coolify, company } = await withPreview('domaene-geduld');
-    coolify.domainRefusals = 2;
+    const { service, mock, company } = await withPreview('domaene-geduld');
+    mock.domainRefusals = 2;
     await service.create(company.id, 'domaene-geduld', ACTOR, SOURCE);
     await waitUntil(
       async () =>
@@ -1110,7 +1141,7 @@ describe('Das Setzen der Domäne wartet, statt nachzusehen', () => {
         ).status === 'active',
       'Instanz erreicht den Status aktiv',
     );
-    expect(coolify.calls.filter((a) => a === 'setDomain')).toHaveLength(3);
+    expect(mock.calls.filter((a) => a === 'setDomain')).toHaveLength(3);
   });
 });
 

@@ -799,7 +799,7 @@ export interface TaskTruncation {
  */
 export interface OrphanedApplication {
   subdomain: string;
-  coolifyUrl: string | null;
+  providerUrl: string | null;
   detectedAt: string;
 }
 
@@ -1412,7 +1412,7 @@ export interface InstanceDetail {
    * Fehlschlag, welche Anweisung WAHR ist: verwerfen, oder erst in Coolify
    * löschen.
    */
-  coolifyCreated: boolean;
+  providerCreated: boolean;
 }
 
 /**

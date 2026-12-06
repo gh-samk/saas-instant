@@ -1,5 +1,5 @@
 import { SetupStatusService } from './setup-status.service';
-import { CONTRACT_PRESET } from '../coolify/coolify.config';
+import { CONTRACT_PRESET } from './instance-contract.service';
 import type { SetupStatus } from './setup-status';
 
 const FRESH = {
@@ -24,12 +24,12 @@ function build(
     if (state instanceof Error) throw state;
     return state;
   });
-  const coolifyConfig = {
+  const instanceContract = {
     contract: () => ({ ...CONTRACT_PRESET, baseDomain: 'example.com', ...contract }),
   };
   const service = new SetupStatusService(
     prisma as never,
-    coolifyConfig as never,
+    instanceContract as never,
     fetch as never,
   );
   return { service, updateMany, fetch };

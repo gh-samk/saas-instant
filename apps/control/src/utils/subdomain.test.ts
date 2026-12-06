@@ -9,7 +9,7 @@ import {
   SUBDOMAIN_MAX as SERVER_MAX,
   SUBDOMAIN_PATTERN as SERVER_PATTERN,
   subdomainError as serverError,
-} from '../coolify/subdomain';
+} from '../instances/subdomain';
 
 /**
  * Die Browser-Fassung ist eine SPIEGELUNG der Serverregeln, kein zweiter

@@ -24,6 +24,7 @@ import { CsrfGuard } from './common/guards/csrf.guard';
 import { IntakeModule } from './intake/intake.module';
 import { ConsentModule } from './consent/consent.module';
 import { CoolifyModule } from './coolify/coolify.module';
+import { InstanceContractModule } from './instances/instance-contract.service';
 import { InstanceModule } from './instances/instance.module';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { RobotsMiddleware } from './common/middleware/robots.middleware';
@@ -114,6 +115,7 @@ import { VaultLockGuard } from './vault/vault-lock.guard';
     NavigationModule,
     ScheduleModule,
     CoolifyModule,
+    InstanceContractModule,
     InstanceModule,
     InvoiceModule,
     // Etappe 5: Einwilligung (Double-Opt-in, Sperrliste) und der werbliche

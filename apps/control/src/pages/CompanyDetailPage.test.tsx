@@ -108,7 +108,7 @@ const INSTANCE_DETAIL = {
   backup: { last: null, missing: false },
   invitationOpen: false,
   configuredAt: null,
-  coolifyCreated: false,
+  providerCreated: false,
 };
 
 interface Options {
