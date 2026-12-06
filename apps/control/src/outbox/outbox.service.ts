@@ -3,7 +3,8 @@ import { VaultService } from '../vault/vault.service';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
-import { CoolifyConfigService } from '../coolify/coolify.config';
+import { InstanceContractService } from '../instances/instance-contract.service';
+import { ProvisionerRegistry } from '../provisioning/provisioner-registry';
 import {
   MailService,
   isRecipientRelated,
@@ -129,7 +130,8 @@ export class OutboxService implements OnApplicationBootstrap {
   constructor(
     private readonly config: ConfigService,
     private readonly mail: MailService,
-    private readonly coolifyConfig: CoolifyConfigService,
+    private readonly instanceContract: InstanceContractService,
+    private readonly provisioners: ProvisionerRegistry,
     // Optional: die Probe selbst liest keine Kundendaten, wartet aber wie alle
     // Hintergrundläufe auf das Entsperren.
     @Optional() private readonly vault?: VaultService,
@@ -220,11 +222,12 @@ export class OutboxService implements OnApplicationBootstrap {
         ? buildTransport(this.config)
         : 'nichts_zu_pruefen';
     }
-    const config = this.coolifyConfig.read();
-    // Ohne Coolify legt die Verwaltung keine Instanzen an; ein fehlender
-    // Instanz-Postausgang ist dann kein Mangel.
-    if (config === null) return 'nichts_zu_pruefen';
-    const smtp = config.instanceSmtp;
+    // Hinweis: Geprüft wird nur der Anbieter für NEUE Instanzen (`defaultName`); bei mehreren
+    // Anbietern müsste je Anbieter geprüft werden.
+    // Ohne eingerichteten Anbieter legt die Verwaltung keine Instanzen an; ein
+    // fehlender Instanz-Postausgang ist dann kein Mangel.
+    if (!this.provisioners.isConfigured(this.provisioners.defaultName())) return 'nichts_zu_pruefen';
+    const smtp = this.instanceContract.instanceSmtp();
     if (smtp === null) return 'nicht_eingerichtet';
     return nodemailer.createTransport({
       host: smtp.host,

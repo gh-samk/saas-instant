@@ -65,16 +65,16 @@ export const reconciliationDeviation: TaskSource = {
           dueAt,
           urgency: urgencyFrom(dueAt, context.todayDay),
           title:
-            deviation.kind === 'without_coolify_application'
-              ? 'Instanz in Coolify nicht auffindbar'
-              : 'Status weicht von Coolify ab',
+            deviation.kind === 'without_provider_application'
+              ? 'Instanz beim Anbieter nicht auffindbar'
+              : 'Status weicht vom Anbieter ab',
           reason:
-            deviation.kind === 'without_coolify_application'
+            deviation.kind === 'without_provider_application'
               ? `Der Abgleich konnte am ${dueAt} keine passende Anwendung ` +
-                'in Coolify finden. Es wurde nichts geändert und nichts ' +
+                'beim Anbieter finden. Es wurde nichts geändert und nichts ' +
                 'gelöscht — bitte von Hand nachsehen.'
               : `CRM zeigt „${INSTANCE_LABEL[deviation.crmStatus] ?? deviation.crmStatus}", ` +
-                `Coolify zeigt „${deviation.coolifyStatus ?? 'unbekannt'}". ` +
+                `Der Anbieter zeigt „${deviation.providerStatus ?? 'unbekannt'}". ` +
                 'Der Abgleich meldet nur; er gleicht nichts an.',
           action: {
             kind: 'company_open' as const,
@@ -97,9 +97,9 @@ export const reconciliationDeviation: TaskSource = {
 interface Deviation {
   instanceId: string;
   companyId: string;
-  kind: 'without_coolify_application' | 'statusunterschied';
+  kind: 'without_provider_application' | 'statusunterschied';
   crmStatus: string;
-  coolifyStatus: string | null;
+  providerStatus: string | null;
 }
 
 /** Liest die JSON-Spalte defensiv — sie kommt aus einem früheren Lauf. */
@@ -110,7 +110,7 @@ function asList(value: unknown): Deviation[] {
       typeof e === 'object' &&
       e !== null &&
       typeof (e as Deviation).companyId === 'string' &&
-      ((e as Deviation).kind === 'without_coolify_application' ||
+      ((e as Deviation).kind === 'without_provider_application' ||
         (e as Deviation).kind === 'statusunterschied'),
   );
 }

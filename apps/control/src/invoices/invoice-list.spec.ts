@@ -106,6 +106,12 @@ describe('Kennzahlen — offen und ueberfaellig ueberschneiden sich nicht', () =
    * Seite.
    */
   it('zaehlt eine ueberfaellige Rechnung NICHT auch als offen', async () => {
+    // FESTE UHR: Die Faelligkeitsdaten unten sind feste Tage. Gegen die echte
+    // Uhr kippte „offen" im Dezember 2026 von selbst zu „ueberfaellig".
+    jest.useFakeTimers({
+      now: new Date('2026-09-15T10:00:00.000Z'),
+      doNotFake: ['nextTick', 'setImmediate', 'setInterval', 'setTimeout', 'clearImmediate', 'clearInterval', 'clearTimeout', 'queueMicrotask', 'hrtime', 'performance'],
+    });
     const lines = [{ grossAmount: new Prisma.Decimal('480.00') }];
     const rows = [
       // offen: faellig in der Zukunft
@@ -141,7 +147,7 @@ describe('Kennzahlen — offen und ueberfaellig ueberschneiden sich nicht', () =
         overdueCount: number;
         overdueCent: number;
       }>
-    ).call(renderer, 2026);
+    ).call(renderer, 2026).finally(() => jest.useRealTimers());
 
     expect(metrics.openCount).toBe(1);
     expect(metrics.openCent).toBe(48_000);

@@ -9,10 +9,10 @@ import {
 } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import {
-  CoolifyConfigService,
+  InstanceContractService,
   instanceHost,
   type InstanceContract,
-} from '../coolify/coolify.config';
+} from './instance-contract.service';
 import { CryptoService } from '../crypto/crypto.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { METRICS_TIMEOUT_MS } from './instance.rules';
@@ -114,7 +114,7 @@ export class MetricsFetchService {
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
     private readonly config: ConfigService,
-    private readonly coolifyConfig: CoolifyConfigService,
+    private readonly instanceContract: InstanceContractService,
     @Inject(METRICS_FETCH) private readonly fetch: MetricsFetch,
   ) {}
 
@@ -142,7 +142,7 @@ export class MetricsFetchService {
     userId: string | null;
   }): Promise<FetchResult> {
     const day = today();
-    const contract = this.coolifyConfig.contract();
+    const contract = this.instanceContract.contract();
     // KEIN METRICS-PFAD DEKLARIERT = KEINE KENNZAHLEN. Der Endpunkt ist im
     // Instanz-Vertrag optional; eine Software ohne ihn wird nicht gefragt, und
     // das ist weder ein Fehlschlag noch ein Alarm: keine Zeile, kein Eintrag.
@@ -372,7 +372,7 @@ export class MetricsFetchService {
     if (instance === null) return null;
 
     const day = today();
-    const contract = this.coolifyConfig.contract();
+    const contract = this.instanceContract.contract();
     const metricsPath = contract.metricsPath;
     if (metricsPath === null) return null;
     const result = await this.questionFrom(instance, { ...contract, metricsPath });

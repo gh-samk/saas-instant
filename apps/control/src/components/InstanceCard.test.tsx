@@ -47,7 +47,7 @@ const BASIS: InstanceDetail = {
   },
   invitationOpen: false,
   configuredAt: null,
-  coolifyCreated: false,
+  providerCreated: false,
 };
 
 interface Options {
@@ -702,7 +702,7 @@ describe('Nach einem Fehlschlag steht die WAHRE Anweisung da', () => {
   };
 
   it('sagt „nichts entstanden", wenn in Coolify nichts steht', async () => {
-    arrangeFetch({ instance: { ...FAILURE, coolifyCreated: false } });
+    arrangeFetch({ instance: { ...FAILURE, providerCreated: false } });
     show();
     await screen.findByRole('button', { name: /Erstellung verwerfen/ });
     expect(screen.getByText(/dort ist bei diesem Fehlschlag nichts entstanden/)).toBeInTheDocument();
@@ -710,7 +710,7 @@ describe('Nach einem Fehlschlag steht die WAHRE Anweisung da', () => {
   });
 
   it('verlangt erst das Löschen in Coolify, wenn dort etwas steht', async () => {
-    arrangeFetch({ instance: { ...FAILURE, coolifyCreated: true } });
+    arrangeFetch({ instance: { ...FAILURE, providerCreated: true } });
     show();
     await screen.findByRole('button', { name: /Erstellung verwerfen/ });
     expect(screen.getByText(/Lösche\s+sie dort von Hand/)).toBeInTheDocument();
@@ -733,7 +733,7 @@ describe('Ausgerollt, aber noch nicht erreichbar', () => {
     createdAt: new Date(Date.now() - 4 * 60_000).toISOString(),
     status: 'provisioning',
     metrics: null,
-    coolifyCreated: true,
+    providerCreated: true,
     message:
       'Erreichbarkeit ausstehend: Das Deployment ist durchgelaufen, aber ' +
       'https://musterverein-ostend.example.com/api/health antwortet noch nicht.',
@@ -773,7 +773,7 @@ describe('Ein Endzustand behauptet keinen laufenden Vorgang', () => {
     ...BASIS,
     status: 'provisioning',
     metrics: null,
-    coolifyCreated: true,
+    providerCreated: true,
     message:
       'Fehlgeschlagen: Coolify antwortete 422 auf PATCH /applications/x: ' +
       'Validation failed. Es wurde nichts gelöscht; bitte in Coolify nachsehen.',
@@ -814,7 +814,7 @@ describe('Ein Endzustand behauptet keinen laufenden Vorgang', () => {
         ...BASIS,
         status: 'provisioning',
         metrics: null,
-        coolifyCreated: true,
+        providerCreated: true,
         createdAt: new Date(Date.now() - 20 * 60_000).toISOString(),
         message:
           'Erreichbarkeit ausstehend: Das Deployment ist durchgelaufen, aber ' +

@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { scrub } from '../backup-settings/backup-agent.client';
 import type { CoolifyConfig } from './coolify.config';
 import type {
   ApplicationCreate,
@@ -23,7 +24,7 @@ export const COOLIFY_TIMEOUT_MS = 30_000;
  * Umsetzung nicht, und ein eigenes CRM-Token existiert noch nicht. Pfade und
  * Nutzlasten sind aus dem Referenzskript `reference/provision-tenant.py`
  * übernommen; geprüft ist diese Klasse ausschliesslich gegen die Attrappe
- * (`test-support/coolify-mock.ts`), die dieselben Antwortformen liefert.
+ * (`test-support/provider-mock.ts`), die dieselben Antwortformen liefert.
  */
 export class CoolifyHttpClient implements CoolifyClient {
   private readonly logger = new Logger(CoolifyHttpClient.name);
@@ -205,7 +206,8 @@ export class CoolifyHttpClient implements CoolifyClient {
         // GEKÜRZT UND EINZEILIG: Die Meldung landet in `Instanz.meldung` und
         // damit in der Oberfläche. Ein mehrere Kilobyte langer HTML-Fehler
         // von einem Reverse-Proxy machte die Karte unlesbar.
-        const reason = summary(text);
+        // Die Anfrage trug Geheimnisse (Umgebung): Coolify könnte sie im Fehlertext zurückgeben.
+        const reason = summary(scrub(text, stringValues(body)));
         this.logger.error(
           `Coolify ${method} ${path} antwortete ${response.status}: ${reason}`,
         );
@@ -314,4 +316,12 @@ export function domainsFrom(field: unknown): string[] {
   const text = typeof field === 'string' ? field : JSON.stringify(field);
   const found = text.match(/[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+/gi);
   return found === null ? [] : [...new Set(found.map((d) => d.toLowerCase()))];
+}
+
+/** Alle Zeichenketten-Werte eines Anfrage-Rumpfs (rekursiv): die Geheimnisse, die nicht zurückgespiegelt werden dürfen. */
+export function stringValues(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(stringValues);
+  if (value !== null && typeof value === 'object') return Object.values(value).flatMap(stringValues);
+  return [];
 }

@@ -4,6 +4,9 @@ import type {
   CoolifyClient,
   CoolifyDeployment,
 } from '../coolify/coolify.types';
+import { CoolifyProvisioner } from '../coolify/coolify.provisioner';
+import type { Provisioner } from '../provisioning/provisioner';
+import { ProvisionerRegistry } from '../provisioning/provisioner-registry';
 
 /**
  * ATTRAPPE DER COOLIFY-API — nur für Prüfläufe.
@@ -25,7 +28,7 @@ import type {
 /** Der Commit, den ein Deployment der Attrappe meldet — sofern nichts anderes gesetzt ist. */
 export const MOCK_COMMIT = '0123456789abcdef0123456789abcdef01234567';
 
-export class CoolifyMock implements CoolifyClient {
+export class ProviderMock implements CoolifyClient {
   /** Was der Dienst gerade „kennt". Frei beschreibbar für den jeweiligen Fall. */
   readonly applicationsList: CoolifyApplication[] = [];
   /** Zustand je Deployment. Vorgabe: sofort fertig. */
@@ -192,4 +195,17 @@ export class CoolifyMock implements CoolifyClient {
     this.applicationsList.push(application);
     return application;
   }
+}
+
+/** Der Provisioner des Anbieters über die Attrappe — ohne echtes Warten. */
+export function mockProvisioner(mock: ProviderMock): Provisioner {
+  return new CoolifyProvisioner(mock, async () => undefined);
+}
+
+/**
+ * Eine Registry mit genau diesem Anbieter unter dem Namen der Spaltenvorgabe
+ * `Instance.provider` — so finden Dienste die Zeilen, die Prüfläufe anlegen.
+ */
+export function registryOf(provisioner: Provisioner, configured = true): ProvisionerRegistry {
+  return new ProvisionerRegistry([{ name: 'coolify', provisioner, configured }]);
 }

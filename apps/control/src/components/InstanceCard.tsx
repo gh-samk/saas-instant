@@ -628,7 +628,7 @@ function DiscardButton({
           entstanden" — auch als in Coolify die halb angelegte Anwendung
           stand. Der Server lehnte dann ab, und der Satz unter dem Knopf war
           falsch (gemeldet am 11.09.2026). */}
-      {instance.coolifyCreated && (
+      {instance.providerCreated && (
         <p className="mb-2 text-sm text-text">
           {t('components.instanceCard.text24')}{' '}
           <code className="text-sm">{instance.subdomain}</code>{t('components.instanceCard.text25')}</p>
@@ -636,7 +636,7 @@ function DiscardButton({
       <Button variant="secondary" onClick={onDiscard}>
         {t('components.instanceCard.button4')}</Button>
       <p className="mt-1.5 text-sm text-leise">
-        {instance.coolifyCreated
+        {instance.providerCreated
           ? t('components.instanceCard.text26')
           : t('components.instanceCard.text27')}
       </p>

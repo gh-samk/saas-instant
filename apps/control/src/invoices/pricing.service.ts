@@ -29,7 +29,7 @@ export const SETUP_LABEL_PREFIX = 'Einrichtung';
 export class PricingService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly coolifyConfig: PricingConfigService,
+    private readonly priceConfig: PricingConfigService,
   ) {}
 
   /**
@@ -49,7 +49,7 @@ export class PricingService {
     companyId: string,
     cutoffDate: string = today(),
   ): Promise<PriceSuggestion> {
-    const table = this.coolifyConfig.read();
+    const table = this.priceConfig.read();
     const company = await this.prisma.company.findUnique({
       where: { id: companyId },
       select: {
@@ -143,7 +143,7 @@ export class PricingService {
       // Vertrag darf eine ältere Stufe weiterführen.
       contract: {
         tierKey: company.priceTier,
-        tier: this.coolifyConfig.tier(company.priceTier),
+        tier: this.priceConfig.tier(company.priceTier),
         paymentInterval: company.paymentInterval,
       },
     };

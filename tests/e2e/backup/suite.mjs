@@ -353,7 +353,7 @@ try {
     const company = { id: created.body.id };
     const instance = await prisma.instance.create({
       data: {
-        companyId: company.id, subdomain: 'demo1', coolifyApplicationId: 'mock-demo1-uuid', status: 'active',
+        companyId: company.id, subdomain: 'demo1', providerRef: 'mock-demo1-uuid', status: 'active',
         metricsTokenEncrypted: crypto.encrypt(hex(16)), setupTokenEncrypted: crypto.encrypt(hex(16)),
       },
     });
@@ -501,7 +501,7 @@ try {
   // ---------------------------------------------------------------- (8)
   await s.step('8 Übernahme (adopt): alte Instanz gestoppt, KEIN DELETE, Instanz-Zeile zeigt demo2 + neue Coolify-Id', async () => {
     const restoreRow = await prisma.instanceRestore.findUnique({ where: { id: ctx.restoreId } });
-    assert(restoreRow?.coolifyApplicationId, 'Restore-Zeile ohne Coolify-Id');
+    assert(restoreRow?.providerRef, 'Restore-Zeile ohne Anbieter-Kennung');
     const adopt = await c.api('POST', `/api/instances/${ctx.instanceId}/restores/${ctx.restoreId}/adopt`, evidence());
     assert(adopt.status === 200 && adopt.body.status === 'adopted', `adopt: HTTP ${adopt.status} ${JSON.stringify(adopt.body).slice(0, 300)}`);
     const stops = mock.calls.filter((x) => x.method === 'POST' && x.path.endsWith('/stop'));
@@ -511,7 +511,7 @@ try {
     assert(deletes.length === 0, `DELETE gegen Coolify: ${JSON.stringify(deletes)}`);
     const inst = await prisma.instance.findUnique({ where: { id: ctx.instanceId } });
     assert(inst.subdomain === 'demo2', `Subdomain ${inst.subdomain}`);
-    assert(inst.coolifyApplicationId === restoreRow.coolifyApplicationId && inst.coolifyApplicationId !== 'mock-demo1-uuid', 'Coolify-Id nicht umgestellt');
+    assert(inst.providerRef === restoreRow.providerRef && inst.providerRef !== 'mock-demo1-uuid', 'Anbieter-Kennung nicht umgestellt');
     assert(inst.status === 'active', `Status ${inst.status}`);
     assert(mock.apps.has('mock-demo1-uuid'), 'alte Anwendung ist im Mock verschwunden');
     assert((await fingerprint('demo1')).rows === ctx.fp1.rows, 'demo1-Daten nach der Übernahme verändert (sie bleiben bestehen)');

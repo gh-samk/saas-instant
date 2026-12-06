@@ -22,14 +22,14 @@ import { join } from 'path';
  * bestimmt, nicht der Code.
  */
 describe('Der Instanz-Aufbau', () => {
-  const source = readFileSync(join(__dirname, 'instance-provisioning.service.ts'), 'utf8');
+  const source = readFileSync(join(__dirname, '..', 'instances', 'instance-provisioning.service.ts'), 'utf8');
   // Nur Code, keine Kommentare: Die Begründung darf die Wörter nennen.
   const code = source
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/(^|[^:])\/\/.*$/gm, '$1');
 
   const provisionerSource = readFileSync(
-    join(__dirname, '..', 'coolify', 'coolify.provisioner.ts'),
+    join(__dirname, 'coolify.provisioner.ts'),
     'utf8',
   );
   const provisionerCode = provisionerSource

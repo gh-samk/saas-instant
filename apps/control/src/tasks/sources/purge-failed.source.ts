@@ -57,7 +57,7 @@ export const purgeFailed: TaskSource = {
               ? `Die Instanz ${row.subdomain} sollte am ${dueAt} gelöscht werden. Die Organisation ist nicht beendet, ` +
                 'deshalb wird nichts gelöscht. Setze den Status auf „Beendet“, dann löscht der nächste Nachtlauf.'
               : `Die Instanz ${row.subdomain} sollte am ${dueAt} gelöscht werden und ist noch da. ` +
-                'Prüfe, ob das Coolify-Token das Löschrecht hat und der Sicherungs-Agent läuft; ' +
+                'Prüfe, ob das Anbieter-Token das Löschrecht hat und der Sicherungs-Agent läuft; ' +
                 'der Grund steht im Protokoll. Die Löschung wird nachts wiederholt.',
           action: {
             kind: 'company_open' as const,

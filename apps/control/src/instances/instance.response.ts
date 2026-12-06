@@ -1,6 +1,6 @@
 import type { Instance, Metric, Backup } from '.prisma/control-client';
 import { datePlusDays, dateStringFromDate, today } from '@saas-instant/shared';
-import { CONTRACT_PRESET, instanceHost } from '../coolify/coolify.config';
+import { CONTRACT_PRESET, instanceHost } from './instance-contract.service';
 import {
   BACKUP_MISSING_AFTER_DAYS,
   COMPARISON_DAYS,
@@ -64,7 +64,7 @@ export function toInstanceDetail(
       instance.setupCompletedAt === null
         ? null
         : dateStringFromDate(instance.setupCompletedAt),
-    coolifyCreated: instance.coolifyApplicationId !== null,
+    providerCreated: instance.providerRef !== null,
   };
 }
 

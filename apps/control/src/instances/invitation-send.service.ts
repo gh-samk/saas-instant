@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { today } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import type { InquirySource } from '../common/inquiry-source';
-import { CoolifyConfigService, instanceHost } from '../coolify/coolify.config';
+import { InstanceContractService, instanceHost } from './instance-contract.service';
 import { CryptoService } from '../crypto/crypto.service';
 import { SETUP_SUBJECT, MailService } from '../mail/mail.service';
 import { CompanyNotFoundError } from '../companies/company.errors';
@@ -58,7 +58,7 @@ export class InvitationSendService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
-    private readonly coolifyConfig: CoolifyConfigService,
+    private readonly instanceContract: InstanceContractService,
     private readonly mail: MailService,
   ) {}
 
@@ -85,7 +85,7 @@ export class InvitationSendService {
     const instance = company.instance;
     if (instance === null) return { sent: false, email: target, reason: 'no_link' };
 
-    const contract = this.coolifyConfig.contract();
+    const contract = this.instanceContract.contract();
     const status = instance.status as InstanceStatus;
     const link = invitationLinkFrom(
       status,

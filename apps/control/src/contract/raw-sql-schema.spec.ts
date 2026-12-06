@@ -44,7 +44,7 @@ export function schemaCatalog(source: string): Catalog {
   return { tables };
 }
 
-/** Tabellen und Spalten aus allen Migrationen (CREATE TABLE, ADD COLUMN, RENAME). */
+/** Tabellen und Spalten aus allen Migrationen (CREATE TABLE, ADD COLUMN, RENAME COLUMN, DROP COLUMN). */
 export function migrationCatalog(sql: string): Catalog {
   const tables = new Map<string, Set<string>>();
   for (const m of sql.matchAll(/CREATE TABLE "(\w+)" \(([\s\S]*?)\n\);/g)) {
@@ -57,6 +57,13 @@ export function migrationCatalog(sql: string): Catalog {
   }
   for (const m of sql.matchAll(/ALTER TABLE "(\w+)"\s+ADD COLUMN\s+"(\w+)"/g)) {
     tables.get(m[1]!)?.add(m[2]!);
+  }
+  for (const m of sql.matchAll(/ALTER TABLE "(\w+)"\s+RENAME COLUMN\s+"(\w+)"\s+TO\s+"(\w+)"/g)) {
+    tables.get(m[1]!)?.delete(m[2]!);
+    tables.get(m[1]!)?.add(m[3]!);
+  }
+  for (const m of sql.matchAll(/ALTER TABLE "(\w+)"\s+DROP COLUMN\s+"(\w+)"/g)) {
+    tables.get(m[1]!)?.delete(m[2]!);
   }
   return { tables };
 }

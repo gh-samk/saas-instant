@@ -145,9 +145,9 @@ export function ReconciliationCard({
                 {/* Der einzige angebotene Weg führt aus der Anwendung hinaus
                     und ist rein lesend. Nur echte https-Adressen werden
                     verlinkt: der Wert stammt aus einer JSON-Spalte. */}
-                {a.coolifyUrl?.startsWith('https://') && (
+                {a.providerUrl?.startsWith('https://') && (
                   <a
-                    href={a.coolifyUrl}
+                    href={a.providerUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="mt-1 inline-flex items-center gap-1 text-sm text-primaer underline underline-offset-2 hover:text-primaer-hover"

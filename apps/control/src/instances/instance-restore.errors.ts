@@ -82,7 +82,7 @@ export class BackupPlanIncompleteError extends BusinessError {
   constructor() {
     super(
       'backup_plan_incomplete',
-      'Der Compose-Projektname der Instanz lässt sich nicht bestimmen (Coolify-Anwendung nicht hinterlegt?).',
+      'Der Compose-Projektname der Instanz lässt sich nicht bestimmen (Anwendung beim Anbieter nicht hinterlegt?).',
       HttpStatus.CONFLICT,
     );
   }

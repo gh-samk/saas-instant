@@ -12,7 +12,7 @@ import { InvoiceSendService } from './send.service';
  * und kein Änderungsbefehl für eine Rechnung — nicht im UI, nicht in der API,
  * nicht in einem Service."
  *
- * Dieselbe Bauweise wie `coolify/no-delete-path.spec.ts`, aus demselben
+ * Dieselbe Bauweise wie `mock/no-delete-path.spec.ts`, aus demselben
  * Grund: Eine solche Zusage ist nur so viel wert wie ihre Prüfbarkeit. Der
  * Test geht deshalb über den QUELLBAUM und nicht über eine Erinnerung.
  *

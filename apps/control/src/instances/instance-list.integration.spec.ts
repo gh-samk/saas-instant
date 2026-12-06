@@ -2,10 +2,8 @@ import { randomUUID } from 'crypto';
 import { datePlusDays, today, toDate } from '@saas-instant/shared';
 import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../audit/audit.service';
-import { CoolifyConfigService } from '../coolify/coolify.config';
+import { InstanceContractService } from './instance-contract.service';
 import { CryptoService } from '../crypto/crypto.service';
-import { CoolifyProvisioner } from '../coolify/coolify.provisioner';
-import { CoolifyMock } from '../test-support/coolify-mock';
 import {
   createCompany,
   newPrefix,
@@ -15,6 +13,7 @@ import {
 } from '../test-support/company-provisioning';
 import { InstanceProvisioningService } from './instance-provisioning.service';
 import { InstanceService } from './instance.service';
+import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
 
 /**
  * Die Übersicht „Instanzen" (gewünscht am 12.09.2026).
@@ -31,22 +30,22 @@ function build(): InstanceService {
   const crypto = new CryptoService({
     get: () => 'test-schluessel-mindestens-32-zeichen-lang-x',
   } as never);
-  const coolifyConfig = new CoolifyConfigService(
+  const instanceContract = new InstanceContractService(
     new ConfigService({
-      COOLIFY_TOKEN: 'attrappe-token-mindestens-32-zeichen-lang',
       CONTROL_INSTANCE_BASE_DOMAIN: 'example.com',
     }),
   );
-  const coolify = new CoolifyMock();
+  const mock = new ProviderMock();
   const provisioning = new InstanceProvisioningService(
     prisma,
     audit,
-    coolifyConfig,
-    new CoolifyProvisioner(coolify, async () => undefined),
+    instanceContract,
+    registryOf(mockProvisioner(mock)),
     async () => undefined,
     async () => true,
+    crypto,
   );
-  return new InstanceService(prisma, audit, crypto, coolifyConfig, provisioning, new CoolifyProvisioner(coolify, async () => undefined));
+  return new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)));
 }
 
 afterAll(async () => {

@@ -1,15 +1,15 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { datePlusDays, dateStringFromDate, today, toDate } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import type { InquirySource } from '../common/inquiry-source';
-import { CoolifyConfigService, instanceHost } from '../coolify/coolify.config';
+import { InstanceContractService, instanceHost } from './instance-contract.service';
 import {
   normalizeSubdomain,
   subdomainError,
   subdomainSuggestion,
-} from '../coolify/subdomain';
-import { PROVISIONER, type Provisioner } from '../provisioning/provisioner';
+} from './subdomain';
+import { ProvisionerRegistry } from '../provisioning/provisioner-registry';
 import { CryptoService } from '../crypto/crypto.service';
 import { CompanyNotFoundError } from '../companies/company.errors';
 import { writeSystemNote } from '../notes/system-note';
@@ -68,17 +68,17 @@ export class InstanceService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
-    private readonly coolifyConfig: CoolifyConfigService,
+    private readonly instanceContract: InstanceContractService,
     private readonly provisioning: InstanceProvisioningService,
-    @Inject(PROVISIONER) private readonly provisioner: Provisioner,
+    private readonly provisioners: ProvisionerRegistry,
   ) {}
 
   private hostFor(subdomain: string): string {
-    return instanceHost(this.coolifyConfig.contract(), subdomain);
+    return instanceHost(this.instanceContract.contract(), subdomain);
   }
 
   private applicationName(subdomain: string): string {
-    return `${this.coolifyConfig.contract().instancePrefix}-${subdomain}`;
+    return `${this.instanceContract.contract().instancePrefix}-${subdomain}`;
   }
 
   /** Die Instanz einer Organisation — oder `null`, wenn es keine gibt. */
@@ -95,7 +95,7 @@ export class InstanceService {
       instance,
       instance.metrics,
       instance.backups,
-      this.coolifyConfig.contract().baseDomain,
+      this.instanceContract.contract().baseDomain,
       instance.setupTokenEncrypted !== null,
     );
   }
@@ -152,11 +152,11 @@ export class InstanceService {
         status,
         values,
         instance.subdomain,
-        this.coolifyConfig.contract().baseDomain,
+        this.instanceContract.contract().baseDomain,
         this.setupToken(instance.setupTokenEncrypted, instance.subdomain),
         instance.setupCompletedAt !== null,
-        this.coolifyConfig.contract().setupPath,
-        this.coolifyConfig.contract().subdomainPattern,
+        this.instanceContract.contract().setupPath,
+        this.instanceContract.contract().subdomainPattern,
       ),
     };
   }
@@ -216,7 +216,9 @@ export class InstanceService {
 
     const fqdn = this.hostFor(subdomain);
     try {
-      const applications = await this.provisioner.status();
+      const applications = await this.provisioners
+        .get(this.provisioners.defaultName())
+        .status();
       return applications.some(
         (a) => a.domains.includes(fqdn) || a.name === this.applicationName(subdomain),
       )
@@ -257,8 +259,10 @@ export class InstanceService {
    * die bestehende Prüfung, und zwar mit dem richtigen Grund.
    */
   private checkSendData(): void {
-    const coolifyConfig = this.coolifyConfig.read();
-    if (coolifyConfig !== null && coolifyConfig.instanceSmtp === null) {
+    if (
+      this.provisioners.isConfigured(this.provisioners.defaultName()) &&
+      this.instanceContract.instanceSmtp() === null
+    ) {
       throw new InstanceSendMissingError();
     }
   }
@@ -378,8 +382,9 @@ export class InstanceService {
       data: {
         companyId,
         subdomain,
+        provider: this.provisioners.defaultName(),
         status: 'provisioning',
-        message: 'Anwendung wird in Coolify angelegt …',
+        message: 'Anwendung wird beim Anbieter angelegt …',
         // Beide Geheimnisse liegen AB SOFORT nur verschlüsselt vor (AES-256-GCM
         // über den bestehenden KryptoService). Der Klartext existiert nur in
         // diesen Variablen, geht an Coolify und ist danach weg.
@@ -405,13 +410,13 @@ export class InstanceService {
     // Ab hier läuft es im Hintergrund weiter. Der Fehlerfall landet als
     // `meldung` an der Instanz — kein stiller Halbzustand (E3-12).
     void this.provisioning
-      .executeFrom(instance.id, subdomain, { metricsToken, setupToken })
+      .executeFrom(instance.id, subdomain, { metricsToken, setupToken }, instance.provider)
       .catch((exception: unknown) => {
         const text = exception instanceof Error ? exception.message : String(exception);
         this.logger.error(`Aufbau von ${subdomain} abgebrochen: ${text}`);
       });
 
-    return toInstanceDetail(instance, [], [], this.coolifyConfig.contract().baseDomain, true);
+    return toInstanceDetail(instance, [], [], this.instanceContract.contract().baseDomain, true);
   }
 
   /**
@@ -490,7 +495,7 @@ export class InstanceService {
    *
    * WARUM DAS KEINE DRITTE SCHREIBOPERATION IST (R1): Diese Handlung fasst
    * Coolify NICHT AN. Sie ist überhaupt nur erlaubt, wenn dort GAR NICHTS
-   * entstanden ist — kein `coolifyApplicationId`. Was verworfen wird, ist eine
+   * entstanden ist — kein `providerRef`. Was verworfen wird, ist eine
    * Zeile über einen Vorgang, der nie stattgefunden hat.
    *
    * WARUM SIE TROTZDEM LÖSCHT UND NICHT NUR EINEN STATUS SETZT: `Instanz`
@@ -503,7 +508,7 @@ export class InstanceService {
    * 1. Status ist `wird_erstellt` — eine laufende oder archivierte Instanz
    *    wird hier niemals angefasst.
    * 2. In Coolify existiert nichts — entweder nie angelegt
-   *    (`coolifyApplicationId === null`) oder dort nachweislich von Hand
+   *    (`providerRef === null`) oder dort nachweislich von Hand
    *    entfernt (Coolify antwortet 404). Ein Ausfall zählt NICHT als entfernt.
    * 3. Es hängen keine Kennzahlen daran.
    * 4. Es hängen keine Sicherungen daran.
@@ -520,7 +525,8 @@ export class InstanceService {
         subdomain: true,
         status: true,
         message: true,
-        coolifyApplicationId: true,
+        provider: true,
+        providerRef: true,
         _count: { select: { metrics: true, backups: true } },
       },
     });
@@ -536,7 +542,7 @@ export class InstanceService {
     // STEHT IN COOLIFY NOCH ETWAS? — gelesen, nicht vermutet
     // =================================================================
     //
-    // Hier stand nur `coolifyApplicationId !== null` → ablehnen. Die Meldung
+    // Hier stand nur `providerRef !== null` → ablehnen. Die Meldung
     // verlangte „dort von Hand aufräumen" — und danach ging es TROTZDEM nicht
     // weiter: Die Kennung blieb in der Zeile stehen, auch wenn die Anwendung
     // in Coolify längst gelöscht war. Die Anweisung führte in eine zweite
@@ -550,22 +556,22 @@ export class InstanceService {
     // Ablehnung — sonst würde ein nicht erreichbares Coolify zur Freigabe,
     // und die Zeile verschwände neben einer laufenden Anwendung.
     let fromHandRemoved = false;
-    if (instance.coolifyApplicationId !== null) {
+    if (instance.providerRef !== null) {
       let present: boolean;
       try {
         present =
-          (await this.provisioner.status(instance.coolifyApplicationId)) !== null;
+          (await this.provisioners.get(instance.provider).status(instance.providerRef)) !== null;
       } catch {
         throw new DiscardNotPossibleError(
-          'Coolify ist gerade nicht erreichbar. Ob die Anwendung ' +
+          'Der Anbieter ist gerade nicht erreichbar. Ob die Anwendung ' +
             `${this.applicationName(instance.subdomain)} dort noch steht, lässt sich deshalb ` +
             'nicht prüfen — bitte später noch einmal versuchen.',
         );
       }
       if (present) {
         throw new DiscardNotPossibleError(
-          `In Coolify steht noch die Anwendung ${this.applicationName(instance.subdomain)} ` +
-            `(${instance.coolifyApplicationId}). Lösche sie dort von Hand — danach ` +
+          `Beim Anbieter steht noch die Anwendung ${this.applicationName(instance.subdomain)} ` +
+            `(${instance.providerRef}). Lösche sie dort von Hand — danach ` +
             'lässt sich die Erstellung hier verwerfen. Dieses System fasst sie ' +
             'selbst nicht an.',
         );
@@ -590,7 +596,7 @@ export class InstanceService {
         subdomain: instance.subdomain,
         status: instance.status,
         message: instance.message,
-        coolifyApplicationId: instance.coolifyApplicationId,
+        providerRef: instance.providerRef,
         fromHandRemoved,
       },
       ip: source?.ip ?? null,
@@ -601,11 +607,11 @@ export class InstanceService {
       companyId,
       fromHandRemoved
         ? `Die Erstellung der Instanz ${instance.subdomain} wurde verworfen. Die ` +
-            'halb angelegte Anwendung war in Coolify bereits von Hand entfernt; ' +
+            'halb angelegte Anwendung war beim Anbieter bereits von Hand entfernt; ' +
             'dieses System hat dort nichts angefasst. Eine neue Instanz lässt ' +
             'sich jetzt wieder anlegen.'
-        : `Die Erstellung der Instanz ${instance.subdomain} wurde verworfen. In ` +
-            'Coolify war nichts entstanden, dort wurde nichts angefasst. Eine ' +
+        : `Die Erstellung der Instanz ${instance.subdomain} wurde verworfen. ` +
+            'Beim Anbieter war nichts entstanden, dort wurde nichts angefasst. Eine ' +
             'neue Instanz lässt sich jetzt wieder anlegen.',
     );
 
@@ -619,7 +625,7 @@ export class InstanceService {
         // DIESELBE Kennung, die eben geprüft wurde — nicht mehr pauschal
         // `null`. Hat der Hintergrundaufbau inzwischen eine andere
         // eingetragen, trifft die Bedingung nicht, und es passiert nichts.
-        coolifyApplicationId: instance.coolifyApplicationId,
+        providerRef: instance.providerRef,
       },
     });
     if (result.count !== 1) {
@@ -654,13 +660,13 @@ export class InstanceService {
         subdomain: true,
         status: true,
         message: true,
-        coolifyApplicationId: true,
+        providerRef: true,
       },
     });
     if (instance === null) throw new InstanceNotFoundError();
     if (
       instance.status !== 'provisioning' ||
-      instance.coolifyApplicationId === null ||
+      instance.providerRef === null ||
       !(instance.message ?? '').startsWith(REACHABILITY_PENDING)
     ) {
       throw new ReachabilityNotCheckableError();

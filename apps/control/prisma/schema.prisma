@@ -523,8 +523,13 @@ model Instance {
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
 
   subdomain             String  @unique
-  coolifyApplicationId  String?
-  coolifyDatabaseId     String?
+  /// Anbieter, bei dem die Instanz läuft (Name im `ProvisionerRegistry`).
+  provider              String  @default("coolify")
+  /// Kennung der Instanz beim Anbieter; `null`, solange dort nichts entstand.
+  providerRef           String?
+  /// Vollständige Umgebung der Instanz (JSON, AES-256-GCM mit `CONTROL_CONFIG_KEY`).
+  /// Enthält alle Geheimnisse der Instanz; nie in API-Antworten oder Logs.
+  environmentEncrypted  String?
   // Lesetoken für die Kennzahlen-Schnittstelle der Instanz, AES-256-GCM
   // verschlüsselt. Es gibt keinen Codepfad, der damit eine Instanz löscht.
   metricsTokenEncrypted String?
@@ -660,7 +665,7 @@ model InstancePreview {
   @@index([companyId, subdomain])
 }
 
-/// Ergebnis eines taeglichen Abgleichs zwischen Coolify und dem CRM-Register.
+/// Ergebnis eines taeglichen Abgleichs zwischen Anbieter und dem CRM-Register.
 ///
 /// Der Abgleich MELDET, er korrigiert nicht (E3-16). Gespeichert wird er nur,
 /// weil er extern nachfragen muss und das nicht bei jedem Dashboard-Aufruf
@@ -671,13 +676,13 @@ model InstancePreview {
 model ReconciliationRun {
   id                   String   @id @default(uuid())
   executedAt           DateTime @default(now())
-  /// `[{ subdomain, coolifyUrl, erkanntAm }]` — Anwendungen in Coolify ohne
+  /// `[{ subdomain, providerUrl, erkanntAm }]` — Anwendungen beim Anbieter ohne
   /// passenden CRM-Eintrag.
   orphanedApplications Json
-  /// `[{ instanceId, companyId, art, crmStatus, coolifyStatus }]` —
+  /// `[{ instanceId, companyId, art, crmStatus, providerStatus }]` —
   /// organisationsgebundene Abweichungen, die zu Aufgaben werden.
   deviations           Json
-  /// false = der Lauf selbst ist gescheitert (Coolify nicht erreichbar).
+  /// false = der Lauf selbst ist gescheitert (Anbieter nicht erreichbar).
   /// Dann sind beide Listen leer und `message` nennt den Grund — ein leeres
   /// Ergebnis darf nicht als „kein Befund" gelesen werden.
   successful           Boolean  @default(true)
@@ -1408,7 +1413,8 @@ model InstanceRestore {
   backupId             String
   backup               Backup    @relation(fields: [backupId], references: [id], onDelete: Restrict)
   newSubdomain         String    @unique
-  coolifyApplicationId String?
+  providerRef          String?
+  environmentEncrypted String?
   /// provisioning | restoring | ready | failed | adopted
   status               String
   message              String?

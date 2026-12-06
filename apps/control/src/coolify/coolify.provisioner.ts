@@ -6,6 +6,7 @@ import {
   type ProvisionHooks,
   type ProvisionRequest,
   type ProvisionResult,
+  type ProvisionStatus,
   type Wait,
 } from '../provisioning/provisioner';
 import type { CoolifyApplication, CoolifyClient } from './coolify.types';
@@ -95,8 +96,21 @@ export class CoolifyProvisioner implements Provisioner {
   }
 }
 
+/**
+ * Coolify-Zustand -> neutraler Zustand. `degraded` zählt als „läuft" (der
+ * Abgleich las es bisher so); alles Übrige bleibt `unknown` und gilt dem
+ * Abgleich als „läuft nicht".
+ */
+export function toProvisionStatus(raw: string): ProvisionStatus {
+  const value = raw.toLowerCase();
+  if (value.startsWith('running') || value.startsWith('degraded')) return 'running';
+  if (value.startsWith('exited') || value.startsWith('stopped')) return 'stopped';
+  if (value.startsWith('error') || value.startsWith('failed')) return 'failed';
+  return 'unknown';
+}
+
 function toInstance(a: CoolifyApplication): ProvisionedInstance {
-  return { ref: a.uuid, name: a.name, domains: a.domains, status: a.status };
+  return { ref: a.uuid, name: a.name, domains: a.domains, status: toProvisionStatus(a.status) };
 }
 
 /** Rollt aus und wartet auf das Ende; wirft bei Scheitern. */

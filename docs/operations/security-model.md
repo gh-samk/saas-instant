@@ -280,6 +280,16 @@ bei falschem Schlüssel oder manipuliertem Wert einen Fehler, es gibt kein still
 sind diese Werte unlesbar**, TOTP muss neu eingerichtet werden, Instanz-Tokens müssen
 neu gesetzt werden.
 
+**Umgebung der Instanzen (`Instance.environmentEncrypted`):** Beim Anlegen einer Instanz
+wird ihre gesamte Umgebung (Datenbankpasswort, `JWT_SECRET`, `SESSION_SECRET`,
+`CONFIG_KEY`, SMTP-Zugang, Tokens) als JSON mit demselben AES-256-GCM-Schlüssel aus
+`CONTROL_CONFIG_KEY` abgelegt, **nicht** mit dem Tresor-Schlüssel: Das Anlegen läuft
+automatisch und ohne entsperrten Tresor. Der Wert steht nie in einer API-Antwort, einem
+Log oder dem Audit-Log. **`CONTROL_CONFIG_KEY` muss getrennt vom Datenbank-Backup gesichert
+werden** (anderer Ort, anderer Zugriffskreis): Liegt er neben dem Dump, schützt die
+Verschlüsselung nichts; geht er verloren, sind die Umgebungen der Instanzen unwiederbringlich
+unlesbar, und die Instanzen lassen sich aus der Verwaltung nicht mehr nachbauen.
+
 **Was darüber hinaus Aufgabe des Betreibers bleibt:** Die Verschlüsselung schützt
 Datenbank, Dumps und Sicherungen, nicht einen entsperrten, laufenden Server gegen
 Root-Zugriff (der Schlüssel liegt dann im Arbeitsspeicher), und Mails sowie der

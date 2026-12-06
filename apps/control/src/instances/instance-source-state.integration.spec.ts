@@ -1,9 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../audit/audit.service';
-import { CoolifyConfigService } from '../coolify/coolify.config';
+import { InstanceContractService } from './instance-contract.service';
 import { CryptoService } from '../crypto/crypto.service';
-import { CoolifyProvisioner } from '../coolify/coolify.provisioner';
-import { MOCK_COMMIT, CoolifyMock } from '../test-support/coolify-mock';
 import {
   createCompany,
   newPrefix,
@@ -14,6 +12,7 @@ import {
 } from '../test-support/company-provisioning';
 import { InstanceProvisioningService } from './instance-provisioning.service';
 import { InstanceService } from './instance.service';
+import { MOCK_COMMIT, ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
 
 /**
  * Die Versionsangabe einer NEU ANGELEGTEN Instanz (12.09.2026).
@@ -35,9 +34,8 @@ const audit = new AuditService(prisma);
 const crypto = new CryptoService({
   get: () => 'test-schluessel-mindestens-32-zeichen-lang-x',
 } as never);
-const coolifyConfig = new CoolifyConfigService(
+const instanceContract = new InstanceContractService(
   new ConfigService({
-    COOLIFY_TOKEN: 'attrappe-token-mindestens-32-zeichen-lang',
     CONTROL_INSTANCE_BASE_DOMAIN: 'example.com',
     CONTROL_INSTANCE_SMTP_HOST: 'mail.example.com',
     CONTROL_INSTANCE_SMTP_USER: 'noreply@example.com',
@@ -47,17 +45,18 @@ const coolifyConfig = new CoolifyConfigService(
 );
 
 async function createWith(subdomain: string, commit: string | null) {
-  const coolify = new CoolifyMock();
-  coolify.commit = commit;
+  const mock = new ProviderMock();
+  mock.commit = commit;
   const provisioning = new InstanceProvisioningService(
     prisma,
     audit,
-    coolifyConfig,
-    new CoolifyProvisioner(coolify, async () => undefined),
+    instanceContract,
+    registryOf(mockProvisioner(mock)),
     async () => undefined,
     async () => true,
+    crypto,
   );
-  const service = new InstanceService(prisma, audit, crypto, coolifyConfig, provisioning, new CoolifyProvisioner(coolify, async () => undefined));
+  const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)));
   const company = await createCompany(PREFIX);
   await service.createPreview(company.id, subdomain, ACTOR, SOURCE);
   await service.create(company.id, subdomain, ACTOR, SOURCE);
@@ -69,7 +68,7 @@ async function createWith(subdomain: string, commit: string | null) {
     return i.status === 'active' || i.message?.startsWith('Fehlgeschlagen') === true;
   }, 'der Aufbau ist durch');
   const instance = await end();
-  return { coolify, instance, environment: coolify.environment.get(instance.coolifyApplicationId!) ?? {} };
+  return { mock, instance, environment: mock.environment.get(instance.providerRef!) ?? {} };
 }
 
 beforeAll(async () => {
@@ -83,16 +82,16 @@ afterAll(async () => {
 
 describe('SOURCE_COMMIT einer neu angelegten Instanz', () => {
   it('ist der Commit des ersten Ausrollens — gesetzt VOR dem zweiten', async () => {
-    const { coolify, instance, environment } = await createWith('quellstand-mit', MOCK_COMMIT);
+    const { mock, instance, environment } = await createWith('quellstand-mit', MOCK_COMMIT);
 
     expect(instance.status).toBe('active');
     expect(environment['SOURCE_COMMIT']).toBe(MOCK_COMMIT);
 
     // Erst ausrollen (Coolify klont und nennt den Commit), dann setzen, dann
     // das zweite Ausrollen — nur das startet die Container mit dem Wert.
-    const first = coolify.calls.indexOf('startDeploy');
-    const set = coolify.calls.lastIndexOf('setEnvironmentVariable');
-    const second = coolify.calls.lastIndexOf('startDeploy');
+    const first = mock.calls.indexOf('startDeploy');
+    const set = mock.calls.lastIndexOf('setEnvironmentVariable');
+    const second = mock.calls.lastIndexOf('startDeploy');
     expect(first).toBeLessThan(set);
     expect(set).toBeLessThan(second);
   });

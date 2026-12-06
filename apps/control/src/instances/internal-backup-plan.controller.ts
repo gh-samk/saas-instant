@@ -17,7 +17,7 @@ export class InternalBackupPlanController {
   constructor(private readonly plan: BackupPlanService) {}
 
   @AllowWhileLocked(
-    'Liest nur Instance.subdomain und Instance.coolifyApplicationId sowie das ' +
+    'Liest nur Instance.subdomain und Instance.providerRef sowie das ' +
       'Manifest; beides ist unverschlüsselt. Ohne diese Route sicherte der Agent ' +
       'nach einem Neustart nichts, bis jemand entsperrt.',
   )

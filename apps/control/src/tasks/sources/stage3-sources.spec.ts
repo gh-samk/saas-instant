@@ -235,7 +235,7 @@ describe('reconciliation_deviation', () => {
               companyId: 'o1',
               kind: 'statusunterschied',
               crmStatus: 'active',
-              coolifyStatus: 'exited',
+              providerStatus: 'exited',
             },
           ]),
         ),
@@ -245,7 +245,7 @@ describe('reconciliation_deviation', () => {
 
     const { tasks } = await reconciliationDeviation.collect(contextWith(prisma));
 
-    expect(tasks[0].title).toBe('Status weicht von Coolify ab');
+    expect(tasks[0].title).toBe('Status weicht vom Anbieter ab');
     expect(tasks[0].reason).toContain('gleicht nichts an');
     expect(tasks[0].action.target).toBe('/companies/o1');
   });
@@ -258,9 +258,9 @@ describe('reconciliation_deviation', () => {
             {
               instanceId: 'i1',
               companyId: 'o1',
-              kind: 'without_coolify_application',
+              kind: 'without_provider_application',
               crmStatus: 'active',
-              coolifyStatus: null,
+              providerStatus: null,
             },
           ]),
         ),
@@ -269,7 +269,7 @@ describe('reconciliation_deviation', () => {
     };
 
     const { tasks } = await reconciliationDeviation.collect(contextWith(prisma));
-    expect(tasks[0].title).toBe('Instanz in Coolify nicht auffindbar');
+    expect(tasks[0].title).toBe('Instanz beim Anbieter nicht auffindbar');
     expect(tasks[0].reason).toContain('nichts gelöscht');
   });
 

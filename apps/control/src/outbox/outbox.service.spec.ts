@@ -1,5 +1,6 @@
 import type { ConfigService } from '@nestjs/config';
-import type { CoolifyConfigService } from '../coolify/coolify.config';
+import type { InstanceContractService } from '../instances/instance-contract.service';
+import type { ProvisionerRegistry } from '../provisioning/provisioner-registry';
 import type { ErrorClass, MailService } from '../mail/mail.service';
 import {
   OutboxService,
@@ -7,6 +8,17 @@ import {
   type ProbeTransport,
 } from './outbox.service';
 import type { OutboxRole } from './outbox.types';
+
+/** Der Instanz-Teil: ob ein Anbieter eingerichtet ist; Versanddaten für Instanzen fehlen immer. */
+function instancePart({ configured }: { configured: boolean }) {
+  return {
+    config: { instanceSmtp: () => null } as unknown as InstanceContractService,
+    registry: {
+      defaultName: () => 'anbieter',
+      isConfigured: () => configured,
+    } as unknown as ProvisionerRegistry,
+  };
+}
 
 /**
  * NUR DIE ÜBERGEBENEN WERTE — kein `ConfigService`. Der liest zuerst
@@ -56,8 +68,8 @@ function build(environment: Record<string, string> = {}) {
       lastError: send.error,
     }),
   } as unknown as MailService;
-  const config = { read: () => null } as unknown as CoolifyConfigService;
-  const service = new CheckableOutbox(environmentFrom(environment), mail, config);
+  const { config, registry } = instancePart({ configured: false });
+  const service = new CheckableOutbox(environmentFrom(environment), mail, config, registry);
   return { service, send };
 }
 
@@ -230,24 +242,24 @@ describe('nextState', () => {
 });
 
 describe('Postausgang — echter Aufbau ohne Netz', () => {
-  it('hat nichts zu prüfen, wenn weder SMTP_HOST noch Coolify eingerichtet sind', async () => {
+  it('hat nichts zu prüfen, wenn weder SMTP_HOST noch ein Anbieter eingerichtet sind', async () => {
     const mail = {
       sendState: () => ({ configured: false, tlsEnforced: true, lastError: null }),
     } as unknown as MailService;
-    const config = { read: () => null } as unknown as CoolifyConfigService;
-    const service = new OutboxService(environmentFrom({}), mail, config);
+    const { config, registry } = instancePart({ configured: false });
+    const service = new OutboxService(environmentFrom({}), mail, config, registry);
 
     const situation = await service.checkAll();
 
     expect(situation.map((l) => l.state)).toEqual(['ungeprueft', 'ungeprueft']);
   });
 
-  it('meldet „nicht eingerichtet", wenn Coolify läuft, der Instanz-Postausgang aber fehlt', async () => {
+  it('meldet „nicht eingerichtet", wenn der Anbieter eingerichtet ist, der Instanz-Postausgang aber fehlt', async () => {
     const mail = {
       sendState: () => ({ configured: false, tlsEnforced: true, lastError: null }),
     } as unknown as MailService;
-    const config = { read: () => ({ instanceSmtp: null }) } as unknown as CoolifyConfigService;
-    const service = new OutboxService(environmentFrom({}), mail, config);
+    const { config, registry } = instancePart({ configured: true });
+    const service = new OutboxService(environmentFrom({}), mail, config, registry);
 
     await service.checkAll();
 

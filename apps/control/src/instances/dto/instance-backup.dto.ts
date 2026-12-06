@@ -1,5 +1,5 @@
 import { IsNotEmpty, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
-import { SUBDOMAIN_MAX } from '../../coolify/subdomain';
+import { SUBDOMAIN_MAX } from '../subdomain';
 import { SecondFactorEvidenceDto } from '../../backup-settings/dto/backup-settings.dto';
 
 /** POST /api/instances/:id/restores. */

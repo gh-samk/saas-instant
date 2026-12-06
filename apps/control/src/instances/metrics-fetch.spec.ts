@@ -1,5 +1,5 @@
 import { today } from '@saas-instant/shared';
-import { CONTRACT_PRESET } from '../coolify/coolify.config';
+import { CONTRACT_PRESET } from './instance-contract.service';
 import {
   APP_VERSION_PATTERN,
   INT4_MAX,
@@ -59,7 +59,7 @@ function build(
     }),
   };
   const config = { get: (_k: string, d?: string) => d };
-  const coolifyConfig = {
+  const instanceContract = {
     contract: () => ({ ...CONTRACT_PRESET, baseDomain: 'example.com', ...contract }),
   };
   const service = new MetricsFetchService(
@@ -67,7 +67,7 @@ function build(
     audit as never,
     crypto as never,
     config as never,
-    coolifyConfig as never,
+    instanceContract as never,
     fetch,
   );
   return { service, upserts, instanceUpdates, auditRows, prisma };
@@ -406,7 +406,7 @@ describe('Ein Schreibfehler beendet den Lauf nicht ([K5])', () => {
     const audit = { log: jest.fn().mockResolvedValue(undefined) };
     const crypto = { decrypt: () => TOKEN_PLAIN };
     const config = { get: (_k: string, d?: string) => d };
-    const coolifyConfig = {
+    const instanceContract = {
     contract: () => ({ ...CONTRACT_PRESET, baseDomain: 'example.com' }),
   };
     const service = new MetricsFetchService(
@@ -414,7 +414,7 @@ describe('Ein Schreibfehler beendet den Lauf nicht ([K5])', () => {
       audit as never,
       crypto as never,
       config as never,
-      coolifyConfig as never,
+      instanceContract as never,
       fetch,
     );
     return { service, written };

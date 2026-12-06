@@ -8,11 +8,11 @@ import type { AgentInstance } from '../backup-settings/backup-agent.types';
  */
 export function agentInstanceFor(
   manifest: BackupManifest,
-  instance: { subdomain: string; coolifyApplicationId: string | null },
+  instance: { subdomain: string; providerRef: string | null },
 ): AgentInstance | null {
   const composeProject = composeProjectFor(manifest.composeProjectPattern, {
     subdomain: instance.subdomain,
-    applicationId: instance.coolifyApplicationId,
+    applicationId: instance.providerRef,
   });
   if (composeProject === null) return null;
   return {

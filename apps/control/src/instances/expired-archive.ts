@@ -23,6 +23,6 @@ export function expiredArchive(day: string = today()): Prisma.InstanceWhereInput
  * Fällig UND Coolify-Anwendung schon gelöscht: erst dann darf der Agent den Speicher leeren
  * (Reihenfolge der Löschung). Grundlage von `purge` im Sicherungsplan und der Bestätigung.
  */
-export function expiredArchiveCoolifyGone(day: string = today()): Prisma.InstanceWhereInput {
-  return { ...expiredArchive(day), coolifyApplicationId: null };
+export function expiredArchiveProviderGone(day: string = today()): Prisma.InstanceWhereInput {
+  return { ...expiredArchive(day), providerRef: null };
 }

@@ -358,7 +358,7 @@ describe('Dashboard — Aufgabenliste', () => {
       orphanedApplications: [
         {
           subdomain: 'alt-projekt',
-          coolifyUrl: 'https://coolify.example.com/anwendung/abc',
+          providerUrl: 'https://anbieter.example.com/anwendung/abc',
           detectedAt: '2026-08-25',
         },
       ],
@@ -444,7 +444,7 @@ describe('Dashboard — Aufgabenliste', () => {
     const called = setFetchReady({
       ...TASKS,
       orphanedApplications: [
-        { subdomain: 'alt-projekt', coolifyUrl: null, detectedAt: '2026-08-25' },
+        { subdomain: 'alt-projekt', providerUrl: null, detectedAt: '2026-08-25' },
       ],
     });
     window.history.pushState({}, '', '/');
@@ -476,7 +476,7 @@ describe('Dashboard — Aufgabenliste', () => {
       tasks: [],
       shortened: [],
       orphanedApplications: [
-        { subdomain: 'alt-projekt', coolifyUrl: null, detectedAt: '2026-08-25' },
+        { subdomain: 'alt-projekt', providerUrl: null, detectedAt: '2026-08-25' },
       ],
       state: TASKS.state,
     });

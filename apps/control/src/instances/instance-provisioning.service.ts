@@ -8,15 +8,10 @@ import {
 } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import { dayReadable } from '../common/calendar';
-import { CoolifyConfigService, instanceHost } from '../coolify/coolify.config';
-import {
-  PROVISIONER,
-  ProvisioningFailedError,
-  WAIT,
-  realWait,
-  type Provisioner,
-  type Wait,
-} from '../provisioning/provisioner';
+import { InstanceContractService, instanceHost } from './instance-contract.service';
+import { CryptoService } from '../crypto/crypto.service';
+import { ProvisioningFailedError, WAIT, realWait, type Wait } from '../provisioning/provisioner';
+import { ProvisionerRegistry } from '../provisioning/provisioner-registry';
 import { buildInstanceEnvironment } from './instance-environment';
 import { writeSystemNote } from '../notes/system-note';
 import { PrismaService } from '../prisma/prisma.service';
@@ -93,22 +88,23 @@ export class InstanceProvisioningService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly coolifyConfig: CoolifyConfigService,
-    @Inject(PROVISIONER) private readonly provisioner: Provisioner,
+    private readonly instanceContract: InstanceContractService,
+    private readonly provisioners: ProvisionerRegistry,
     // Beide über eine Marke, nicht über einen Vorgabewert — siehe `Warten`.
     // Die Reihenfolge bleibt, damit Prüfläufe den Dienst weiterhin mit `new`
     // bauen können; injiziert wird er im Betrieb über `InstanceModule`.
     @Inject(WAIT) private readonly wait: Wait,
     @Inject(HEALTH_CHECK)
     private readonly checkHealth: HealthCheck,
+    private readonly crypto: CryptoService,
   ) {}
 
   private hostFor(subdomain: string): string {
-    return instanceHost(this.coolifyConfig.contract(), subdomain);
+    return instanceHost(this.instanceContract.contract(), subdomain);
   }
 
   private applicationName(subdomain: string): string {
-    return `${this.coolifyConfig.contract().instancePrefix}-${subdomain}`;
+    return `${this.instanceContract.contract().instancePrefix}-${subdomain}`;
   }
 
   /**
@@ -123,6 +119,7 @@ export class InstanceProvisioningService {
     instanceId: string,
     subdomain: string,
     secrets: { metricsToken: string; setupToken: string },
+    provider: string,
   ): Promise<void> {
     const host = this.hostFor(subdomain);
     try {
@@ -132,19 +129,26 @@ export class InstanceProvisioningService {
       const environment = buildInstanceEnvironment({
         host,
         subdomain,
-        smtp: this.coolifyConfig.read()?.instanceSmtp ?? null,
+        smtp: this.instanceContract.instanceSmtp(),
         secrets,
-        templates: this.coolifyConfig.instanceEnvTemplates(),
+        templates: this.instanceContract.instanceEnvTemplates(),
+      });
+      // Die Umgebung (alle Geheimnisse der Instanz) liegt ab hier verschlüsselt
+      // in der Verwaltung — VOR dem Anlegen, damit sie auch bei einem
+      // Abbruch des Anbieters nicht verloren ist.
+      await this.prisma.instance.update({
+        where: { id: instanceId },
+        data: { environmentEncrypted: this.crypto.encrypt(JSON.stringify(environment)) },
       });
 
-      await this.provisioner.create(
+      await this.provisioners.get(provider).create(
         { name: this.applicationName(subdomain), host, environment },
         {
           onProgress: (text) => this.report(instanceId, text),
           onCreated: async (ref) => {
             await this.prisma.instance.update({
               where: { id: instanceId },
-              data: { coolifyApplicationId: ref },
+              data: { providerRef: ref },
             });
           },
         },
@@ -156,7 +160,7 @@ export class InstanceProvisioningService {
         await this.fail(
           instanceId,
           `${REACHABILITY_PENDING}Das Deployment ist durchgelaufen, ` +
-            `aber https://${host}${this.coolifyConfig.contract().healthPath} antwortet noch nicht. Meist ` +
+            `aber https://${host}${this.instanceContract.contract().healthPath} antwortet noch nicht. Meist ` +
             'fehlt nur das TLS-Zertifikat — „Erneut prüfen" fragt noch einmal.',
         );
         return;
@@ -175,7 +179,7 @@ export class InstanceProvisioningService {
       const reason = exception instanceof Error ? exception.message : String(exception);
       await this.fail(
         instanceId,
-        `Fehlgeschlagen: ${reason}. Es wurde nichts gelöscht; bitte in Coolify ` +
+        `Fehlgeschlagen: ${reason}. Es wurde nichts gelöscht; bitte beim Anbieter ` +
           'nachsehen.',
       );
     }
@@ -253,7 +257,7 @@ export class InstanceProvisioningService {
     actor: { name: string; userId: string | null },
   ): Promise<boolean> {
     const fqdn = this.hostFor(subdomain);
-    if (!(await this.checkHealth(fqdn, this.coolifyConfig.contract().healthPath))) return false;
+    if (!(await this.checkHealth(fqdn, this.instanceContract.contract().healthPath))) return false;
     await this.reportReady(instanceId, subdomain, fqdn, actor);
     return true;
   }
@@ -272,7 +276,8 @@ export class InstanceProvisioningService {
         id: true,
         companyId: true,
         subdomain: true,
-        coolifyApplicationId: true,
+        provider: true,
+        providerRef: true,
         backups: { orderBy: { date: 'desc' }, take: 1, select: { date: true } },
       },
     });
@@ -280,14 +285,14 @@ export class InstanceProvisioningService {
 
     const hints: string[] = [];
     try {
-      if (instance.coolifyApplicationId === null) {
+      if (instance.providerRef === null) {
         hints.push(
-          'In Coolify ist zu dieser Instanz keine Anwendung hinterlegt — es ' +
+          'Beim Anbieter ist zu dieser Instanz keine Anwendung hinterlegt — es ' +
             'wurde nichts gestoppt. Bitte von Hand prüfen.',
         );
       } else {
         await this.report(instanceId, 'Die Instanz wird gestoppt …');
-        await this.provisioner.stop(instance.coolifyApplicationId);
+        await this.provisioners.get(instance.provider).stop(instance.providerRef);
       }
 
       // DER SICHERUNGSSTAND WIRD GENANNT, NICHT BEHAUPTET ([W2]).
@@ -356,7 +361,7 @@ export class InstanceProvisioningService {
       await this.fail(
         instanceId,
         `Fehlgeschlagen: ${reason}. Es wurde nichts gelöscht; die Instanz ` +
-          'steht weiterhin in Coolify.',
+          'steht weiterhin beim Anbieter.',
       );
     }
   }
@@ -373,7 +378,7 @@ export class InstanceProvisioningService {
     if (last === null) {
       return (
         'ACHTUNG: Für diese Instanz ist nie eine Sicherung gemeldet worden. ' +
-        'Bitte VOR dem Aufräumen in Coolify eine Sicherung ziehen und extern ' +
+        'Bitte VOR dem Aufräumen beim Anbieter eine Sicherung ziehen und extern ' +
         'ablegen — die Daten bleiben bis dahin im gestoppten Container.'
       );
     }
@@ -383,7 +388,7 @@ export class InstanceProvisioningService {
     }
     return (
       `ACHTUNG: Die letzte Sicherung stammt vom ${day} und ist damit nicht ` +
-      'mehr aktuell. Bitte in Coolify eine abschliessende Sicherung ziehen — ' +
+      'mehr aktuell. Bitte beim Anbieter eine abschliessende Sicherung ziehen — ' +
       'die Daten bleiben bis dahin im gestoppten Container.'
     );
   }
@@ -397,7 +402,7 @@ export class InstanceProvisioningService {
     // Zertifikat, das noch unterwegs ist, eher ein Vorteil.
     const attempts = Math.ceil((HEALTH_TIMEOUT_S * 1000) / HEALTH_INTERVAL_MS);
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      if (await this.checkHealth(fqdn, this.coolifyConfig.contract().healthPath)) return true;
+      if (await this.checkHealth(fqdn, this.instanceContract.contract().healthPath)) return true;
       await this.wait(HEALTH_INTERVAL_MS);
     }
     return false;
