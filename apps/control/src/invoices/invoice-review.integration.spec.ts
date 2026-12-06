@@ -31,8 +31,7 @@ const SOURCE = { ip: '203.0.113.7', userAgent: 'Jest-Integration' };
 const actor = { userId: null, name: 'sam' };
 
 const audit = new AuditService(prisma);
-const emptyEnvironment = { get: () => undefined } as unknown as ConfigService;
-const prices = new PricingConfigService(emptyEnvironment);
+const prices = new PricingConfigService();
 
 const ISSUER_ENV: Record<string, string> = {
   CONTROL_INVOICE_ISSUER: 'Testhaus Software GmbH & Co. KG',

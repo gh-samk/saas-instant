@@ -29,6 +29,15 @@ export const prisma = withFieldEncryption(
 const truncateAuditLog = () => truncateAuditLogOn(prisma);
 const truncateInvoices = () => truncateInvoicesOn(prisma);
 
+/** Legt (oder aktiviert) eine App an, damit eine Preisliste einen Besitzer hat. */
+export async function ensureApp(slug: string) {
+  return prisma.app.upsert({
+    where: { slug },
+    update: { active: true },
+    create: { slug, name: slug, manifestText: '', manifestHash: '', demoEnabled: false, trialDays: 14 },
+  });
+}
+
 /** Ein Präfix, das nur dieser Suite gehört. */
 export function newPrefix(label: string): string {
   return `${label}-${randomUUID().slice(0, 8)}`;

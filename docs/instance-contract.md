@@ -2,7 +2,7 @@
 
 Was eine Software erfüllen muss, damit saas-instant ihre Instanzen anlegen,
 überwachen und (optional) auswerten kann. Die Pfade stehen im Abschnitt
-`provisioning` des Software-Manifests (`saas-instant.manifest.example.yaml`).
+`provisioning` des App-Manifests (`manifest.example/apps/beispiel-app.yaml`), je App eigene.
 
 *English summary: a software gets three environment variables per instance
 (`APP_URL`, `SETUP_TOKEN`, `METRICS_TOKEN`) and must serve one endpoint

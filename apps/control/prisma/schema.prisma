@@ -1349,20 +1349,41 @@ model FeatureFlag {
 // Einzelinstallation, Preisliste, Sicherungsziel, Wiederherstellung
 // ---------------------------------------------------------------------------
 
-/// EINE Zeile je Verwaltung (Singleton). Das CHECK auf `id = 'singleton'`
-/// steht im Migrations-SQL.
+/// EINE Zeile je Verwaltung (Singleton): nur die Identität der Verwaltung, keine
+/// Bindung an eine App. Das CHECK auf `id = 'singleton'` steht im Migrations-SQL.
 model Installation {
-  id          String   @id @default("singleton")
-  slug        String
-  productName String
+  id        String   @id @default("singleton")
+  name      String
   /// Technischer Zeitstempel (kein Fachdatum).
-  boundAt     DateTime @default(now())
+  createdAt DateTime @default(now())
 }
 
-/// Preisliste der Verwaltung (Singleton, CHECK im Migrations-SQL).
+/// Eine App, die diese Verwaltung betreut. Beim Start aus den App-Manifesten
+/// gespiegelt (Upsert nach Slug); fehlt das Manifest, wird die App `active =
+/// false`, nie gelöscht. `demoEnabled` und `trialDays` kommen nur beim ersten
+/// Anlegen aus dem Manifest, danach gehören sie der Verwaltung.
+model App {
+  id            String      @id @default(uuid())
+  slug          String      @unique
+  name          String
+  /// Dateitext des App-Manifests beim letzten Start.
+  manifestText  String
+  /// SHA-256 des Manifesttextes (Hex); zeigt, ob sich das Manifest geändert hat.
+  manifestHash  String
+  active        Boolean     @default(true)
+  demoEnabled   Boolean
+  trialDays     Int
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  priceList     PriceList?
+  priceTiers    PriceTier[]
+}
+
+/// Preisliste einer App (Kopf: Steuer, Zahlungsziel, Durchschnittstage).
 /// Betraege der Stufen stehen in ganzen Cent in `PriceTier`.
 model PriceList {
-  id              String   @id @default("singleton")
+  appId           String   @id
+  app             App      @relation(fields: [appId], references: [id])
   /// Umsatzsteuersatz in Prozent (Form wie `PriceTable.taxRate`, z. B. 19).
   taxRatePercent  Decimal  @db.Decimal(5, 2)
   paymentTermDays Int
@@ -1374,7 +1395,10 @@ model PriceList {
 
 model PriceTier {
   id             String    @id @default(uuid())
-  key            String    @unique
+  appId          String
+  app            App       @relation(fields: [appId], references: [id])
+  /// Schlüssel der Stufe; je App eindeutig (zwei Apps dürfen denselben führen).
+  key            String
   label          String
   maxPersons     Int?
   monthlyCent    Int
@@ -1383,6 +1407,8 @@ model PriceTier {
   setupCent      Int
   sortOrder      Int
   archivedAt     DateTime?
+
+  @@unique([appId, key])
 }
 
 /// Ziel der Sicherungen (Singleton, CHECK im Migrations-SQL).

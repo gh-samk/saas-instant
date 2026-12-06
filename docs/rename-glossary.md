@@ -246,7 +246,7 @@ Controller-Klassen: `OrganisationController` -> `CompanyController`, `InstanzenC
 
 **Env-Variablen.** Entscheidung: Das Praefix `CONTROL_` BLEIBT (benennt die App "control", Deploy-Umgebungen und Coolify-Konfiguration
 sind darauf aufgebaut; Umbenennung auf `SAAS_INSTANT_` bringt keinen Nutzen). Nur der deutsche Rest wird englisch.
-Externe/generische Namen (`DATABASE_URL`, `JWT_SECRET`, `NODE_ENV`, `PORT`, `COOKIE_SECURE`, `TZ`, `SMTP_*`, `MANIFEST_PATH`,
+Externe/generische Namen (`DATABASE_URL`, `JWT_SECRET`, `NODE_ENV`, `PORT`, `COOKIE_SECURE`, `TZ`, `SMTP_*`, `MANIFEST_DIR`,
 `RECHNUNGSDIENST_URL`, `APP_BUILD_TIME`, `APP_GIT_SHA`, `DEMO_*`) bleiben, ausser unten genannt.
 
 | Alt | Neu |

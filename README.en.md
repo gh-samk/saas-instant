@@ -6,7 +6,7 @@ Self-hostable back office for SaaS software that runs one instance per customer:
 
 ## What it is
 
-saas-instant is a web application for the operator of a SaaS product. It records who your customers are, creates a dedicated instance of your software for each of them (currently through Coolify), monitors those instances and issues invoices. The software being managed is not part of this repository. It is attached through a manifest (product name, mail, billing, provisioning) and a narrow instance contract.
+saas-instant is a web application for the operator of a SaaS product. It records who your customers are, creates a dedicated instance of your software for each of them (currently through Coolify), monitors those instances and issues invoices. The software being managed is not part of this repository. Each app is attached through its own manifest (product name, prices, provisioning) next to one admin manifest (mail, invoice issuer, UI), and a narrow instance contract.
 
 The control app itself is not multi-tenant: each control app belongs to exactly one software product and has its own database and its own users.
 
@@ -64,7 +64,7 @@ Taken with the fictitious demo data from `pnpm --filter @saas-instant/control se
               control-db  (Postgres)            └──────────────┘──► instance, customer B
                    ▲   │
        manifest ───┘   └── calls each instance: health, setup status, metrics
-  (saas-instant.manifest.yaml)                 (instance contract)
+  (manifests/: admin.yaml, apps/*.yaml)                 (instance contract)
 
  portal mode: additionally a portal with shared sign-in (sign-in service `portal-auth`, OIDC) in front of several control apps.
 ```
@@ -76,7 +76,7 @@ The backup agent (`backup-agent`) and the `docker-socket-proxy` run in the same 
 - **Provisioner interface:** three operations (create, status, stop) and the one deletion used for the automatic deletion of archived instances; only Coolify in v1.
 - **Rule R1, never delete (except 90 days after ending and archiving):** the control app knows exactly one database (its own) and has no code path that deletes a deployment or a database, apart from the automatic deletion of an archived instance when the organisation has been ended for 90 days and the instance archived for 90 days (everything except invoices, admins are warned by mail beforehand, can be switched off). Archiving stops the instance; its data volume stays until then. A restore always creates a **new** instance; on adoption the old one is stopped, never deleted.
 - **Backup agent:** performs backup and restore (the control app only triggers them), HMAC-signed jobs on the internal network, Docker access only through a `docker-socket-proxy` with an allowlist.
-- **Manifest:** `saas-instant.manifest.example.yaml` describes the software (name, mail, billing, provisioning, UI).
+- **Manifests:** `manifest.example/` holds one admin manifest (mail, invoice issuer, UI) and one manifest per app (name, prices, provisioning).
 - **Instance contract:** what a software must provide (three environment variables, one mandatory endpoint, two optional ones).
 
 Details (German): [docs/architecture.md](docs/architecture.md), [docs/manifest.md](docs/manifest.md), [docs/instance-contract.md](docs/instance-contract.md) (has an English summary).
@@ -112,7 +112,7 @@ bin/saas-instant add product-b        # another control app, portal mode only
 
 In `portal` mode every control app signs in through the portal: `install.sh` generates the secrets (`portal/portal.env`, a separate client secret per control app), starts the sign-in service, registers the control app there and, the first time, creates the first portal account (one-time link at the end of the output; `--admin-email`, `--admin-name`). Behind TLS: `--portal-url https://portal.example.com` and `--app-url https://verwaltung.example.com`. Roles: `bin/saas-instant portal set-role <email> <slug> admin|staff`. Local sign-in is then only an emergency access (`bin/saas-instant emergency <slug> …`). Flow, roles, step-up, outage and key rotation: [docs/operations/sso.md](docs/operations/sso.md) (German).
 
-For each control app `install.sh` creates `installations/<slug>/` (a `.env` with random secrets, permissions 600, plus a copy of the example manifest), writes the mode to `.saas-instant-mode` and starts the containers with `docker compose`. The UI is then at `http://localhost:8080` (further control apps get the next free port; the portal starts at 8090).
+For each control app `install.sh` creates `installations/<slug>/` (a `.env` with random secrets, permissions 600, plus a copy of the example manifests), writes the mode to `.saas-instant-mode` and starts the containers with `docker compose`. The UI is then at `http://localhost:8080` (further control apps get the next free port; the portal starts at 8090).
 
 Create the first account inside the container; this prints a registration link for a passkey:
 
@@ -120,7 +120,7 @@ Create the first account inside the container; this prints a registration link f
 bin/saas-instant emergency my-product first-account admin@example.com "First Last"
 ```
 
-Then edit `installations/<slug>/saas-instant.manifest.yaml` and restart the control app (the manifest is read only at start-up). `install.sh --dry-run` shows what would happen without writing anything; `--no-start` creates everything but starts no containers.
+Then edit the manifests in `installations/<slug>/manifests/` and restart the control app (the manifests are read only at start-up). `install.sh --dry-run` shows what would happen without writing anything; `--no-start` creates everything but starts no containers.
 
 Step by step, with TLS and proxy notes (German): [docs/installation.md](docs/installation.md).
 
@@ -145,7 +145,7 @@ Step by step, with TLS and proxy notes (German): [docs/installation.md](docs/ins
 | File | Content |
 |---|---|
 | [docs/installation.md](docs/installation.md) | installation, configuration, TLS and proxy (German) |
-| [docs/manifest.md](docs/manifest.md) | all fields of the software manifest (German) |
+| [docs/manifest.md](docs/manifest.md) | all fields of the manifests (admin and app, German) |
 | [docs/architecture.md](docs/architecture.md) | structure, provisioner, rule R1, modes (German) |
 | [docs/instance-contract.md](docs/instance-contract.md) | what a software must provide (German, English summary) |
 | [docs/i18n.md](docs/i18n.md) | UI texts |

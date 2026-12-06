@@ -61,13 +61,31 @@ export const tierCheck: TaskSource = {
     // Der Name ist verschluesselt: im Speicher sortieren.
     candidates.sort((a, b) => a.name.localeCompare(b.name, 'de'));
     if (candidates.length === 0) return { total: 0, tasks: [] };
+    // Ohne Preisliste lässt sich keine Stufe prüfen: ein sichtbarer Hinweis statt
+    // Schweigen, und die übrigen Quellen laden weiter.
+    const priceTable = context.priceTable;
+    if (priceTable === null) {
+      return {
+        total: 1,
+        tasks: [
+          {
+            kind: 'tier_check',
+            dueAt: context.todayDay,
+            urgency: 'high',
+            title: 'Preisstufen können nicht geprüft werden',
+            reason: 'Es gibt keine aktive App mit Preisliste. Ohne sie lässt sich keine Preisstufe prüfen.',
+            action: { kind: 'price_agree', label: 'Preise öffnen', target: '/settings' },
+          },
+        ],
+      };
+    }
 
     // Derselbe Zeitraum wie beim Preisvorschlag: er endet HEUTE und umfasst
     // `averageDays` Tage. Die Schwellen kommen aus derselben Preistafel,
     // die auch die Rechnung benutzt — geraten wird hier nichts.
     const from = datePlusDays(
       context.todayDay,
-      -(context.priceTable.averageDays - 1),
+      -(priceTable.averageDays - 1),
     );
 
     // EINE Abfrage für alle Instanzen statt einer je Organisation. Bei
@@ -105,13 +123,13 @@ export const tierCheck: TaskSource = {
       );
       if (average === null) return [];
 
-      const matching = tierFor(average, context.priceTable.tiers);
+      const matching = tierFor(average, priceTable.tiers);
       // Keine passende Stufe heisst: die Preistafel deckt diese Grösse nicht
       // ab. Das ist ein Mangel der Tafel und keine Aussage ueber den Kunden —
       // hier waere jede Empfehlung geraten.
       if (matching === null || matching.key === row.priceTier) return [];
 
-      const agreed = context.priceTable.tiers.find(
+      const agreed = priceTable.tiers.find(
         (s: PriceTier) => s.key === row.priceTier,
       );
       // Eine vereinbarte Stufe, die es in der Tafel nicht mehr gibt, ist eine
@@ -138,7 +156,7 @@ export const tierCheck: TaskSource = {
           reason:
             `Vereinbart ist „${agreed.label}", gemessen wurden im ` +
             `Durchschnitt ${round(average)} aktive Personen an ` +
-            `${measurementDays} von ${context.priceTable.averageDays} Tagen — ` +
+            `${measurementDays} von ${priceTable.averageDays} Tagen — ` +
             `das entspricht „${matching.label}". Die Instanz ist damit ` +
             (higher
               ? 'über die vereinbarte Stufe gewachsen.'

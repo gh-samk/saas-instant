@@ -81,8 +81,19 @@ export interface PriceTierManifest {
   setupCents: number | null;
 }
 
-export interface BillingManifest {
+/** Abschnitt `billing` des Verwaltungs-Manifests: Aussteller und Aufbewahrung. */
+export interface AdminBillingManifest {
   issuer: IssuerManifest;
+  /**
+   * Aufbewahrungsfrist festgeschriebener Rechnungen in Jahren (Ende des
+   * Festschreibungsjahres + n). Vorgabe 8; die Dauer klärt der Betreiber mit
+   * der Steuerberatung.
+   */
+  retentionYears: number | null;
+}
+
+/** Abschnitt `billing` eines App-Manifests: die Preise dieser App. */
+export interface AppBillingManifest {
   tiers: PriceTierManifest[];
   /** Umsatzsteuersatz in Prozent; null = Vorgabe der Preistafel. */
   taxRatePercent: number | null;
@@ -90,12 +101,6 @@ export interface BillingManifest {
   paymentTermDays: number | null;
   /** Tage für den Durchschnitt aktiver Personen; null = Vorgabe. */
   averageDays: number | null;
-  /**
-   * Aufbewahrungsfrist festgeschriebener Rechnungen in Jahren (Ende des
-   * Festschreibungsjahres + n). Vorgabe 8; die Dauer klärt der Betreiber mit
-   * der Steuerberatung.
-   */
-  retentionYears: number | null;
 }
 
 /** Vorgabe der Aufbewahrungsfrist in Jahren. */
@@ -136,56 +141,20 @@ function optionalNumber(
   return numberField(o, key, path, 0, error, min);
 }
 
-export const BILLING_PRESET: BillingManifest = {
-  issuer: {
-    name: 'Example Company',
-    address: 'Example Street 1, 12345 Example City',
-    taxId: null,
-    email: null,
-    bankDetails: null,
-    ...NO_DETAILS_ISSUER,
-  },
-  tiers: [],
-  taxRatePercent: null,
-  paymentTermDays: null,
-  averageDays: null,
-  retentionYears: null,
+export const ISSUER_PRESET: IssuerManifest = {
+  name: 'Example Company',
+  address: 'Example Street 1, 12345 Example City',
+  taxId: null,
+  email: null,
+  bankDetails: null,
+  ...NO_DETAILS_ISSUER,
 };
 
-export function checkBilling(raw: unknown, error: ErrorList): BillingManifest {
+/** Prüft `billing` des Verwaltungs-Manifests (Aussteller, Aufbewahrung). */
+export function checkAdminBilling(raw: unknown, error: ErrorList): AdminBillingManifest {
   const o = sectionAsObject(raw, 'billing', error);
   const i = sectionAsObject(o['issuer'], 'billing.issuer', error);
-  const v = BILLING_PRESET.issuer;
-  const tiers: PriceTierManifest[] = [];
-  const rawTiers = o['tiers'];
-  if (rawTiers !== undefined && rawTiers !== null) {
-    if (!Array.isArray(rawTiers)) {
-      error.push('billing.tiers: muss eine Liste sein');
-    } else {
-      const seen = new Set<string>();
-      rawTiers.forEach((s: unknown, idx: number) => {
-        const path = `billing.tiers[${idx}]`;
-        if (!isObject(s)) {
-          error.push(`${path}: muss ein Objekt sein`);
-          return;
-        }
-        const key = textField(s, 'key', path, '', error, { notEmpty: true });
-        if (s['key'] === undefined) error.push(`${path}.key: fehlt`);
-        if (key && seen.has(key)) error.push(`${path}.key: "${key}" kommt doppelt vor`);
-        seen.add(key);
-        tiers.push({
-          key,
-          label: textField(s, 'label', path, key, error),
-          priceCents: numberField(s, 'priceCents', path, 0, error),
-          maxPersons: optionalNumber(s, 'maxPersons', path, error, 1),
-          monthlyCents: optionalNumber(s, 'monthlyCents', path, error),
-          halfYearlyCents: optionalNumber(s, 'halfYearlyCents', path, error),
-          yearlyCents: optionalNumber(s, 'yearlyCents', path, error),
-          setupCents: optionalNumber(s, 'setupCents', path, error),
-        });
-      });
-    }
-  }
+  const v = ISSUER_PRESET;
   const rawLegalForm = optionalTextField(i, 'legalForm', 'billing.issuer', error);
   let legalForm: IssuerLegalForm | null = null;
   if (rawLegalForm !== null && rawLegalForm !== '') {
@@ -230,10 +199,47 @@ export function checkBilling(raw: unknown, error: ErrorList): BillingManifest {
       generalPartnerRegisterNumber: optionalTextField(i, 'generalPartnerRegisterNumber', 'billing.issuer', error),
       managingDirectors: optionalTextField(i, 'managingDirectors', 'billing.issuer', error),
     },
+    retentionYears,
+  };
+}
+
+/** Prüft `billing` eines App-Manifests (Preise dieser App). */
+export function checkAppBilling(raw: unknown, error: ErrorList): AppBillingManifest {
+  const o = sectionAsObject(raw, 'billing', error);
+  const tiers: PriceTierManifest[] = [];
+  const rawTiers = o['tiers'];
+  if (rawTiers !== undefined && rawTiers !== null) {
+    if (!Array.isArray(rawTiers)) {
+      error.push('billing.tiers: muss eine Liste sein');
+    } else {
+      const seen = new Set<string>();
+      rawTiers.forEach((s: unknown, idx: number) => {
+        const path = `billing.tiers[${idx}]`;
+        if (!isObject(s)) {
+          error.push(`${path}: muss ein Objekt sein`);
+          return;
+        }
+        const key = textField(s, 'key', path, '', error, { notEmpty: true });
+        if (s['key'] === undefined) error.push(`${path}.key: fehlt`);
+        if (key && seen.has(key)) error.push(`${path}.key: "${key}" kommt doppelt vor`);
+        seen.add(key);
+        tiers.push({
+          key,
+          label: textField(s, 'label', path, key, error),
+          priceCents: numberField(s, 'priceCents', path, 0, error),
+          maxPersons: optionalNumber(s, 'maxPersons', path, error, 1),
+          monthlyCents: optionalNumber(s, 'monthlyCents', path, error),
+          halfYearlyCents: optionalNumber(s, 'halfYearlyCents', path, error),
+          yearlyCents: optionalNumber(s, 'yearlyCents', path, error),
+          setupCents: optionalNumber(s, 'setupCents', path, error),
+        });
+      });
+    }
+  }
+  return {
     tiers,
     taxRatePercent: optionalNumber(o, 'taxRatePercent', 'billing', error),
     paymentTermDays: optionalNumber(o, 'paymentTermDays', 'billing', error),
     averageDays: optionalNumber(o, 'averageDays', 'billing', error, 1),
-    retentionYears,
   };
 }

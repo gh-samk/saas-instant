@@ -18,7 +18,7 @@ Repository
 ├── tests/           Installationstest (install.test.sh) und Ende-zu-Ende-Suiten (tests/e2e)
 ├── docker-compose.yml             Control-Stack einer Verwaltung
 ├── docker-compose.coolify.yml     Vorlage der INSTANZ (Vertrag, nicht Ihre Software)
-├── saas-instant.manifest.example.yaml
+├── manifest.example/              Vorlagen: admin.yaml und apps/<slug>.yaml
 ├── install.sh, bin/saas-instant   Installation und Betrieb
 └── reference/                     Vorlagen und Referenz (Coolify-Compose der Verwaltung, Provisionierungsskript)
 ```
@@ -37,11 +37,9 @@ Eine laufende Verwaltung besteht aus diesen Containern:
 
 Der Compose-Dienstname `control-api` ist fest; eine Prüfung (`timezone.spec.ts`) verlässt sich darauf.
 
-## Eine Verwaltung je Software
+## Eine Verwaltung, viele Apps
 
-Eine Verwaltung kennt genau eine Software. Name, Mail-Absender, Preisstufen, Aussteller der Rechnungen und die Anbindung der Instanzen kommen aus dem [Manifest](manifest.md) dieser Software. Wer zwei Softwareprodukte betreibt, betreibt zwei Verwaltungen mit je eigener Datenbank und je eigener Anmeldung; es gibt keine gemeinsamen Daten zwischen ihnen.
-
-Jede Verwaltung läuft als eigenes Compose-Projekt (`COMPOSE_PROJECT_NAME=saas-instant-<slug>`), damit Datenbank-Volume, Netz und Container getrennt bleiben, mit eigenem Port und eigener `.env` unter `installations/<slug>/`.
+Eine Verwaltung betreut viele Apps (z. B. SozioLog, Termind) und alle Kunden. Jede App bringt ein eigenes [Manifest](manifest.md) mit (Name, Preise, Absendername, Anbindung der Instanzen); das Verwaltungs-Manifest trägt, was für alle gilt (Aussteller der Rechnungen, Mail-Grundeinstellungen, Oberfläche). Die Apps stehen in der Tabelle `App`, gespiegelt aus den App-Manifesten; Preislisten gehören je einer App. Die Verwaltung ist nicht an eine App gebunden.
 
 ## Modi: `single` und `portal`
 
@@ -115,7 +113,7 @@ Festgeschriebene Rechnungen und das Audit-Log sind durch Datenbank-Trigger gegen
 
 ## Manifest
 
-Das Manifest ist die einzige Stelle, an der die Verwaltung etwas über die Software erfährt. Fünf Abschnitte: `product`, `mail`, `billing`, `provisioning`, `ui`. Der `ManifestService` lädt es einmal beim Start und prüft alles von Hand; Fehler werden gesammelt und verhindern den Start. Umgebungsvariablen überschreiben Manifest-Werte, wo das dokumentiert ist; das Manifest überschreibt neutrale Vorgaben. Felder: [manifest.md](manifest.md).
+Die Manifeste sind die einzige Stelle, an der die Verwaltung etwas über ihre Apps erfährt: `admin.yaml` (`mail`, `billing`, `provisioning`, `ui`) und je App `apps/<slug>.yaml` (`product`, `mail`, `billing`, `provisioning`, `app`) im Verzeichnis `MANIFEST_DIR`. Der `ManifestService` lädt sie einmal beim Start und prüft alles von Hand; Fehler werden gesammelt und verhindern den Start. Umgebungsvariablen überschreiben Manifest-Werte, wo das dokumentiert ist; das Manifest überschreibt neutrale Vorgaben. Felder: [manifest.md](manifest.md).
 
 ## Instanz-Vertrag
 
@@ -129,7 +127,7 @@ Nicht deklarierte optionale Endpunkte werden nie aufgerufen. Vollständig: [inst
 
 ## Datenmodell
 
-Die Verwaltung speichert in ihrer eigenen Postgres-Datenbank (Prisma, `apps/control/prisma/schema.prisma`) unter anderem: `User`, `PasskeyCredential`, `RecoveryCode`, `EmailLoginCode`, `EmergencyEnrollment`, `Device`, `SsoSession`/`SsoAttempt` (Modus portal), `Vault` (Tresor), `Company` (Organisation), `Instance`, `InstancePreview`, `InstanceRestore`, `Backup`, `BackupTarget`, `Metric`, `ReconciliationRun`, `Note`, `Invoice`/`InvoiceLine`, `PriceList`/`PriceTier`, `IssuerProfile` (Firmendaten), `MailTemplate`/`MailDelivery`, `Consent`, `Inquiry`, `IntakeAccess`, `FeatureFlag`, `Installation` (Bindung an die Software), `AuditLog`. Tabellen und Spalten heißen wie Modelle und Felder (kein `@map`). Fachliche Daten sind `@db.Date`, technische Zeitstempel `DateTime`.
+Die Verwaltung speichert in ihrer eigenen Postgres-Datenbank (Prisma, `apps/control/prisma/schema.prisma`) unter anderem: `User`, `PasskeyCredential`, `RecoveryCode`, `EmailLoginCode`, `EmergencyEnrollment`, `Device`, `SsoSession`/`SsoAttempt` (Modus portal), `Vault` (Tresor), `Company` (Organisation), `Instance`, `InstancePreview`, `InstanceRestore`, `Backup`, `BackupTarget`, `Metric`, `ReconciliationRun`, `Note`, `Invoice`/`InvoiceLine`, `App` (gespiegelt aus den App-Manifesten), `PriceList`/`PriceTier` (je App), `IssuerProfile` (Firmendaten), `MailTemplate`/`MailDelivery`, `Consent`, `Inquiry`, `IntakeAccess`, `FeatureFlag`, `Installation` (Name der Verwaltung), `AuditLog`. Tabellen und Spalten heißen wie Modelle und Felder (kein `@map`). Fachliche Daten sind `@db.Date`, technische Zeitstempel `DateTime`.
 
 Geheimnisse, die die Verwaltung später braucht (TOTP-Geheimnisse, Setup- und Kennzahlen-Token je Instanz), liegen mit AES-256-GCM verschlüsselt in der Datenbank; der Schlüssel ist `CONTROL_CONFIG_KEY`.
 

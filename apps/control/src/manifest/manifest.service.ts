@@ -1,67 +1,88 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { loadManifest, MANIFEST_PATH_PRESET } from './manifest.loader';
-import type { Manifest } from './manifest.types';
-import type { BillingManifest } from './sections/billing';
+import { loadManifestDir, MANIFEST_DIR_PRESET, type LoadedApp } from './manifest.loader';
+import type { AdminManifest, AppManifest } from './manifest.types';
 import type { MailManifest } from './sections/mail';
 import { isBound, PRODUCT_PRESET, type ProductManifest } from './sections/product';
 import type { ProvisioningManifest } from './sections/provisioning';
+import { PROVISIONING_PRESET } from './sections/provisioning';
 import type { UiManifest } from './sections/ui';
 
 /**
- * Hält das Manifest (Produktname, Mail, Abrechnung, Provisionierung, UI).
- * Geladen wird EINMAL beim Erzeugen aus MANIFEST_PFAD; ein ungültiges Manifest
- * lässt den Start scheitern, ein fehlendes führt zu neutralen Vorgaben + Warnung.
+ * Hält die Manifeste: EIN Verwaltungs-Manifest und je App ein App-Manifest.
+ * Geladen wird EINMAL beim Erzeugen aus MANIFEST_DIR; ein ungültiges Manifest
+ * lässt den Start scheitern, ein fehlendes Verzeichnis führt zu neutralen
+ * Vorgaben ohne App + Warnung.
+ *
+ * Die Kurzzugriffe `product`, `mail`, `provisioning` und `defaultApp` gelten
+ * für Stellen OHNE App-Kontext und liefern die App, die dort gemeint ist.
+ * TODO P2b: Diese Stellen lösen die App über das Abo des Kunden auf; danach
+ * entfallen die Kurzzugriffe.
  */
 @Injectable()
 export class ManifestService {
   private readonly logger = new Logger(ManifestService.name);
-  private readonly manifest: Manifest;
+  private readonly loaded: LoadedApp[];
+  readonly admin: AdminManifest;
   readonly loadedFrom: string | null;
 
   constructor() {
-    const path = process.env['MANIFEST_PATH'] || MANIFEST_PATH_PRESET;
-    const result = loadManifest(path);
-    this.manifest = result.manifest;
+    const dir = process.env['MANIFEST_DIR'] || MANIFEST_DIR_PRESET;
+    const result = loadManifestDir(dir);
+    this.admin = result.admin;
+    this.loaded = result.apps;
     this.loadedFrom = result.loadedFrom;
     if (result.loadedFrom === null) {
       this.logger.warn(
-        `Manifest-Datei "${path}" nicht gefunden - neutrale Vorgaben aktiv. ` +
-          'Pfad per MANIFEST_PATH setzen (Vorlage: saas-instant.manifest.example.yaml).',
+        `Manifest-Verzeichnis "${dir}" nicht gefunden - neutrale Vorgaben aktiv, keine App. ` +
+          'Pfad per MANIFEST_DIR setzen (Vorlage: manifest.example/).',
       );
     } else {
-      this.logger.log(`Manifest geladen aus "${path}".`);
+      this.logger.log(`Manifeste geladen aus "${dir}": ${result.apps.length} App(s).`);
     }
   }
 
-  get all(): Manifest {
-    return this.manifest;
+  /** Alle App-Manifeste, nach Slug sortiert. */
+  get apps(): AppManifest[] {
+    return this.loaded.map((a) => a.manifest);
   }
-  get product(): ProductManifest {
-    return this.manifest.product;
+  app(slug: string): AppManifest | undefined {
+    return this.loaded.find((a) => a.manifest.product.slug === slug)?.manifest;
   }
-  get mail(): MailManifest {
-    return this.manifest.mail;
-  }
-  get billing(): BillingManifest {
-    return this.manifest.billing;
-  }
-  get provisioning(): ProvisioningManifest {
-    return this.manifest.provisioning;
-  }
-  get ui(): UiManifest {
-    return this.manifest.ui;
+  /** Dateitext des App-Manifests (für die Spiegelung in `App.manifestText`). */
+  appText(slug: string): string | undefined {
+    return this.loaded.find((a) => a.manifest.product.slug === slug)?.text;
   }
 
-  /** True, sobald das Manifest eine Software benennt (Name weicht vom Preset ab, Slug gesetzt). */
-  get bound(): boolean {
-    return isBound(this.manifest.product);
-  }
   /**
-   * Anzeigename der Oberfläche: bis zur Anbindung der Preset-Name, danach
-   * `ui.productName` (Override) oder `product.name`.
+   * Die App, die ohne App-Kontext gemeint ist: die einzige, bei mehreren die
+   * erste nach Slug (TODO P2b: über das Abo auflösen, dann entfällt das).
    */
+  get defaultApp(): AppManifest | undefined {
+    return this.apps[0];
+  }
+
+  get ui(): UiManifest {
+    return this.admin.ui;
+  }
+  /** Produktname und Slug der Standard-App; ohne App die neutrale Vorgabe. */
+  get product(): ProductManifest {
+    return this.defaultApp?.product ?? PRODUCT_PRESET;
+  }
+  /** Mail-Einstellungen der Verwaltung mit dem Absendernamen der Standard-App. */
+  get mail(): MailManifest {
+    const senderName = this.defaultApp?.mail.senderName ?? this.admin.mail.senderName;
+    return { ...this.admin.mail, senderName };
+  }
+  get provisioning(): ProvisioningManifest {
+    return this.defaultApp?.provisioning ?? PROVISIONING_PRESET;
+  }
+
+  /** True, sobald die Verwaltung einen eigenen Namen trägt (`ui.productName`). */
+  get bound(): boolean {
+    return isBound(this.admin.ui.productName);
+  }
+  /** Anzeigename der Verwaltung: `ui.productName`, sonst die neutrale Vorgabe. */
   get displayName(): string {
-    if (!this.bound) return PRODUCT_PRESET.name;
-    return this.manifest.ui.productName ?? this.manifest.product.name;
+    return this.bound ? this.admin.ui.productName! : PRODUCT_PRESET.name;
   }
 }

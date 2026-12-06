@@ -95,11 +95,28 @@ export class PriceSettingsService {
     private readonly pricing: PricingConfigService,
   ) {}
 
+  /**
+   * Die Preisliste der Standard-App (die einzige aktive, bei mehreren die erste
+   * nach Slug). TODO P2b: Die Route bekommt die App als Parameter; dann entfällt das.
+   */
+  private appId(): string {
+    const appId = this.pricing.standardAppId;
+    if (appId === null) {
+      throw new BusinessError(
+        'no_app',
+        'Es ist keine App eingerichtet (kein App-Manifest geladen).',
+        HttpStatus.CONFLICT,
+      );
+    }
+    return appId;
+  }
+
   async get(): Promise<PricesResponse> {
-    let stored = await this.pricing.readStored();
+    const appId = this.appId();
+    let stored = await this.pricing.readStored(appId);
     if (stored === null) {
-      await this.pricing.ensureSeeded();
-      stored = await this.pricing.reload();
+      await this.pricing.ensureSeeded(appId);
+      stored = await this.pricing.reload(appId);
     }
     return asResponse(stored!);
   }
@@ -137,17 +154,18 @@ export class PriceSettingsService {
     );
     if (problems.length > 0) throw new PricesInvalidError(problems);
 
-    await this.pricing.ensureSeeded();
+    const appId = this.appId();
+    await this.pricing.ensureSeeded(appId);
 
     await this.prisma.$transaction(async (tx) => {
-      const before = await this.pricing.readStored();
+      const before = await this.pricing.readStored(appId);
       const beforeResponse = before ? asResponse(before) : null;
-      const existing = await tx.priceTier.findMany();
+      const existing = await tx.priceTier.findMany({ where: { appId } });
       const existingAfterKey = new Map(existing.map((r) => [r.key, r]));
       const now = new Date();
 
       await tx.priceList.update({
-        where: { id: 'singleton' },
+        where: { appId },
         data: {
           taxRatePercent: dto.taxRatePercent,
           paymentTermDays: dto.paymentTermDays,
@@ -171,9 +189,9 @@ export class PriceSettingsService {
           archivedAt,
         };
         if (row) {
-          await tx.priceTier.update({ where: { key: s.key }, data });
+          await tx.priceTier.update({ where: { appId_key: { appId, key: s.key } }, data });
         } else {
-          await tx.priceTier.create({ data: { key: s.key, ...data } });
+          await tx.priceTier.create({ data: { appId, key: s.key, ...data } });
         }
       }
       // Fehlt eine bekannte Stufe in der Eingabe, wird sie ARCHIVIERT — nie gelöscht.
@@ -181,17 +199,16 @@ export class PriceSettingsService {
       for (const row of existing) {
         if (seen.has(row.key)) continue;
         await tx.priceTier.update({
-          where: { key: row.key },
+          where: { appId_key: { appId, key: row.key } },
           data: { archivedAt: row.archivedAt ?? now, sortOrder: trailing++ },
         });
       }
 
       const afterRows = await tx.priceTier.findMany({
+        where: { appId },
         orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }],
       });
-      const afterList = await tx.priceList.findUniqueOrThrow({
-        where: { id: 'singleton' },
-      });
+      const afterList = await tx.priceList.findUniqueOrThrow({ where: { appId } });
       const afterResponse: PricesResponse = {
         taxRatePercent: Number(afterList.taxRatePercent),
         paymentTermDays: afterList.paymentTermDays,
@@ -216,7 +233,7 @@ export class PriceSettingsService {
           actor: user.username,
           action: AUDIT_ACTION.priceUpdated,
           objectType: 'PriceList',
-          objectId: 'singleton',
+          objectId: appId,
           beforeValue: beforeResponse ? summary(beforeResponse) : null,
           afterValue: summary(afterResponse),
           ip: source.ip,
@@ -226,7 +243,7 @@ export class PriceSettingsService {
       );
     });
 
-    const stored = await this.pricing.reload();
+    const stored = await this.pricing.reload(appId);
     return asResponse(stored!);
   }
 }

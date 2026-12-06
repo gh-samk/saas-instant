@@ -1,4 +1,4 @@
-import { CoolifyHttpClient, domainsFrom, listFrom } from './coolify.client';
+import { CoolifyHttpClient, domainsFrom, listFrom, scrubBody } from './coolify.client';
 import type { CoolifyConfig } from './coolify.config';
 
 const CONFIG: CoolifyConfig = {
@@ -251,5 +251,25 @@ describe('deleteApplication() — die einzige Löschung gegen Coolify', () => {
     const client = withResponse(200, {});
     await client.deleteApplication('../servers/1', true);
     expect(((globalThis.fetch as jest.Mock).mock.calls[0] as [string])[0]).toContain('/applications/..%2Fservers%2F1?');
+  });
+});
+
+describe('scrubBody — Geheimnisse der Anfrage im Fehlerrumpf', () => {
+  const secrets = ['ab/cd+efghij==', 'pa"ss"word1'];
+
+  it('säubert die rohe Form', () => {
+    expect(scrubBody('Wert ab/cd+efghij== ist ungültig', secrets)).not.toContain('efghij');
+  });
+
+  it('säubert die JSON-geschriebene Form (\\/ und \\")', () => {
+    const body = '{"message":"ab\\/cd+efghij== und pa\\"ss\\"word1"}';
+    const out = scrubBody(body, secrets);
+    expect(out).not.toContain('efghij');
+    expect(out).not.toContain('word1');
+  });
+
+  it('säubert auch Text, der erst nach dem Dekodieren zum Geheimnis wird', () => {
+    const body = '{"message":"ab\\u002fcd+efghij=="}';
+    expect(scrubBody(body, secrets)).not.toContain('efghij');
   });
 });

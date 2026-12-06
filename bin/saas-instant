@@ -176,7 +176,7 @@ register_client() { # register_client <slug> [--force]  (idempotent; ohne --forc
     info "Verwaltung '$slug' ist beim Anmeldedienst bereits registriert."
     return 0
   fi
-  name="$(sed -n '/^product:/,/^[^ #]/p' "$INSTALL_DIR/$slug/saas-instant.manifest.yaml" 2>/dev/null | sed -n 's/^ *name: *//p' | head -n 1 | tr -d '\r' | sed -e 's/^"\(.*\)"[[:space:]]*\(#.*\)\{0,1\}$/\1/' | tr -d '"\\' | cut -c1-200)"
+  name="$(sed -n '/^product:/,/^[^ #]/p' "$INSTALL_DIR/$slug/manifests/apps/$slug.yaml" 2>/dev/null | sed -n 's/^ *name: *//p' | head -n 1 | tr -d '\r' | sed -e 's/^"\(.*\)"[[:space:]]*\(#.*\)\{0,1\}$/\1/' | tr -d '"\\' | cut -c1-200)"
   [ -n "$name" ] || name="$slug"
   printf '%s' "$secret" | auth_cli client upsert --id "$slug" --name "$name" --base-url "$app" --secret-stdin
 }

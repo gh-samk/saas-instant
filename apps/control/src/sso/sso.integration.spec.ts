@@ -15,6 +15,7 @@ import { VaultService } from '../vault/vault.service';
 import { prisma } from '../test-support/company-provisioning';
 import { FakeOidcProvider } from '../test-support/fake-oidc';
 import type { FakeAccount } from '../test-support/fake-oidc';
+import { appManifestText, manifestDir } from '../test-support/manifest-dir';
 import { TEST_VAULT_PASSPHRASE } from '../test-support/vault';
 
 /**
@@ -85,6 +86,8 @@ async function startApp(env: Record<string, string | undefined>): Promise<{
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
+  // Die Preise gehören zu einer App: ohne App-Manifest gäbe es keine Preisliste.
+  process.env['MANIFEST_DIR'] ??= manifestDir({ 'apps/sso-test.yaml': appManifestText('sso-test') });
   // `AppModule` liest beim Laden `process.env` (Rate-Limit); deshalb erst jetzt.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { AppModule } = require('../app.module') as { AppModule: never };

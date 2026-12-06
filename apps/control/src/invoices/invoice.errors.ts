@@ -147,6 +147,17 @@ export class PriceConfigurationInvalidError extends BusinessError {
   }
 }
 
+/** Für die App gibt es keine Preisliste: Es wird nichts mit Vorgabepreisen berechnet. */
+export class PriceListMissingError extends BusinessError {
+  constructor(reason: string) {
+    super(
+      'price_list_missing',
+      `${reason} Es werden keine Beträge berechnet, solange das so ist.`,
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
 /** Der Rechnungsdienst ist nicht konfiguriert. */
 export class InvoiceRendererNotConfiguredError extends BusinessError {
   constructor() {

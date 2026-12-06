@@ -312,8 +312,14 @@ export class InstanceRestoreService {
       await this.prisma.$transaction(async (tx) => {
         const claimed = await tx.instanceRestore.updateMany({
           where: { id: restoreId, instanceId, status: 'ready' },
-          // Die Umgebung (Geheimnisse) liegt ab jetzt nur noch an der Instanz.
-          data: { status: 'adopted', adoptedAt: new Date(), message: 'Übernommen.', environmentEncrypted: null },
+          // Bewusster Tausch: Die Instanz bekommt die neue Umgebung, die alte bleibt
+          // verschlüsselt an dieser Zeile, bis die Löschung (Purge) sie mit entfernt.
+          data: {
+            status: 'adopted',
+            adoptedAt: new Date(),
+            message: 'Übernommen.',
+            environmentEncrypted: old.environmentEncrypted,
+          },
         });
         if (claimed.count !== 1) {
           throw new RestoreNotAdoptableError('Die Wiederherstellung wurde bereits übernommen.');

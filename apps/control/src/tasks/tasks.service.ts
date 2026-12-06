@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { datePlusDays, dateStringFromDate, today } from '@saas-instant/shared';
 import type { OrphanedApplication } from '../instances/instance.types';
 import { OutboxService } from '../outbox/outbox.service';
+import { PriceListMissingError } from '../invoices/invoice.errors';
 import { PricingConfigService } from '../invoices/pricing.config';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
@@ -111,11 +112,24 @@ export class TasksService {
   constructor(
     private readonly prisma: PrismaService,
     // Die Preistafel gehoert in den Kontext und nicht in die Quelle: Sie kommt
-    // aus der Umgebung (`CONTROL_PRICE_TABLE`), und eine Quelle ist ein
+    // aus dem Dienst (`PricingConfigService`), und eine Quelle ist ein
     // einfaches Objekt ohne NestJS-Einbindung.
     private readonly priceConfig: PricingConfigService,
     private readonly outbox: OutboxService,
   ) {}
+
+  /**
+   * Die Preistafel, oder `null` ohne Preisliste (keine aktive App). Nur die
+   * Stufenprüfung braucht sie und meldet den Fehler; die übrige Liste lädt weiter.
+   */
+  private priceTable() {
+    try {
+      return this.priceConfig.read();
+    } catch (exception) {
+      if (exception instanceof PriceListMissingError) return null;
+      throw exception;
+    }
+  }
 
   /**
    * Leitet alle Aufgaben aus dem Datenbestand ab. Nichts davon wird
@@ -138,7 +152,7 @@ export class TasksService {
       now: new Date(),
       since: sinceDay,
       limit: LIMIT_PER_KIND,
-      priceTable: this.priceConfig.read(),
+      priceTable: this.priceTable(),
       outbox: this.outbox.situation(),
     };
 

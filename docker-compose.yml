@@ -61,11 +61,8 @@ services:
       DATABASE_URL: postgresql://control:${CONTROL_POSTGRES_PASSWORD}@control-db:5432/control?schema=public
       NODE_ENV: production
       PORT: "3001"
-      MANIFEST_PATH: ${MANIFEST_PATH:-/app/saas-instant.manifest.yaml}
-      # Bindung an genau eine Software: install.sh schreibt den Slug in die .env.
-      # control-api bricht den Start ab, wenn er vom Manifest (product.slug) oder
-      # von der in der Datenbank gespeicherten Bindung abweicht. Leer = keine Prüfung gegen die Umgebung.
-      SAAS_INSTANT_SLUG: ${SAAS_INSTANT_SLUG:-}
+      # Manifestverzeichnis im Container (admin.yaml + apps/<slug>.yaml), unten eingehängt.
+      MANIFEST_DIR: /app/manifests
       CONTROL_APP_URL: ${CONTROL_APP_URL:-http://localhost:8080}
       CONTROL_RP_ID: ${CONTROL_RP_ID:-localhost}
       CONTROL_RP_NAME: ${CONTROL_RP_NAME:-Verwaltung}
@@ -146,8 +143,7 @@ services:
       # (kein zweites Geheimnis).
       CONTROL_BACKUP_KEY: ${BACKUP_REPORT_KEY:?BACKUP_REPORT_KEY muss gesetzt sein}
 
-      # Rechnungen: Preistafel, Datumsfenster, Ausstellerangaben.
-      CONTROL_PRICE_TABLE:
+      # Rechnungen: Datumsfenster, Ausstellerangaben.
       CONTROL_INVOICE_DATE_RETROACTIVE_DAYS:
       CONTROL_INVOICE_DATE_AHEAD_DAYS:
       CONTROL_INVOICE_ISSUER:
@@ -195,8 +191,9 @@ services:
       DEMO_LOGIN_USER:
       DEMO_LOGIN_PASS:
     volumes:
-      # Manifest dieser Verwaltung (install.sh setzt MANIFEST_FILE).
-      - ${MANIFEST_FILE:-./saas-instant.manifest.example.yaml}:/app/saas-instant.manifest.yaml:ro
+      # Manifeste dieser Verwaltung: Verwaltungs-Manifest und je App ein App-Manifest
+      # (install.sh setzt MANIFEST_HOST_DIR; ohne Wert bricht Compose ab, statt Beispieldaten zu starten).
+      - ${MANIFEST_HOST_DIR:?MANIFEST_HOST_DIR fehlt (Pfad zum Manifest-Verzeichnis, install.sh setzt ihn)}:/app/manifests:ro
     # Weg zu einer Coolify-API auf dem Host (nur relevant, wenn sie dort lauscht).
     extra_hosts:
       - "host.docker.internal:host-gateway"

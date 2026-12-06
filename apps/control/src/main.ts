@@ -16,8 +16,6 @@ import { NullAsJsonInterceptor } from './common/interceptors/null-as-json.interc
 import { ControlCharsPipe } from './common/pipes/control-chars.pipe';
 import { senderAddresses, checkSenderAlignment } from './mail/sender';
 import { checkTlsRequirement } from './mail/tls-requirement';
-import { assertEnvSlugMatches } from './installation/installation.service';
-import { ManifestService } from './manifest/manifest.service';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { gateCronJobs } from './vault/cron-gate';
 import { VaultService } from './vault/vault.service';
@@ -36,14 +34,6 @@ async function bootstrap(): Promise<void> {
   // Modus `portal`: ohne Aussteller, Client-Kennung und Geheimnis gibt es keine
   // Anmeldung. Lieber nicht starten als erst beim ersten Login scheitern.
   readSsoSettings(envFrom(config));
-
-  // Eine Verwaltung gehört zu genau einer Software: Der Slug aus der Umgebung
-  // (Compose) muss zum Manifest passen. Die Prüfung gegen die Datenbank folgt
-  // im InstallationService (OnApplicationBootstrap).
-  assertEnvSlugMatches(
-    config.get<string>('SAAS_INSTANT_SLUG'),
-    app.get(ManifestService).product.slug,
-  );
 
   // Vor allem anderen: in Produktion darf die Verschlüsselung des
   // Postausgangs nicht abgeschaltet sein. Lieber gar nicht starten als den

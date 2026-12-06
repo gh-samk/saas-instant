@@ -8,7 +8,7 @@ Selbst-hostbare Verwaltung für SaaS-Software, die pro Kunde eine eigene Instanz
 
 saas-instant ist eine Web-Anwendung für den Betreiber einer SaaS-Software. Sie hält fest, wer Kunde ist, legt für jeden Kunden eine eigene Instanz der Software an (derzeit über Coolify), beobachtet diese Instanzen und stellt Rechnungen aus. Die Software selbst, die verwaltet wird, ist nicht Teil dieses Repositories. Sie wird über ein Manifest (Produktname, Mail, Abrechnung, Provisionierung) und einen schmalen Instanz-Vertrag angebunden.
 
-Es gibt keine Mandantenfähigkeit in der Verwaltung selbst: Jede Verwaltung gehört genau einer Software und hat eine eigene Datenbank und eigene Benutzer.
+Es gibt keine Mandantenfähigkeit in der Verwaltung selbst: Eine Verwaltung betreut viele Apps und alle Kunden und hat eine eigene Datenbank und eigene Benutzer.
 
 ## Für wen
 
@@ -64,19 +64,19 @@ Aufgenommen mit den frei erfundenen Demo-Daten aus `pnpm --filter @saas-instant/
                control-db  (Postgres)          └──────────────┘──► Instanz Kunde B
                     ▲   │
         Manifest ───┘   └── ruft je Instanz: Health, Setup-Status, Kennzahlen
-   (saas-instant.manifest.yaml)              (Instanz-Vertrag)
+   (manifests/: admin.yaml, apps/*.yaml)              (Instanz-Vertrag)
 
  Modus portal: zusätzlich ein Portal mit gemeinsamer Anmeldung (Anmeldedienst `portal-auth`, OIDC) vor mehreren Verwaltungen.
 ```
 
 Der Backup-Agent (`backup-agent`) und der `docker-socket-proxy` laufen im selben Compose-Stapel, ohne veröffentlichten Port; Details in [docs/architecture.md](docs/architecture.md).
 
-- **Eine Verwaltung je Software.** Jede Software bekommt ihre eigene Verwaltung mit eigener Datenbank und eigener Anmeldung.
+- **Eine Verwaltung, viele Apps.** Jede App bringt ein eigenes Manifest mit; die Verwaltung betreut alle Apps und Kunden mit einer Datenbank und einer Anmeldung.
 - **Modus bei der Erstinstallation, danach unveränderlich:** `single` (genau eine Verwaltung) oder `portal` (mehrere Verwaltungen plus ein Portal: Liste der Verwaltungen und gemeinsame Anmeldung über den Anmeldedienst `portal-auth`, keine Kundendaten im Portal).
 - **Provisioner-Schnittstelle:** drei Operationen (anlegen, Auskunft, stoppen) und die eine Löschung für die automatische Löschung archivierter Instanzen, in v1 nur Coolify.
 - **Regel R1, nie löschen (außer 90 Tage nach Beendigung und Archivierung):** Die Verwaltung kennt genau eine Datenbank (ihre eigene) und hat keinen Codepfad, der ein Deployment oder eine Datenbank löscht, außer der automatischen Löschung einer archivierten Instanz, wenn die Organisation seit 90 Tagen beendet und die Instanz seit 90 Tagen archiviert ist (alles außer Rechnungen, Warnmail an die Admins vorher, abschaltbar). Archivieren stoppt die Instanz, das Datenvolumen bleibt bis dahin. Eine Wiederherstellung entsteht immer als **neue** Instanz; bei der Übernahme wird die alte gestoppt, nie gelöscht.
 - **Backup-Agent:** führt Sicherung und Wiederherstellung aus (die Verwaltung löst sie nur aus), HMAC-signierte Aufträge im internen Netz, Docker-Zugriff nur über einen `docker-socket-proxy` mit Allowlist.
-- **Manifest:** `saas-instant.manifest.example.yaml` beschreibt die Software (Name, Mail, Abrechnung, Provisionierung, UI).
+- **Manifeste:** `manifest.example/` enthält ein Verwaltungs-Manifest (Absender, Aussteller, UI) und je App ein App-Manifest (Name, Preise, Provisionierung).
 - **Instanz-Vertrag:** was eine Software erfüllen muss (drei Umgebungsvariablen, ein Pflicht-Endpunkt, zwei optionale).
 
 Details: [docs/architecture.md](docs/architecture.md), [docs/manifest.md](docs/manifest.md), [docs/instance-contract.md](docs/instance-contract.md).
@@ -112,7 +112,7 @@ bin/saas-instant add produkt-b        # weitere Verwaltung, nur im Modus portal
 
 Im Modus `portal` meldet jede Verwaltung über das Portal an: `install.sh` erzeugt die Geheimnisse (`portal/portal.env`, je Verwaltung ein eigenes Client-Secret), startet den Anmeldedienst, registriert die Verwaltung dort und legt beim ersten Mal das erste Portal-Konto an (Einmal-Link am Ende der Ausgabe; `--admin-email`, `--admin-name`). Hinter TLS: `--portal-url https://portal.example.com` und `--app-url https://verwaltung.example.com`. Rollen: `bin/saas-instant portal set-role <email> <slug> admin|staff`. Lokale Anmeldung gibt es dann nur noch als Notzugang (`bin/saas-instant emergency <slug> …`). Ablauf, Rollen, Step-up, Ausfall und Schlüsselwechsel: [docs/operations/sso.md](docs/operations/sso.md).
 
-`install.sh` legt je Verwaltung `installations/<slug>/` an (`.env` mit zufälligen Geheimnissen, Rechte 600, plus Kopie des Beispielmanifests), schreibt den Modus in `.saas-instant-mode` fest und startet die Container mit `docker compose`. Die Oberfläche steht danach unter `http://localhost:8080` (weitere Verwaltungen erhalten den nächsten freien Port, das Portal beginnt bei 8090).
+`install.sh` legt je Verwaltung `installations/<slug>/` an (`.env` mit zufälligen Geheimnissen, Rechte 600, plus Kopie der Beispielmanifeste), schreibt den Modus in `.saas-instant-mode` fest und startet die Container mit `docker compose`. Die Oberfläche steht danach unter `http://localhost:8080` (weitere Verwaltungen erhalten den nächsten freien Port, das Portal beginnt bei 8090).
 
 Das erste Konto wird im Container angelegt, es entsteht ein Registrierlink für einen Passkey:
 
@@ -120,13 +120,13 @@ Das erste Konto wird im Container angelegt, es entsteht ein Registrierlink für 
 bin/saas-instant emergency mein-produkt first-account admin@example.com "Vorname Nachname"
 ```
 
-Danach das Manifest `installations/<slug>/saas-instant.manifest.yaml` anpassen und die Verwaltung neu starten (das Manifest wird nur beim Start gelesen). Mit `--dry-run` zeigt `install.sh`, was geschähe, ohne etwas zu schreiben; mit `--no-start` legt es alles an, ohne Container zu starten.
+Danach die Manifeste in `installations/<slug>/manifests/` anpassen und die Verwaltung neu starten (das Manifest wird nur beim Start gelesen). Mit `--dry-run` zeigt `install.sh`, was geschähe, ohne etwas zu schreiben; mit `--no-start` legt es alles an, ohne Container zu starten.
 
 Schritt für Schritt, mit TLS und Proxy-Hinweisen: [docs/installation.md](docs/installation.md).
 
 ## Einschränkungen in v1
 
-- **Teststand:** Unit-, Integrations- (echtes Postgres) und Oberflächentests sind grün (Verwaltung: 1689 Jest-, 894 Vitest-, 633 Integrationstests; Backup-Agent 110, Rechnungsdienst 26, Anmeldedienst 19 Unit- und 45 Integrationstests, gemeinsames Anmeldepaket 31, geteilte Oberflächenbausteine 47, geteiltes Typpaket 72). Die Kontrastprüfung (`pnpm contrast`) besteht mit 150 Farbpaaren in Hell und Dunkel. Zusätzlich laufen fünf Ende-zu-Ende-Suiten mit echten Containern (`bash tests/e2e/run.sh <backup|invoice|install|vault|sso>`, [tests/e2e/README.md](tests/e2e/README.md)): **Sicherung/Wiederherstellung** (MinIO mit Object Lock, SFTP als Storage-Box-Ersatz, Mock-Coolify; 21 Schritte), **Rechnung** (Rechnungsdienst, alle Rechtsformen mit Pflichtangaben-Prüfung, ZUGFeRD-PDF/A-3b mit veraPDF geprüft, XRechnung und Factur-X mit dem KoSIT-Validator als akzeptabel bewertet, GoBD-Export mit `sha256sum -c`, Mails über Mailpit; 40 Schritte) und **Installation** (`single`, `portal` mit zweiter Verwaltung, Bindung/Slug-Abweichung, Betrieb hinter TLS mit Caddy; 34 Schritte), **Tresor** (nur Chiffretext in Tabellen und Dump, Sperre nach Neustart, falsche Passphrase, Wiederherstellungsschlüssel, Suche und GoBD-Prüfung; 21 Schritte) und **SSO** (Portal mit zwei Verwaltungen, Rollen, Step-up, gemeinsames Abmelden, Notzugang bei gestopptem Portal, manipulierte Token; 11 Schritte). Ein Beispiel der erzeugten Rechnung (fiktive Daten): [PDF](docs/examples/rechnung-zugferd-beispiel.pdf), [XRechnung-XML](docs/examples/rechnung-xrechnung-beispiel.xml). **Nicht geprüft:** Mailversand gegen einen echten Anbieter, Betrieb mit einem echten Coolify und mit einem Produktivspeicher, Prüfung der Rechnungen durch eine Behörde oder ein Steuerberatungssystem.
+- **Teststand:** Unit-, Integrations- (echtes Postgres) und Oberflächentests sind grün (Verwaltung: 1689 Jest-, 894 Vitest-, 633 Integrationstests; Backup-Agent 110, Rechnungsdienst 26, Anmeldedienst 19 Unit- und 45 Integrationstests, gemeinsames Anmeldepaket 31, geteilte Oberflächenbausteine 47, geteiltes Typpaket 72). Die Kontrastprüfung (`pnpm contrast`) besteht mit 150 Farbpaaren in Hell und Dunkel. Zusätzlich laufen fünf Ende-zu-Ende-Suiten mit echten Containern (`bash tests/e2e/run.sh <backup|invoice|install|vault|sso>`, [tests/e2e/README.md](tests/e2e/README.md)): **Sicherung/Wiederherstellung** (MinIO mit Object Lock, SFTP als Storage-Box-Ersatz, Mock-Coolify; 21 Schritte), **Rechnung** (Rechnungsdienst, alle Rechtsformen mit Pflichtangaben-Prüfung, ZUGFeRD-PDF/A-3b mit veraPDF geprüft, XRechnung und Factur-X mit dem KoSIT-Validator als akzeptabel bewertet, GoBD-Export mit `sha256sum -c`, Mails über Mailpit; 40 Schritte) und **Installation** (`single`, `portal` mit zweiter Verwaltung, Betrieb hinter TLS mit Caddy; 34 Schritte), **Tresor** (nur Chiffretext in Tabellen und Dump, Sperre nach Neustart, falsche Passphrase, Wiederherstellungsschlüssel, Suche und GoBD-Prüfung; 21 Schritte) und **SSO** (Portal mit zwei Verwaltungen, Rollen, Step-up, gemeinsames Abmelden, Notzugang bei gestopptem Portal, manipulierte Token; 11 Schritte). Ein Beispiel der erzeugten Rechnung (fiktive Daten): [PDF](docs/examples/rechnung-zugferd-beispiel.pdf), [XRechnung-XML](docs/examples/rechnung-xrechnung-beispiel.xml). **Nicht geprüft:** Mailversand gegen einen echten Anbieter, Betrieb mit einem echten Coolify und mit einem Produktivspeicher, Prüfung der Rechnungen durch eine Behörde oder ein Steuerberatungssystem.
 - **Der Backup-Agent ist nur gegen eine kleine Compose-Attrappe und Ersatz-Gegenstellen getestet**, nicht gegen eine echte Coolify-Installation und nicht gegen einen Produktivspeicher. Die Prüfung in der Verwaltung ist eine Prüfsumme der verschlüsselten Datei; ob sich eine Sicherung entschlüsseln und einspielen lässt, zeigt nur eine Rückspielprobe mit Ihrem privaten Schlüssel (wird nur einmal angezeigt und nirgends gespeichert). Der Docker-Zugriff des Agents bleibt ein Restrisiko ([docs/operations/security-model.md](docs/operations/security-model.md)).
 - **Tresor: Wer alle Passphrasen und den Wiederherstellungsschlüssel verliert, verliert die Kundendaten**, auch in den Sicherungen. Die Verschlüsselung schützt Datenbank, Dumps und Sicherungen, nicht aber einen entsperrten, laufenden Server gegen Root-Zugriff; Mails und der Rechnungsdienst erhalten Klartext. Mitarbeiterkonten bleiben unverschlüsselt, ebenso festgeschriebene Rechnungen und Protokolleinträge aus der Zeit vor dem Tresor (unveränderlich, siehe oben); Protokolleinträge, die bei gesperrtem Tresor entstehen (Anmeldungen), ebenfalls. Eine entzogene Passphrase schützt nicht gegen eine Kopie der Datenbank, die schon damit entsperrt werden konnte; dafür bräuchte es einen Wechsel des Datenschlüssels, den diese Version nicht kennt. Suche und Sortierung laufen im Speicher und sind für Hunderte bis wenige Tausend Organisationen ausgelegt.
 - **Gemeinsame Anmeldung (Modus `portal`):** Das Portal wird zum zentralen Anmeldepunkt; fällt es aus, bleibt je Verwaltung nur der Notzugang. Nicht geprüft: Passkey in einem echten Browser mit echtem Authenticator, Betrieb des Anmeldedienstes hinter TLS. Admin-Aktionen im Portal selbst verlangen keinen Step-up, die Anmeldebremse zählt nur im Prozessspeicher, neue Konten erhalten keine Einladungsmail (Einmal-Link von Hand weitergeben).
@@ -145,7 +145,7 @@ Schritt für Schritt, mit TLS und Proxy-Hinweisen: [docs/installation.md](docs/i
 | Datei | Inhalt |
 |---|---|
 | [docs/installation.md](docs/installation.md) | Installation, Konfiguration, TLS und Proxy |
-| [docs/manifest.md](docs/manifest.md) | alle Felder des Software-Manifests |
+| [docs/manifest.md](docs/manifest.md) | alle Felder der Manifeste (Verwaltung und App) |
 | [docs/architecture.md](docs/architecture.md) | Aufbau, Provisioner, Regel R1, Modi |
 | [docs/instance-contract.md](docs/instance-contract.md) | was eine Software erfüllen muss |
 | [docs/i18n.md](docs/i18n.md) | Oberflächentexte |

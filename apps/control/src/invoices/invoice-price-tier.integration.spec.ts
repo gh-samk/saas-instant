@@ -6,6 +6,7 @@ import {
   cleanUp,
   createCompany,
   disconnect,
+  ensureApp,
   newPrefix,
   prisma,
   sendDouble,
@@ -27,7 +28,7 @@ const SOURCE = { ip: '203.0.113.7', userAgent: 'Jest-Integration' };
 const actor = { userId: null, name: 'sam' };
 const emptyEnvironment = { get: () => undefined } as unknown as ConfigService;
 
-const prices = new PricingConfigService(emptyEnvironment, undefined, prisma);
+const prices = new PricingConfigService(undefined, prisma);
 const audit = new AuditService(prisma);
 const invoices = new InvoiceService(
   prisma,
@@ -41,11 +42,16 @@ const companies = new CompanyService(prisma, audit, sendDouble(), prices);
 beforeAll(async () => {
   await prisma.priceTier.deleteMany();
   await prisma.priceList.deleteMany();
+  await prisma.app.deleteMany();
+  await ensureApp('preisstufe-app');
   await prices.onModuleInit();
 });
 
 afterAll(async () => {
   await cleanUp(PREFIX);
+  await prisma.priceTier.deleteMany();
+  await prisma.priceList.deleteMany();
+  await prisma.app.deleteMany();
   await disconnect();
 });
 

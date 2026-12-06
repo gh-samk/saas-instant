@@ -190,3 +190,17 @@ describe('stufePruefen — wen sie gar nicht erst betrachtet', () => {
     expect(written).toEqual([]);
   });
 });
+
+describe('stufePruefen — ohne Preisliste', () => {
+  it('meldet einen sichtbaren Hinweis, statt nichts zu melden, sobald es etwas zu prüfen gäbe', async () => {
+    const context = { ...contextWith([company('klein')], constant(5, 5)), priceTable: null };
+    const { total, tasks } = await tierCheck.collect(context);
+    expect(total).toBe(1);
+    expect(tasks[0]).toMatchObject({ kind: 'tier_check', urgency: 'high' });
+  });
+
+  it('meldet nichts und scheitert nicht, wenn es keine Kandidaten gibt', async () => {
+    const context = { ...contextWith([], []), priceTable: null };
+    await expect(tierCheck.collect(context)).resolves.toEqual({ total: 0, tasks: [] });
+  });
+});

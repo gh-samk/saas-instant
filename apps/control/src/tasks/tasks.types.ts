@@ -169,7 +169,7 @@ export interface TasksContext {
    * der Durchschnitt gebildet wird.
    *
    * Sie steht im KONTEXT und wird nicht in der Quelle gelesen, weil sie aus
-   * der Umgebung kommt (`CONTROL_PRICE_TABLE`) und ein `PricingConfigService`
+   * der Umgebung kommt (`PricingConfigService`) und ein `PricingConfigService`
    * dafuer noetig ist. Eine Quelle ist ein einfaches Objekt ohne
    * NestJS-Einbindung; bekaeme sie den Dienst einzeln, muesste jede kuenftige
    * Quelle wissen, wie man an ihn kommt.
@@ -179,7 +179,7 @@ export interface TasksContext {
    * haben; die Aufgabe „Stufe pruefen" waere dann eine Aussage ueber Preise,
    * die niemand vereinbart hat.
    */
-  priceTable: PriceTable;
+  priceTable: PriceTable | null;
   /** Stand beider Postausgänge — aus dem Speicher, ohne neue Probe. */
   outbox: readonly OutboxSituation[];
 }

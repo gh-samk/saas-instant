@@ -1,0 +1,49 @@
+# Verwaltungs-Manifest (Beispiel). Liegt als admin.yaml im Verzeichnis MANIFEST_DIR
+# (Vorgabe ./manifests). Es gilt für die ganze Verwaltung, alle Apps und alle Kunden.
+# Die Apps stehen je als apps/<slug>.yaml daneben (Vorlage: apps/beispiel-app.yaml).
+# Alle Abschnitte sind optional; fehlende Werte fallen auf neutrale Vorgaben zurück.
+
+mail:
+  senderName: Beispiel Verwaltung      # Absender der Verwaltung selbst (Anmeldecodes); je App überschreibbar
+  senderAddress: noreply@example.com
+  footer: |
+    Diese Nachricht wurde automatisch versendet.
+  imprint: |
+    Example Company, Example Street 1, 12345 Example City
+  domain: example.com                 # optional; Vorgabe: Domäne von senderAddress
+  replyTo: hello@example.com          # optional; Vorgabe: senderAddress
+  websiteUrl: https://example.com     # optional, https
+  legalLinks:                         # optional; Verweise der Mail-Fußzeile
+    - text: Impressum
+      url: https://example.com/imprint
+    - text: Datenschutz
+      url: https://example.com/privacy
+  inquiryTo: contact@example.com      # optional; Ziel des öffentlichen Anfrageweges
+
+billing:
+  issuer:
+    name: Example Company
+    address: Example Street 1, 12345 Example City
+    taxId: DE123456789
+    email: billing@example.com
+    bankDetails: IBAN DE00 0000 0000 0000 0000 00
+  # Optionale Rechnungsangaben (sonst Umgebung CONTROL_INVOICE_* bzw. neutrale Vorgaben):
+  #   legalForm (company | sole_proprietor | association),
+  #   street, postalCode, city, country, seat, phone, contactName, creditorId,
+  #   bankName, iban, bic, registerCourt, registerNumber, legalNotice
+  # Optional, nur bei persönlich haftender Gesellschafterin (z. B. GmbH & Co. KG); ohne
+  # generalPartnerName druckt die Rechnung diesen Block nicht:
+  #   generalPartnerName, generalPartnerSeat, generalPartnerRegisterCourt,
+  #   generalPartnerRegisterNumber, managingDirectors (Komma-getrennt)
+  # Optional: retentionYears (Aufbewahrung festgeschriebener Rechnungen, 1 bis 30; Vorgabe 8)
+
+provisioning:
+  # Eigene Coolify-Anwendungen des Betriebs (z. B. die Verwaltung selbst), die der
+  # Abgleich nicht als verwaist meldet. Die Instanz-Angaben je App stehen im App-Manifest.
+  ownApplications: []
+
+ui:
+  # productName: Meine Verwaltung   # optional: Name der Verwaltung in Oberfläche und Anmeldeseite
+  # logoUrl: https://example.com/logo.svg   # optional (https); ohne Angabe zeigt die Oberfläche die Initiale
+  # Die Instanz-Domain zeigt die Oberfläche nur, wenn beim Build VITE_INSTANCE_BASE_DOMAIN
+  # gesetzt ist (z. B. example.com); sonst steht nur die Subdomain.

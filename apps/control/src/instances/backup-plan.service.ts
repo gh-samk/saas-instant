@@ -31,7 +31,7 @@ export class BackupPlanService {
    * Standard 8). Der Agent richtet die Aufbewahrung des Rechnungsarchivs danach.
    */
   retentionYears(): number {
-    const years = this.manifest.billing.retentionYears;
+    const years = this.manifest.admin.billing.retentionYears;
     return typeof years === 'number' && Number.isInteger(years) && years >= 1
       ? years
       : DEFAULT_RETENTION_YEARS;

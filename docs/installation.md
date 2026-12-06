@@ -52,8 +52,8 @@ Optionen (aus `./install.sh --help`):
 Was `install.sh` anlegt:
 
 - `.saas-instant-mode` (nur beim ersten Lauf)
-- `installations/<slug>/.env`, Rechte 600: Compose-Projektname, `SAAS_INSTANT_SLUG`, Port (ab 8080, der nächste freie), `CONTROL_APP_URL`, `CONTROL_RP_ID`, `COOKIE_SECURE`, `CONTROL_TRUST_PROXY`, zufällige Werte für `CONTROL_POSTGRES_PASSWORD`, `JWT_SECRET`, `CONTROL_CONFIG_KEY` und für den Backup-Agent (`BACKUP_AGENT_SECRET`, `AGENT_STATE_KEY`, `BACKUP_REPORT_KEY`, `BACKUP_DB_PASSWORD`), und `MANIFEST_FILE`. Steht im Manifest unter `provisioning.instanceDomainBase` eine echte Domain (nicht der Platzhalter `example.com`), trägt `install.sh` sie als `CONTROL_INSTANCE_BASE_DOMAIN` ein (Verweise der Oberfläche auf Instanzen, siehe [manifest.md](manifest.md)). Existiert die `.env` schon, bleiben ihre Werte unverändert.
-- `installations/<slug>/saas-instant.manifest.yaml`: Kopie von `saas-instant.manifest.example.yaml`, mit Ihrer Kennung als `product.slug` (nur falls sie dort noch `mein-produkt` heißt)
+- `installations/<slug>/.env`, Rechte 600: Compose-Projektname, `SAAS_INSTANT_SLUG`, Port (ab 8080, der nächste freie), `CONTROL_APP_URL`, `CONTROL_RP_ID`, `COOKIE_SECURE`, `CONTROL_TRUST_PROXY`, zufällige Werte für `CONTROL_POSTGRES_PASSWORD`, `JWT_SECRET`, `CONTROL_CONFIG_KEY` und für den Backup-Agent (`BACKUP_AGENT_SECRET`, `AGENT_STATE_KEY`, `BACKUP_REPORT_KEY`, `BACKUP_DB_PASSWORD`), und `MANIFEST_HOST_DIR`. Steht im App-Manifest unter `provisioning.instanceDomainBase` eine echte Domain (nicht der Platzhalter `example.com`), trägt `install.sh` sie als `CONTROL_INSTANCE_BASE_DOMAIN` ein (Verweise der Oberfläche auf Instanzen, siehe [manifest.md](manifest.md)). Existiert die `.env` schon, bleiben ihre Werte unverändert.
+- `installations/<slug>/manifests/admin.yaml` (Verwaltungs-Manifest) und `installations/<slug>/manifests/apps/<slug>.yaml` (App-Manifest): Kopien von `manifest.example/`, die App-Datei mit Ihrer Kennung als `product.slug`
 - im Modus `portal` zusätzlich `portal/portal.env` (Port ab 8090, Aussteller-Adresse und die Geheimnisse des Anmeldedienstes, Rechte 600) und `portal/registry/registry.json` (Liste der Verwaltungen; nur dieses Unterverzeichnis wird in den Portal-nginx gemountet, `portal.env` bleibt außerhalb. Eine ältere `portal/registry.json` verschiebt `install.sh` bzw. `bin/saas-instant` beim nächsten Lauf dorthin)
 
 Danach startet `docker compose` je Verwaltung die Dienste `control-db` (Postgres 16), `control-db-roles` (Einmalauftrag), `control-api`, `control-web`, `invoice-renderer`, `backup-agent` und `docker-socket-proxy`; im Modus `portal` zusätzlich das Portal samt Anmeldedienst. Beim Start der API laufen die Datenbankmigrationen (`prisma migrate deploy`). Das Sicherungsziel richten Sie danach in den Einstellungen ein ([operations/backup-and-recovery.md](operations/backup-and-recovery.md)).
@@ -99,7 +99,7 @@ Das Kommando gibt einen Registrierlink aus (15 Minuten gültig, das Konto bekomm
 
 `<kennung>` ist Benutzername oder E-Mail-Adresse. Es gibt kein „Passwort vergessen“ per E-Mail.
 
-Dann das Manifest anpassen: `installations/<slug>/saas-instant.manifest.yaml`, Felder siehe [manifest.md](manifest.md). Das Manifest wird **nur beim Start** gelesen. Ein ungültiges Manifest verhindert den Start (mit allen Fehlern in der Log-Ausgabe); eine fehlende Datei führt zu neutralen Vorgaben und einer Warnung. Nach Änderungen:
+Dann die Manifeste anpassen: `installations/<slug>/manifests/`, Felder siehe [manifest.md](manifest.md). Die Manifeste werden **nur beim Start** gelesen. Ein ungültiges Manifest verhindert den Start (mit allen Fehlern in der Log-Ausgabe); ein fehlendes Verzeichnis führt zu neutralen Vorgaben ohne App und einer Warnung. Weitere Apps: je eine Datei `apps/<slug>.yaml` im selben Verzeichnis. Nach Änderungen:
 
 ```bash
 bin/saas-instant down mein-produkt && bin/saas-instant up mein-produkt
@@ -171,7 +171,7 @@ Ohne `CONTROL_COOLIFY_TOKEN` bleibt die Instanzverwaltung sichtbar aus (HTTP 503
 2. Die UUIDs von Projekt, Server und Deploy-Key aus Ihrer Coolify-Installation.
 3. Ein Git-Repository mit der Compose-Definition Ihrer Software (Vorlage: `docker-compose.coolify.yml`, die den [Instanz-Vertrag](instance-contract.md) zeigt) und der Deploy-Key mit Lesezugriff darauf.
 4. SMTP-Daten, die jede neue Instanz mitbekommt. Ohne Host und Absender wird **keine** Instanz angelegt.
-5. Im Manifest den Abschnitt `provisioning` (Basisdomain, Präfix, Pfade, Repository), siehe [manifest.md](manifest.md).
+5. Im App-Manifest den Abschnitt `provisioning` (Basisdomain, Präfix, Pfade, Repository), siehe [manifest.md](manifest.md).
 
 Umgebungsvariablen, die der Code liest (`apps/control/src/coolify/coolify.config.ts` für den Anbieter, `apps/control/src/instances/instance-contract.service.ts` für den Instanz-Vertrag; Rangfolge: Umgebung, dann Manifest, dann Vorgabe):
 
@@ -210,8 +210,7 @@ Auswahl der im Code gelesenen Variablen, die nicht Teil der Pflichtwerte sind:
 | `CONTROL_BROADCAST_ENABLED`, `CONTROL_BROADCAST_PER_RUN`, `CONTROL_BROADCAST_INTERVAL_MS`, `CONTROL_BROADCAST_RETRY_MINUTES` | Versandlauf der Rundmails: ein/aus, Mails je Lauf (Vorgabe 20), Abstand zwischen zwei Mails in ms (Vorgabe 5000), Grundabstand der Wiederholung in Minuten (Vorgabe 15) |
 | `AUTH_MODE`, `PORTAL_ISSUER`, `PORTAL_INTERNAL_URL`, `PORTAL_CLIENT_ID`, `PORTAL_CLIENT_SECRET`, `PORTAL_POST_LOGOUT_URI` | Anmeldung über das Portal; `install.sh` setzt sie im Modus `portal` ([operations/sso.md](operations/sso.md)) |
 | `BACKUP_AGENT_URL`, `BACKUP_AGENT_SECRET`, `BACKUP_REPORT_KEY` | Verbindung zum Backup-Agent (Vorgabe `http://backup-agent:8787`); `install.sh` erzeugt die Geheimnisse |
-| `SAAS_INSTANT_SLUG` | Bindung an die Software (siehe [manifest.md](manifest.md)); `install.sh` setzt sie |
-| `CONTROL_PRICE_TABLE` | Preistafel als JSON; wirkt nur als Startwert, solange die Datenbank noch keine Preisliste hat (danach gilt Einstellungen → Preise). Ist sie gesetzt und fehlerhaft, startet die Anwendung nicht |
+| `SAAS_INSTANT_SLUG` | Kennung der Installation (nur `install.sh` und `bin/saas-instant` lesen sie); die Verwaltung selbst ist an keine App gebunden |
 | `CONTROL_INVOICE_*` | Ausstellerangaben der Rechnung (überschreiben `billing.issuer`); wirken nur als Startwert, bis die Firmendaten in der Datenbank stehen (danach gilt Einstellungen → Firmendaten). `CONTROL_INVOICE_DATE_RETROACTIVE_DAYS` und `CONTROL_INVOICE_DATE_AHEAD_DAYS` begrenzen das Rechnungsdatum und gelten immer |
 
 Die vollständige, kommentierte Liste steht in `apps/control/.env.example`. `docker-compose.yml` reicht alle diese Variablen unter ihrem Namen im Code an `control-api` durch: Was in der `.env` steht, kommt im Container an; was fehlt, bleibt dort ungesetzt, und die Vorgabe des Codes (oder des Manifests) gilt. Neue Variablen im Code gehören in den `environment:`-Block von `control-api` (Schreibweise `NAME:` ohne Wert).

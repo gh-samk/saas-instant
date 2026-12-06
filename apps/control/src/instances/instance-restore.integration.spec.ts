@@ -275,13 +275,13 @@ describe('Meldeweg und Sicherungsplan', () => {
   it('die Antwort des Plans trägt die Aufbewahrungsfrist (Manifest, sonst 8) und die Instanzen', async () => {
     const { mock } = build();
     const { instance } = await withInstanceAndBackup(mock);
-    const withYears = { ...manifest, billing: { retentionYears: 10 } } as never;
+    const withYears = { ...manifest, admin: { billing: { retentionYears: 10 } } } as never;
     const answer = await new BackupPlanService(prisma, withYears, ACTIVE).response();
     expect(answer.retentionYears).toBe(10);
     expect(Array.isArray(answer.instances)).toBe(true);
     expect(answer.instances.map((p) => p.subdomain)).toContain(instance.subdomain);
 
-    const standard = { ...manifest, billing: { retentionYears: null } } as never;
+    const standard = { ...manifest, admin: { billing: { retentionYears: null } } } as never;
     expect((await new BackupPlanService(prisma, standard, ACTIVE).response()).retentionYears).toBe(8);
   });
 });
@@ -506,6 +506,8 @@ describe('Übernahme', () => {
     const { mock, restores, instance, old, restore, company } = await readyRestore();
     const instancesBefore = await prisma.instance.count();
     const backupsBefore = await prisma.backup.count({ where: { instanceId: instance.id } });
+    const oldEnvironment = (await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).environmentEncrypted;
+    const newEnvironment = restore.environmentEncrypted;
 
     const adopted = await restores.adopt(instance.id, restore.id, ACTOR, SOURCE);
     expect(adopted.status).toBe('adopted');
@@ -523,6 +525,10 @@ describe('Übernahme', () => {
     });
     // Die Umgebung der neuen Anwendung ist mit übergegangen (verschlüsselt, nicht leer).
     expect(row.environmentEncrypted).not.toBeNull();
+    expect(row.environmentEncrypted).toBe(newEnvironment);
+    // Tauschen statt löschen: die alte Umgebung liegt jetzt an der Wiederherstellung (bis zur Löschung).
+    const swapped = await prisma.instanceRestore.findUniqueOrThrow({ where: { id: restore.id } });
+    expect(swapped.environmentEncrypted).toBe(oldEnvironment);
     // Nichts verschwunden:
     expect(await prisma.instance.count()).toBe(instancesBefore);
     expect(await prisma.backup.count({ where: { instanceId: instance.id } })).toBe(backupsBefore);
