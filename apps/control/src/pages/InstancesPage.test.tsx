@@ -28,6 +28,9 @@ const ENTRY = {
   url: 'https://beispiel.example.com',
   status: 'active',
   createdAt: '2026-09-12T08:48:13.000Z',
+  archivedAt: null,
+  deletedAt: null,
+  appSlug: 'soziolog',
   company: { id: COMPANY_ID, name: 'Beispiel e. V. mit einem sehr langen Namen, der nicht abgeschnitten werden darf' },
   appVersion: '1.4.2',
   activePersons: 12,
@@ -145,6 +148,73 @@ describe('Instanzliste', () => {
       expect(window.location.pathname).toBe(`/companies/${COMPANY_ID}`);
     });
     expect(window.location.search).toContain('tab=instance');
+  });
+
+  it('zeigt den Status „Pausiert" im Klartext', async () => {
+    mockFetch((path) =>
+      path.includes('/api/instances')
+        ? new Response(JSON.stringify([{ ...ENTRY, status: 'paused' }]), { status: 200 })
+        : new Response('{}', { status: 200 }),
+    );
+    window.history.pushState({}, '', '/instances');
+    renderWithI18n(<App />);
+
+    await screen.findByText('beispiel');
+    expect(within(screen.getByRole('table')).getByText('Pausiert')).toBeInTheDocument();
+  });
+
+  it('filtert auf „Gelöscht": Eckdaten ohne Link und Aktionen, Filter geht an den Server', async () => {
+    const gone = {
+      ...ENTRY,
+      id: 'i9',
+      subdomain: 'weg',
+      url: 'https://weg.example.com',
+      status: 'archived',
+      archivedAt: '2026-10-01',
+      deletedAt: '2026-10-15',
+    };
+    const called = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.includes('/api/auth/csrf')) return new Response(JSON.stringify({ csrfToken: 'abc' }), { status: 200 });
+      if (path.includes('/api/auth/me')) return new Response(JSON.stringify(STATE), { status: 200 });
+      if (path.includes('/api/instances')) {
+        return new Response(JSON.stringify(path.includes('deleted=only') ? [gone] : [ENTRY]), { status: 200 });
+      }
+      if (path.includes('/api/settings/apps')) {
+        return new Response(JSON.stringify([{ slug: 'soziolog', name: 'SozioLog', iconUrl: null }]), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    });
+    vi.stubGlobal('fetch', called);
+    window.history.pushState({}, '', '/instances');
+    renderWithI18n(<App />);
+
+    await screen.findByText('beispiel');
+    expect(called.mock.calls.some(([u]) => String(u).includes('deleted=exclude'))).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Gelöscht' }));
+    const table = within(await screen.findByRole('table', { name: 'Gelöschte Instanzen' }));
+    expect(table.getByText('weg.example.com')).toBeInTheDocument();
+    expect(table.getByText('SozioLog')).toBeInTheDocument();
+    expect(table.getByText('01.10.2026')).toBeInTheDocument();
+    expect(table.getByText('15.10.2026')).toBeInTheDocument();
+    expect(table.queryByRole('link')).toBeNull();
+    expect(table.queryByRole('button')).toBeNull();
+    expect(called.mock.calls.some(([u]) => String(u).includes('deleted=only'))).toBe(true);
+  });
+
+  it('sagt es, wenn keine Instanz gelöscht ist', async () => {
+    mockFetch((path) =>
+      path.includes('/api/instances')
+        ? new Response(path.includes('deleted=only') ? '[]' : JSON.stringify([ENTRY]), { status: 200 })
+        : new Response('{}', { status: 200 }),
+    );
+    window.history.pushState({}, '', '/instances');
+    renderWithI18n(<App />);
+
+    await screen.findByText('beispiel');
+    fireEvent.click(screen.getByRole('button', { name: 'Gelöscht' }));
+    expect(await screen.findByText('Keine gelöschte Instanz.')).toBeInTheDocument();
   });
 
   it('sagt, wo eine Instanz angelegt wird, solange es keine gibt', async () => {

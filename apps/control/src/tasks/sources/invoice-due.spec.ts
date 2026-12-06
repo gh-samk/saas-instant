@@ -16,7 +16,7 @@ const Today = '2026-09-01';
 
 function contextWith(rows: unknown[]): TasksContext {
   const prisma = {
-    company: { findMany: () => Promise.resolve(rows) },
+    subscription: { findMany: () => Promise.resolve(rows) },
   } as unknown as PrismaService;
 
   return {
@@ -25,12 +25,12 @@ function contextWith(rows: unknown[]): TasksContext {
     now: new Date(`${Today}T08:00:00Z`),
     since: '2026-08-25',
     limit: 25,
-    priceTable: PRICE_PRESETS,
+    priceTables: new Map([['app-1', PRICE_PRESETS]]),
     outbox: [],
   };
 }
 
-/** Instanzstart so, dass das Abo an `aboFrom` berechenbar wird. */
+/** Ein zahlendes Abo, das an `aboFrom` berechenbar wird (Ende der Testphase). */
 function company(fields: {
   aboFrom: string;
   paymentInterval: 'monthly' | 'half_yearly' | 'yearly';
@@ -40,19 +40,23 @@ function company(fields: {
     cancelledFrom?: string | null;
   }[];
 }) {
-  const start = new Date(`${fields.aboFrom}T00:00:00.000Z`);
-  start.setUTCDate(start.getUTCDate() - 14);
   return {
-    id: 'o1',
-    name: 'Kollektiv Grünspecht e. V.',
-    status: 'paying',
+    appId: 'app-1',
+    app: { slug: 'app-1' },
     paymentInterval: fields.paymentInterval,
-    instanceStartDate: start,
-    invoices: (fields.invoices ?? []).map((r) => ({
-      status: r.status,
-      servicePeriodUntil: toDate(r.until),
-      cancelledInvoiceId: r.cancelledFrom ?? null,
-    })),
+    trialEndsAt: new Date(`${fields.aboFrom}T00:00:00.000Z`),
+    company: {
+      id: 'o1',
+      name: 'Kollektiv Grünspecht e. V.',
+      subscriptions: [{ phase: 'paying' }],
+      invoices: (fields.invoices ?? []).map((r) => ({
+        status: r.status,
+        servicePeriodUntil: toDate(r.until),
+        cancelledInvoiceId: r.cancelledFrom ?? null,
+        // Eine Rechnung ohne App-Bezug (freie Posten) deckt jedes Abo ab.
+        lines: [{ appId: null }],
+      })),
+    },
   };
 }
 
@@ -192,7 +196,7 @@ describe('rechnungFaellig — wen sie gar nicht erst betrachtet', () => {
   it('fragt nur nach zahlenden Organisationen MIT Preisvereinbarung', async () => {
     let seen: Record<string, unknown> | undefined;
     const prisma = {
-      company: {
+      subscription: {
         findMany: (args: { where: Record<string, unknown> }) => {
           seen = args.where;
           return Promise.resolve([]);
@@ -203,9 +207,9 @@ describe('rechnungFaellig — wen sie gar nicht erst betrachtet', () => {
     await invoiceDue.collect({ ...contextWith([]), prisma });
 
     expect(seen).toMatchObject({
-      status: 'paying',
+      phase: 'paying',
       paymentInterval: { not: null },
-      instanceStartDate: { not: null },
+      trialEndsAt: { not: null },
     });
     // Ohne Preisvereinbarung greift `preisangabe_fehlt`. Zwei Aufgaben fuer
     // dieselbe Luecke waeren zwei Zeilen fuer eine Handlung.
@@ -218,10 +222,10 @@ describe('rechnungFaellig — wen sie gar nicht erst betrachtet', () => {
   it('legt nichts an — die Quelle kennt keinen Schreibvorgang', async () => {
     const written: string[] = [];
     const prisma = new Proxy(
-      { company: { findMany: () => Promise.resolve([]) } },
+      { subscription: { findMany: () => Promise.resolve([]) } },
       {
         get(target: Record<string, unknown>, name: string) {
-          if (name === 'company') return target['company'];
+          if (name === 'subscription') return target['subscription'];
           written.push(name);
           return {};
         },

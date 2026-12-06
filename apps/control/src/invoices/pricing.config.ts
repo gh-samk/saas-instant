@@ -158,6 +158,12 @@ export function issues(table: PriceTable): string[] {
     }
   }
 
+  return [...error, ...rateIssues(table)];
+}
+
+/** Steuersatz und Fristen einer Preistafel, unabhängig von ihren Stufen (eine Liste ohne aktive Stufe ist gültig). */
+export function rateIssues(table: Omit<PriceTable, 'tiers'>): string[] {
+  const error: string[] = [];
   if (!Number.isFinite(table.taxRate) || table.taxRate < 0) {
     error.push('steuersatz muss 0 oder größer sein.');
   }
@@ -167,7 +173,6 @@ export function issues(table: PriceTable): string[] {
   if (!Number.isInteger(table.paymentDueDays) || table.paymentDueDays < 0) {
     error.push('paymentDueDays muss eine ganze Zahl ab 0 sein.');
   }
-
   return error;
 }
 
@@ -206,9 +211,9 @@ interface AppPrices {
  * `PrismaService` (reine Unit-Tests) gilt Manifest/Vorgaben.
  *
  * Ohne Angabe einer App gilt die Standard-App (die einzige aktive, bei
- * mehreren die erste nach Slug). TODO P2b: Aufrufer ohne App-Kontext
- * (Rechnung, Stufenprüfung, Preisseite) übergeben die App des Abos; dann
- * entfällt die Standard-App.
+ * mehreren die erste nach Slug). Aufrufer mit App-Kontext (Abo, Rechnungsposten,
+ * Stufenprüfung) übergeben die App; die Standard-App bleibt nur für Stellen
+ * ohne App-Auswahl in der Oberfläche (UI 2.0: App-Auswahl).
  */
 @Injectable()
 export class PricingConfigService implements OnModuleInit {
@@ -231,6 +236,13 @@ export class PricingConfigService implements OnModuleInit {
    * fehlenden `CONTROL_CONFIG_KEY`.
    */
   onModuleInit(): void | Promise<void> {
+    // Der Wert wird nie gelesen oder ausgegeben: eine gesetzte, aber wirkungslose Preistafel wäre eine stille Fehlkonfiguration.
+    if ((process.env['CONTROL_PRICE_TABLE'] ?? '') !== '') {
+      throw new Error(
+        'CONTROL_PRICE_TABLE wird seit 2.0 nicht mehr unterstützt und muss entfernt werden. ' +
+          'Preise je App unter Einstellungen → Apps → Preise pflegen.',
+      );
+    }
     // Mit Datenbank asynchron (befüllen + laden); ohne Datenbank wie bisher
     // SYNCHRON, damit eine kaputte Tafel den Start unmittelbar abbricht.
     if (this.prisma) return this.initFromDatabase();
@@ -274,7 +286,7 @@ export class PricingConfigService implements OnModuleInit {
    */
   read(appId?: string): PriceTable {
     if (!this.prisma) return this.readFallback(this.manifest?.defaultApp);
-    const id = appId ?? this.defaultAppId;
+    const id = appId ?? this.defaultAppId; // UI 2.0: App-Auswahl (ohne App gilt die Standard-App)
     const hit = id !== null ? this.cache.get(id) : undefined;
     if (!hit) {
       throw new PriceListMissingError(
@@ -286,10 +298,10 @@ export class PricingConfigService implements OnModuleInit {
     return hit.table;
   }
 
-  /** Die Stufe zu einem Schlüssel — auch eine archivierte — oder `null`. */
+  /** Die Stufe zu einem Schlüssel — auch eine archivierte — oder `null`. Bestandsschutz: Laufende zahlende Abos behalten eine archivierte Stufe und werden zum Altpreis abgerechnet. */
   tier(key: string | null, appId?: string): PriceTier | null {
     if (key === null) return null;
-    const id = appId ?? this.defaultAppId;
+    const id = appId ?? this.defaultAppId; // UI 2.0: App-Auswahl (ohne App gilt die Standard-App)
     return (
       this.read(appId).tiers.find((s) => s.key === key) ??
       (id !== null ? this.cache.get(id)?.archived.find((s) => s.key === key) : undefined) ??
@@ -308,6 +320,7 @@ export class PricingConfigService implements OnModuleInit {
   }
 
   /** Liest die Preisliste einer App aus der DB in den Zwischenspeicher. */
+  // UI 2.0: App-Auswahl (ohne App gilt die Standard-App)
   async reload(appId = this.defaultAppId): Promise<StoredPriceList | null> {
     if (appId === null) return null;
     const stored = await this.readStored(appId);
@@ -321,7 +334,10 @@ export class PricingConfigService implements OnModuleInit {
       averageDays: stored.averageDays,
       paymentDueDays: stored.paymentDueDays,
     };
-    const defects = issues(table);
+    // Eine Preisliste ohne aktive Stufe ist gültig (letzte Stufe archiviert): Abrechnung und Vorschlag finden dann keine
+    // Stufe, zahlende Abos ohne Betrag landen in der Aufgabe `price_info_missing`. Nur vorhandene Stufen werden geprüft.
+    // Ohne aktive Stufe entfällt nur die Prüfung „mindestens eine Stufe"; Steuersatz und Fristen werden weiter geprüft.
+    const defects = table.tiers.length === 0 ? rateIssues(table) : issues(table);
     if (defects.length > 0) {
       throw new PriceConfigurationInvalidError(
         defects.map((m) => `Preisliste (Datenbank): ${m}`),
@@ -365,6 +381,22 @@ export class PricingConfigService implements OnModuleInit {
     return this.seedIfEmpty(appId, slug === undefined ? undefined : this.manifest?.app(slug));
   }
 
+  /** Die Startwerte einer App (Manifest, sonst Vorgaben) als Preisliste, OHNE etwas zu speichern (Anzeige vor dem ersten Speichern). */
+  async startValues(appId: string): Promise<StoredPriceList> {
+    const slug = (await this.prisma!.app.findUnique({ where: { id: appId }, select: { slug: true } }))?.slug;
+    const app = slug === undefined ? undefined : this.manifest?.app(slug);
+    // Eine App ohne Stufen im Manifest hat keine: keine Vorgabestufen, nur Steuersatz und Fristen als Startwerte.
+    const table: PriceTable = app && priceTableFromManifest(app.billing)
+      ? this.readFallback(app)
+      : {
+          tiers: [],
+          taxRate: app?.billing.taxRatePercent ?? PRICE_PRESETS.taxRate,
+          averageDays: app?.billing.averageDays ?? PRICE_PRESETS.averageDays,
+          paymentDueDays: app?.billing.paymentTermDays ?? PRICE_PRESETS.paymentDueDays,
+        };
+    return { ...table, currency: 'EUR', updatedAt: null, allTiers: table.tiers.map((t) => ({ ...t, archived: false })) };
+  }
+
   private async seedIfEmpty(appId: string, app: AppManifest | undefined): Promise<boolean> {
     const prisma = this.prisma!;
     const exists = await prisma.priceList.findUnique({
@@ -372,6 +404,9 @@ export class PricingConfigService implements OnModuleInit {
       select: { appId: true },
     });
     if (exists) return false;
+    // Ohne Stufen im Manifest gibt es keine Preisliste (keine Vorgabepreise): Rechnungen bleiben gesperrt, bis die
+    // Betreiberin Preise speichert.
+    if (!app || !priceTableFromManifest(app.billing)) return false;
     const table = this.readFallback(app);
     await prisma.$transaction(async (tx) => {
       await tx.priceList.createMany({

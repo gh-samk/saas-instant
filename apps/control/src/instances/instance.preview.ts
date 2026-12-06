@@ -20,12 +20,12 @@ import { PreviewMissingError } from './instance.errors';
  */
 export async function consumePreview(
   prisma: PrismaService,
-  companyId: string,
+  subscriptionId: string,
   subdomain: string,
 ): Promise<string> {
   const candidate = await prisma.instancePreview.findFirst({
     where: {
-      companyId,
+      subscriptionId,
       subdomain,
       usedAt: null,
       validUntil: { gt: new Date() },

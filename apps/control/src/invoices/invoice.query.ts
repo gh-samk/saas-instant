@@ -129,7 +129,7 @@ export const RESPONSE_FIELDS = {
  * holte den ganzen Inhalt.
  */
 export async function withDocumentMarker(
-  prisma: PrismaService,
+  prisma: PrismaService | Prisma.TransactionClient,
   rows: InvoiceWithoutDocument[],
 ): Promise<InvoiceResponse[]> {
   if (rows.length === 0) return [];
@@ -151,7 +151,7 @@ export async function withDocumentMarker(
 
 /** Eine einzelne Rechnung als Antwort. */
 export async function getInvoice(
-  prisma: PrismaService,
+  prisma: PrismaService | Prisma.TransactionClient,
   id: string,
 ): Promise<InvoiceResponse> {
   const row = await prisma.invoice.findUnique({

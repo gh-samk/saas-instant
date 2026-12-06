@@ -15,7 +15,7 @@ import { sourceFrom } from '../common/inquiry-source';
 import { IssuerConfigService } from '../invoices/document/issuer.config';
 import { isHttpUrl } from '../common/http-url';
 import { IntakeService, WEBSITE_MESSAGE } from './intake.service';
-import { IntakeAccessService } from './intake-access.service';
+import { IntakeAccessService, type CheckedAccessToken } from './intake-access.service';
 import {
   thanksPage,
   checkPage,
@@ -28,6 +28,7 @@ import {
   nextStep,
   checkPaymentPairingInForm,
   CheckStep,
+  PaidTerms,
   Steps,
   previousStep,
 } from './steps';
@@ -179,17 +180,11 @@ export class IntakePublicController {
     // Prüfung — es wird ja nichts abgeschickt, nur zurückgeblättert.
     const change = /^step-([1-5])$/.exec(target);
     if (change) {
-      return this.showStep(res, token, checked.companyName, Number(change[1]), inputs);
+      return this.showStep(res, token, checked, Number(change[1]), inputs);
     }
 
     if (target === 'back') {
-      return this.showStep(
-        res,
-        token,
-        checked.companyName,
-        previousStep(from, paymentMethod),
-        inputs,
-      );
+      return this.showStep(res, token, checked, previousStep(from, paymentMethod), inputs);
     }
 
     // „Absenden" gehoert auf die eigene Route `/absenden` (engeres Limit).
@@ -198,7 +193,7 @@ export class IntakePublicController {
     // beantwortet statt abgewiesen. Ein Weg, der funktioniert hat, soll
     // nicht daran scheitern, dass es einen zweiten gibt.
     if (target === 'submit') {
-      return this.submitForm(res, token, checked.companyName, inputs, req);
+      return this.submitForm(res, token, checked, inputs, req);
     }
 
     // WEITER: erst prüfen, was dieser Schritt verlangt.
@@ -219,7 +214,7 @@ export class IntakePublicController {
     }
 
     const after = nextStep(from, paymentMethod);
-    return this.showStep(res, token, checked.companyName, after, inputs);
+    return this.showStep(res, token, checked, after, inputs);
   }
 
   /**
@@ -255,13 +250,7 @@ export class IntakePublicController {
     const checked = await this.accesses.check(token);
     if (!checked) return this.invalid(res);
 
-    return this.submitForm(
-      res,
-      token,
-      checked.companyName,
-      this.inputsFrom(body),
-      req,
-    );
+    return this.submitForm(res, token, checked, this.inputsFrom(body), req);
   }
 
   /**
@@ -278,10 +267,11 @@ export class IntakePublicController {
   private async submitForm(
     res: Response,
     token: string,
-    companyName: string,
+    checked: CheckedAccessToken,
     inputs: Inputs,
     req: Request,
   ): Promise<void> {
+    const companyName = checked.companyName;
     const result = await this.intake.save(
       token,
       inputs,
@@ -297,6 +287,7 @@ export class IntakePublicController {
           companyName,
           step: CheckStep,
           inputs,
+          paid: checked.paid,
           error: result.error.map((f) => ({
             field: f.field,
             message: `${f.label} fehlt noch.`,
@@ -314,12 +305,13 @@ export class IntakePublicController {
           companyName,
           step: CheckStep,
           inputs,
+          paid: checked.paid,
           error: result.error,
         }),
       );
     }
 
-    this.send(res, HttpStatus.OK, thanksPage(companyName));
+    this.send(res, HttpStatus.OK, thanksPage(companyName, checked.paid));
   }
 
   // --- Hilfsmittel --------------------------------------------------------
@@ -327,10 +319,11 @@ export class IntakePublicController {
   private async showStep(
     res: Response,
     token: string,
-    companyName: string,
+    checked: CheckedAccessToken,
     step: number,
     inputs: Inputs,
   ): Promise<void> {
+    const companyName = checked.companyName;
     const creditor = await this.creditor();
     const page =
       step >= CheckStep
@@ -340,6 +333,7 @@ export class IntakePublicController {
             step: CheckStep,
             inputs,
             creditor,
+            paid: checked.paid,
           })
         : stepPage({
             token,
@@ -360,7 +354,7 @@ export class IntakePublicController {
    * anzeigen.
    */
   private inputsFrom(body: Record<string, unknown>): Inputs {
-    const allowed = new Set(allFields('direct_debit').map((f) => f.name));
+    const allowed = new Set([...allFields('direct_debit'), ...PaidTerms].map((f) => f.name));
     const result: Record<string, string> = {};
     for (const [name, value] of Object.entries(body)) {
       if (!allowed.has(name)) continue;

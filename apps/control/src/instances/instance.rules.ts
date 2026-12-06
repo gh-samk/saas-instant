@@ -27,6 +27,13 @@ export const BACKUP_MISSING_AFTER_DAYS = 2;
  */
 export const NO_ENTRY_DAYS = 45;
 
+/**
+ * Schlüssel (Typ `date`) in `Metric.values`, den die Aufgabe „Seit 45 Tagen
+ * kein Eintrag" liest. Eine App, die ihn im Manifest deklariert, nimmt daran
+ * teil; ohne ihn gibt es für sie schlicht keine solche Aufgabe.
+ */
+export const LAST_ENTRY_KEY = 'last_entry_at';
+
 /** Fester Vergleichszeitraum der Kennzahlen: „vor drei Wochen". */
 export const COMPARISON_DAYS = 21;
 

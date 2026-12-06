@@ -2,6 +2,7 @@ import { Reflector } from '@nestjs/core';
 import { LoginFailedError } from '../errors/business-error';
 import { buildLogin, TEST_PASSWORD } from '../../test-support/login-provisioning';
 import { WITHOUT_SECOND_FACTOR } from '../decorators/without-second-factor.decorator';
+import { AppSettingsController } from '../../settings/app-settings.controller';
 import { SecondFactorGuard } from './second-factor.guard';
 
 // argon2 ist absichtlich langsam.
@@ -147,5 +148,44 @@ describe('SecondFactorGuard', () => {
 
   it('benutzt denselben Metadatenschlüssel wie der Decorator', () => {
     expect(WITHOUT_SECOND_FACTOR).toBe('withoutSecondFactor');
+  });
+});
+
+/**
+ * Das Frischefenster von zehn Minuten an der Route, die Mailvorlagen speichert (`PUT /settings/apps/:slug/mails/:kind`),
+ * und die Ausnahme der lesenden Route.
+ */
+describe('SecondFactorGuard an den Mail-Vorlagen-Routen', () => {
+  async function guardFor(handler: object, evidenceAgeMs: number) {
+    const provisioning = await buildLogin({ loginCodeEnabled: true });
+    const guard = new SecondFactorGuard(new Reflector(), provisioning.access);
+    const req = {
+      user: provisioning.sessionUser,
+      sessionEvidenceAt: new Date(Date.now() - evidenceAgeMs),
+      body: {},
+      ip: '203.0.113.5',
+      headers: { 'user-agent': 'Jest' },
+    };
+    const context = { getHandler: () => handler, switchToHttp: () => ({ getRequest: () => req }) };
+    return { guard, context };
+  }
+  const proto = AppSettingsController.prototype as unknown as Record<string, object>;
+  const MINUTE = 60 * 1000;
+
+  it('PUT: eine Anmeldung von vor 11 Minuten braucht einen Nachweis (401), die von vor 9 Minuten nicht', async () => {
+    const stale = await guardFor(proto['saveMail']!, 11 * MINUTE);
+    const rejected = await stale.guard.canActivate(stale.context as never).catch((error: unknown) => error);
+    expect(rejected).toBeInstanceOf(LoginFailedError);
+    expect((rejected as LoginFailedError).getStatus()).toBe(401);
+
+    const fresh = await guardFor(proto['saveMail']!, 9 * MINUTE);
+    await expect(fresh.guard.canActivate(fresh.context as never)).resolves.toBe(true);
+  });
+
+  it('DELETE verlangt dasselbe Fenster; GET (nur Lesen) braucht auch nach Stunden keinen Nachweis', async () => {
+    const stale = await guardFor(proto['resetMail']!, 11 * MINUTE);
+    await expect(stale.guard.canActivate(stale.context as never)).rejects.toBeInstanceOf(LoginFailedError);
+    const read = await guardFor(proto['listMails']!, 25 * 60 * MINUTE);
+    await expect(read.guard.canActivate(read.context as never)).resolves.toBe(true);
   });
 });

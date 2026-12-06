@@ -25,7 +25,7 @@ function setup(opts: { target: boolean; last: Partial<Record<'control' | 'invoic
     now: NOW,
     since: '2026-09-03',
     limit: 25,
-    priceTable: PRICE_PRESETS,
+    priceTables: new Map([['app-1', PRICE_PRESETS]]),
     outbox: [],
   };
   return { context, findFirst };

@@ -58,11 +58,11 @@ async function createWith(subdomain: string, commit: string | null) {
   );
   const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)));
   const company = await createCompany(PREFIX);
-  await service.createPreview(company.id, subdomain, ACTOR, SOURCE);
-  await service.create(company.id, subdomain, ACTOR, SOURCE);
+  await service.createPreview(company.subscriptionId, subdomain, ACTOR, SOURCE);
+  await service.create(company.subscriptionId, subdomain, ACTOR, SOURCE);
 
   const end = async () =>
-    prisma.instance.findUniqueOrThrow({ where: { companyId: company.id } });
+    prisma.instance.findUniqueOrThrow({ where: { subscriptionId: company.subscriptionId } });
   await waitUntil(async () => {
     const i = await end();
     return i.status === 'active' || i.message?.startsWith('Fehlgeschlagen') === true;

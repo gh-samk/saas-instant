@@ -228,3 +228,24 @@ export function allFields(paymentMethod: string | undefined): readonly Field[] {
     (s) => s.number !== 5 || needsMandate(paymentMethod),
   ).flatMap((s) => s.fields);
 }
+
+/**
+ * Die Zustimmungen einer ZAHLENDEN Buchung (AGB und Auftragsverarbeitungsvertrag). Sie stehen nur in der
+ * Prüfansicht und nur, wenn der Zugang zu einer Buchung gehört; der Server verlangt sie beim Absenden
+ * (`IntakeService.save`) unabhängig vom Formular. Der Wortlaut hier IST der gespeicherte Nachweis: Er
+ * kommt vom Server, nie aus dem Formular.
+ */
+export const PaidTerms: readonly Field[] = [
+  {
+    name: 'terms',
+    label: 'Wir haben die Allgemeinen Geschäftsbedingungen (AGB) gelesen und nehmen sie an.',
+    kind: 'checkbox',
+    required: true,
+  },
+  {
+    name: 'dpa',
+    label: 'Wir haben den Auftragsverarbeitungsvertrag (AVV) gelesen und schließen ihn ab.',
+    kind: 'checkbox',
+    required: true,
+  },
+];

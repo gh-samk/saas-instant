@@ -2,9 +2,10 @@ import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync } 
 import { basename, extname, join } from 'path';
 import { parse as parseYaml } from 'yaml';
 import { ManifestError, type AdminManifest, type AppManifest } from './manifest.types';
+import { loadIcon, type AppIcon } from './icon';
 import { checkAppSettings } from './sections/app';
 import { checkAdminBilling, checkAppBilling } from './sections/billing';
-import { checkMail } from './sections/mail';
+import { checkMail, SENDER_NAME } from './sections/mail';
 import { checkProduct } from './sections/product';
 import { checkAdminProvisioning, checkProvisioning } from './sections/provisioning';
 import { checkUi } from './sections/ui';
@@ -54,7 +55,7 @@ export function checkAppManifest(raw: unknown, source = 'inline'): AppManifest {
   const manifest: AppManifest = {
     product,
     // EINE Namensquelle: Ohne eigenen `mail.senderName` heißt der Absender wie die App.
-    mail: { senderName: textField(mail, 'senderName', 'mail', product.name, error, { notEmpty: true }) },
+    mail: { senderName: textField(mail, 'senderName', 'mail', product.name, error, { notEmpty: true, ...SENDER_NAME }) },
     billing: checkAppBilling(root['billing'], error),
     provisioning: checkProvisioning(root['provisioning'], error),
     app: checkAppSettings(root['app'], error),
@@ -73,6 +74,8 @@ export interface LoadedApp {
   /** Dateiinhalt, wie er auf der Platte steht (wird in `App.manifestText` gespiegelt). */
   text: string;
   path: string;
+  /** Das Icon aus `product.icon`, schon geprüft und gelesen; `null` ohne Angabe. */
+  icon: AppIcon | null;
 }
 
 export interface LoadResult {
@@ -180,7 +183,15 @@ export function loadManifestDir(dir: string): LoadResult {
       if (apps.some((a) => a.manifest.product.slug === manifest.product.slug)) {
         throw new ManifestError(path, [`product.slug "${manifest.product.slug}" kommt doppelt vor`]);
       }
-      apps.push({ manifest, text, path });
+      let icon: AppIcon | null = null;
+      if (manifest.product.icon !== undefined) {
+        try {
+          icon = loadIcon(dir, manifest.product.icon);
+        } catch (e) {
+          throw new ManifestError(path, [`product.icon: ${(e as Error).message}`]);
+        }
+      }
+      apps.push({ manifest, text, path, icon });
     } catch (e) {
       collect(path, e);
     }

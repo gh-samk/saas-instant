@@ -10,7 +10,7 @@ import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provi
  * Das Manifest STEUERT die Anlage: Hostmuster, Umgebungsvorlagen, Compose-Quelle
  * und Health-Pfad kommen bei Coolify und beim Health-Check tatsächlich an.
  */
-function setup(provisioning: Record<string, unknown>) {
+function setup(provisioning: Record<string, unknown>, others: Record<string, Record<string, unknown>> = {}) {
   const errors: string[] = [];
   const section = checkProvisioning(provisioning, errors);
   expect(errors).toEqual([]);
@@ -24,7 +24,15 @@ function setup(provisioning: Record<string, unknown>) {
   };
   const config = new InstanceContractService(
     { get: (n: string) => values[n] } as unknown as ConfigService,
-    { provisioning: section } as unknown as ManifestService,
+    {
+      provisioning: section,
+      app: (slug: string) => {
+        const raw = slug === 'app' ? provisioning : others[slug];
+        if (raw === undefined) return undefined;
+        const fehler: string[] = [];
+        return { provisioning: checkProvisioning(raw, fehler) };
+      },
+    } as unknown as ManifestService,
   );
   const mock = new ProviderMock();
   const updates: unknown[] = [];
@@ -56,13 +64,14 @@ describe('Manifest-gesteuerte Anlage einer Instanz', () => {
     subdomainPattern: 'app-{slug}.{base}',
     instancePrefix: 'crm',
     healthPath: '/gesund',
+    repository: 'git@git.example.com:a/compose.git',
     instanceEnv: { TENANT: '{subdomain}', OPEN: '{setupToken}', READ: '{metricsToken}', HOST: '{domain}' },
   };
 
   it('nimmt Hostmuster, Namenspräfix und Umgebungsvorlagen aus dem Manifest', async () => {
     const { service, mock, updates, provider } = setup(MANIFEST);
 
-    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider);
+    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider, 'app');
 
     const app = mock.applicationsList[0];
     expect(app.name).toBe('crm-muster');
@@ -80,15 +89,35 @@ describe('Manifest-gesteuerte Anlage einer Instanz', () => {
     expect(updates).toContainEqual({ where: { id: 'i1' }, data: { providerRef: app.uuid } });
   });
 
+  it('legt jede App aus IHRER Compose-Quelle an — zwei Apps, zwei Repositories', async () => {
+    const other = { ...MANIFEST, repository: 'git@git.example.com:b/compose.git', composePath: '/b.yml' };
+    const { service, mock, provider } = setup(MANIFEST, { buch: other });
+
+    await service.executeFrom('i1', 'eins', { metricsToken: 'mt', setupToken: 'st' }, provider, 'app');
+    await service.executeFrom('i2', 'zwei', { metricsToken: 'mt', setupToken: 'st' }, provider, 'buch');
+
+    expect([...mock.sources.values()]).toEqual([
+      { repository: 'git@git.example.com:a/compose.git', composePath: '/docker-compose.coolify.yml' },
+      { repository: 'git@git.example.com:b/compose.git', composePath: '/b.yml' },
+    ]);
+  });
+
+  it('legt ohne App oder mit unbekannter App nichts an — kein Rückfall auf die Standard-App', async () => {
+    const { service, mock, provider } = setup(MANIFEST);
+    await service.executeFrom('i1', 'x', { metricsToken: 'mt', setupToken: 'st' }, provider);
+    await service.executeFrom('i2', 'y', { metricsToken: 'mt', setupToken: 'st' }, provider, 'gibtsnicht');
+    expect(mock.calls).not.toContain('createApplication');
+  });
+
   it('prüft die Gesundheit am deklarierten Pfad des richtigen Hosts', async () => {
     const { service, health, provider } = setup(MANIFEST);
-    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider);
+    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider, 'app');
     expect(health).toHaveBeenCalledWith('app-muster.kunden.example.com', '/gesund');
   });
 
   it('legt die Umgebung VERSCHLÜSSELT an der Instanz ab — lesbar nur mit dem Schlüssel', async () => {
     const { service, updates, crypto, provider } = setup(MANIFEST);
-    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider);
+    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider, 'app');
     const stored = (
       updates as { where: { id: string }; data: { environmentEncrypted?: string } }[]
     ).find((u) => u.data.environmentEncrypted !== undefined);
@@ -103,7 +132,7 @@ describe('Manifest-gesteuerte Anlage einer Instanz', () => {
 
   it('lässt bei unbekanntem Anbieter nichts entstehen und meldet es der Karte', async () => {
     const { service, mock, updates } = setup(MANIFEST);
-    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, 'unbekannt');
+    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, 'unbekannt', 'app');
     expect(mock.calls).not.toContain('createApplication');
     const last = updates[updates.length - 1] as { data: { message: string } };
     expect(last.data.message).toContain('Unbekannter Anbieter');
@@ -112,7 +141,7 @@ describe('Manifest-gesteuerte Anlage einer Instanz', () => {
   it('meldet das Scheitern des Anbieters im Klartext an die Karte', async () => {
     const { service, mock, updates, provider } = setup(MANIFEST);
     mock.deployments.set('attrappe-deploy-attrappe-app-1', 'failed');
-    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider);
+    await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider, 'app');
     const last = updates[updates.length - 1] as { data: { message: string } };
     expect(last.data.message).toContain('Fehlgeschlagen: Das erste Deployment endete mit „failed"');
   });

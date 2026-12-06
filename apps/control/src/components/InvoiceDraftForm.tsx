@@ -54,6 +54,8 @@ interface LinesDraft {
   unit: string;
   /** Preisstufe aus dem Vorschlag; leer = kein Stufenbezug. */
   priceTierKey: string;
+  /** App des Abos, zu dem die Stufe gehört; leer = freier Posten. */
+  appId: string;
 }
 
 let keyCounter = 0;
@@ -76,6 +78,7 @@ function emptyLines(): LinesDraft {
     taxRate: String(TAX_RATE_DEFAULT),
     unit: 'C62',
     priceTierKey: '',
+    appId: '',
   };
 }
 
@@ -96,6 +99,7 @@ function linesFrom(invoice: Invoice): LinesDraft[] {
     taxRate: decimalFieldValue(p.taxRate),
     unit: normalizeUnit(p.unit),
     priceTierKey: p.priceTierKey ?? '',
+    appId: p.appId ?? '',
   }));
 }
 
@@ -482,6 +486,7 @@ export function InvoiceDraftForm({
       unitPriceNet: centAsFieldValue(template.unitPriceNetCent),
       unit: template.unit,
       priceTierKey: template.priceTierKey,
+      appId: template.appId ?? '',
     }));
     setLines((alt) => {
       const onlyEmptyStartRow =
@@ -587,6 +592,7 @@ export function InvoiceDraftForm({
           taxRate,
           unit: p.unit,
           ...(p.priceTierKey === '' ? {} : { priceTierKey: p.priceTierKey }),
+          ...(p.appId === '' ? {} : { appId: p.appId }),
         });
       }
     }
@@ -835,7 +841,7 @@ export function InvoiceDraftForm({
                           ? t('components.invoiceDraftForm.title')
                           : t('components.invoiceDraftForm.title2')
                       }
-                      className="grid h-11 w-11 shrink-0 sm:h-9 sm:w-9 place-items-center rounded-lg text-leise transition-colors hover:bg-flaeche-3 hover:text-gefahr disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-leise"
+                      className="grid h-11 w-11 shrink-0 lg:h-9 lg:w-9 place-items-center rounded-lg text-leise transition-colors hover:bg-flaeche-3 hover:text-gefahr disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-leise"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -902,7 +908,7 @@ export function InvoiceDraftForm({
                         {t('components.invoiceDraftForm.label11')}</span>
                       <p className="ziffern-tabellarisch px-3 py-2 text-sm text-leise">
                         {amounts.complete
-                          ? formatAmountCent(amounts.grossCent)
+                          ? formatAmountCent(amounts.netCent)
                           : '—'}
                       </p>
                     </div>

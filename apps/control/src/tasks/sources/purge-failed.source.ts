@@ -1,6 +1,7 @@
 import type { Prisma } from '.prisma/control-client';
 import { dateStringFromDate, datePlusDays, deletionDay } from '@saas-instant/shared';
-import { dueArchive, endedCompany } from '../../instances/expired-archive';
+import { dueArchive, endedSubscription } from '../../instances/expired-archive';
+import { derivedStatus } from '../../subscriptions/subscription.status';
 import { urgencyFrom } from '../urgency';
 import type { TasksContext, TaskSource, SourceResult } from '../tasks.types';
 
@@ -22,7 +23,7 @@ export const purgeFailed: TaskSource = {
     // Nicht beendete Organisationen (werden nie gelöscht) und löschbare, die hängen. Eine erst kürzlich beendete wartet nur.
     const where: Prisma.InstanceWhereInput = {
       ...dueArchive(graceDay),
-      OR: [{ company: { status: { not: 'ended' } } }, endedCompany(graceDay)],
+      OR: [{ subscription: { phase: { not: 'ended' } } }, endedSubscription(graceDay)],
     };
     const [rows, total] = await Promise.all([
       context.prisma.instance.findMany({
@@ -30,7 +31,13 @@ export const purgeFailed: TaskSource = {
         select: {
           subdomain: true,
           archivedAt: true,
-          company: { select: { id: true, name: true, status: true, endedAt: true } },
+          subscription: {
+            select: {
+              phase: true,
+              endedAt: true,
+              company: { select: { id: true, name: true, subscriptions: { select: { phase: true } } } },
+            },
+          },
         },
         orderBy: { archivedAt: 'asc' },
         take: context.limit,
@@ -42,7 +49,7 @@ export const purgeFailed: TaskSource = {
       total,
       tasks: rows.map((row) => {
         // Wie bei der Löschung: die spätere der beiden Fristen zählt.
-        const dueAt = [row.archivedAt as Date, row.company.endedAt]
+        const dueAt = [row.archivedAt as Date, row.subscription.endedAt]
           .filter((date): date is Date => date !== null)
           .map((date) => deletionDay(dateStringFromDate(date)))
           .sort()
@@ -51,20 +58,24 @@ export const purgeFailed: TaskSource = {
           kind: 'purge_failed' as const,
           dueAt,
           urgency: urgencyFrom(dueAt, context.todayDay),
-          title: `Löschung von ${row.company.name} fehlgeschlagen`,
+          title: `Löschung von ${row.subscription.company.name} fehlgeschlagen`,
           reason:
-            row.company.status !== 'ended'
-              ? `Die Instanz ${row.subdomain} sollte am ${dueAt} gelöscht werden. Die Organisation ist nicht beendet, ` +
-                'deshalb wird nichts gelöscht. Setze den Status auf „Beendet“, dann löscht der nächste Nachtlauf.'
+            row.subscription.phase !== 'ended'
+              ? `Die Instanz ${row.subdomain} sollte am ${dueAt} gelöscht werden. Das Abo ist nicht beendet, ` +
+                'deshalb wird nichts gelöscht. Setze die Phase des Abos auf „Archiviert“, dann löscht der nächste Nachtlauf.'
               : `Die Instanz ${row.subdomain} sollte am ${dueAt} gelöscht werden und ist noch da. ` +
                 'Prüfe, ob das Anbieter-Token das Löschrecht hat und der Sicherungs-Agent läuft; ' +
                 'der Grund steht im Protokoll. Die Löschung wird nachts wiederholt.',
           action: {
             kind: 'company_open' as const,
             label: 'Organisation öffnen',
-            target: `/companies/${row.company.id}`,
+            target: `/companies/${row.subscription.company.id}`,
           },
-          company: { id: row.company.id, name: row.company.name, status: row.company.status },
+          company: {
+            id: row.subscription.company.id,
+            name: row.subscription.company.name,
+            status: derivedStatus(row.subscription.company.subscriptions),
+          },
         };
       }),
     };

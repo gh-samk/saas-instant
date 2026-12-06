@@ -14,7 +14,7 @@ const demo: PublicInquiryDto = {
 };
 
 const pilot: PublicInquiryDto = {
-  inquiryKind: 'pilot',
+  inquiryKind: 'trial',
   email: 'alex@example.com',
   name: 'Alex',
   company: 'Solawi Beispiel',
@@ -25,14 +25,14 @@ const pilot: PublicInquiryDto = {
 
 describe('systemRow', () => {
   it('ist EINE Zeile und nennt Art und Tag', () => {
-    expect(systemRow('pilot', '2026-08-31', false)).toBe(
-      'Pilot-Anfrage über das Formular, 31.08.2026',
+    expect(systemRow('trial', '2026-08-31', false)).toBe(
+      'Testphase-Anfrage über das Formular, 31.08.2026',
     );
   });
 
   it('vermerkt die AGB-Zustimmung in Worten des Systems', () => {
-    expect(systemRow('pilot', '2026-09-12', false, true)).toBe(
-      'Pilot-Anfrage über das Formular, 12.09.2026 · AGB-Zustimmung erteilt',
+    expect(systemRow('trial', '2026-09-12', false, true)).toBe(
+      'Testphase-Anfrage über das Formular, 12.09.2026 · AGB-Zustimmung erteilt',
     );
   });
 
@@ -45,7 +45,7 @@ describe('systemRow', () => {
   it('enthält KEINEN Fremdtext — auch nicht die Adresse ([K1])', () => {
     // Diese Notiz ist unveränderlich. Was unveränderlich ist, darf ein
     // Unbeteiligter nicht schreiben können.
-    const row = systemRow('pilot', '2026-08-31', true);
+    const row = systemRow('trial', '2026-08-31', true);
     expect(row).not.toContain('@');
     expect(row).not.toContain(pilot.email);
     expect(row).not.toContain('Solawi Beispiel');
@@ -98,8 +98,8 @@ describe('submittedDetails', () => {
 describe('subjectFor', () => {
   it('unterscheidet Demo und Pilot', () => {
     expect(subjectFor('demo')).toBe('Neue Demo-Anfrage');
-    expect(subjectFor('pilot', 'Solawi Beispiel')).toBe(
-      'Pilotphase-Anfrage – Solawi Beispiel',
+    expect(subjectFor('trial', 'Solawi Beispiel')).toBe(
+      'Testphase-Anfrage – Solawi Beispiel',
     );
   });
 });
@@ -125,7 +125,7 @@ describe('notificationRows', () => {
     expect(demoRows[0]).toMatch(/\.$/);
 
     const pilotRows = notificationRows(pilot, pilot.email, 'org-1', URL);
-    expect(pilotRows[0]).toContain('Pilotphase');
+    expect(pilotRows[0]).toContain('Testphase');
     expect(pilotRows[0]).not.toBe(demoRows[0]);
   });
 
@@ -210,8 +210,8 @@ describe('Die Benachrichtigung sagt, was wirklich passiert ist (15.09.2026)', ()
     expect(subjectFor('demo', undefined, 'send_failed')).toBe(
       'Neue Demo-Anfrage – bitte von Hand antworten',
     );
-    expect(subjectFor('pilot', 'Solawi Beispiel', 'already_triggered')).toBe(
-      'Pilotphase-Anfrage – Solawi Beispiel',
+    expect(subjectFor('trial', 'Solawi Beispiel', 'already_triggered')).toBe(
+      'Testphase-Anfrage – Solawi Beispiel',
     );
   });
 });

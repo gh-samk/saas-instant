@@ -1,5 +1,4 @@
 import type { Prisma } from '.prisma/control-client';
-import { today, toDate } from '@saas-instant/shared';
 import type {
   CompanyCreateDto,
   CompanyUpdateDto,
@@ -29,7 +28,6 @@ const TextFields = [
   'deputyEmail',
   'deputyPhone',
   'deputyRole',
-  'priceTier',
   'vatId',
   'buyerReference',
   'electronicAddress',
@@ -37,11 +35,7 @@ const TextFields = [
   'notes',
 ] as const;
 
-/** Tagesdaten `YYYY-MM-DD`, die als `@db.Date` gespeichert werden. */
-const DateFields = ['instanceStartDate'] as const;
-
 type TextField = (typeof TextFields)[number];
-type DateField = (typeof DateFields)[number];
 
 /**
  * Übersetzt die geschickten Stammdaten in Prisma-Daten.
@@ -62,21 +56,12 @@ export function masterDataAfterPrisma(
   for (const field of TextFields) {
     const value = raw[field] as string | null | undefined;
     if (value === undefined) continue;
-    // Eine leere Preisstufe ist keine Preisstufe: sonst gilt sie als vereinbarter Preis.
-    data[field as TextField] =
-      field === 'priceTier' && value !== null && value.trim() === '' ? null : value;
-  }
-  for (const field of DateFields) {
-    const value = raw[field] as string | null | undefined;
-    if (value !== undefined) {
-      data[field as DateField] = value === null ? null : toDate(value);
-    }
+    data[field as TextField] = value;
   }
 
-  // `iban`, `sepaMandat*` und `customAmount` fehlen hier absichtlich:
-  // Sie laufen ausschliesslich ueber `CompanyService.zahlungsdatenSetzen`
-  // hinter dem ZweitfaktorGuard ([W4]).
-  if (dto.paymentInterval !== undefined) data.paymentInterval = dto.paymentInterval;
+  // `iban` und `sepaMandat*` fehlen hier absichtlich: Sie laufen ausschliesslich
+  // ueber `CompanyService.paymentDetailsSet` hinter dem ZweitfaktorGuard ([W4]).
+  // Status, Preisstufe, Rhythmus und Betrag gehoeren dem Abo.
   if (dto.paymentMethod !== undefined) data.paymentMethod = dto.paymentMethod;
   if (dto.buyerType !== undefined) data.buyerType = dto.buyerType;
   if (dto.source !== undefined) data.source = dto.source;
@@ -102,8 +87,6 @@ export function createAfterPrisma(
   return {
     ...masterData,
     name: dto.name,
-    ...(dto.status !== undefined ? { status: dto.status } : {}),
-    ...(dto.status === 'ended' ? { endedAt: toDate(today()) } : {}),
     contactName: dto.contactName ?? null,
     contactEmail: dto.contactEmail ?? null,
     contactPhone: dto.contactPhone ?? null,

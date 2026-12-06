@@ -4,6 +4,8 @@ import {
   tierFor,
 } from '../../invoices/pricing.tier';
 import type { PriceTier } from '../../invoices/pricing.types';
+import { derivedStatus } from '../../subscriptions/subscription.status';
+import { COMPANY_REF_SELECT } from '../company-ref';
 import { urgencyFrom } from '../urgency';
 import type {
   Task,
@@ -13,7 +15,7 @@ import type {
 } from '../tasks.types';
 
 /**
- * Zahlende Organisationen, deren gemessene Größe nicht mehr zur vereinbarten
+ * Zahlende Abos, deren gemessene Größe nicht mehr zur vereinbarten
  * Preisstufe passt.
  *
  * SIE ÄNDERT KEINE PREISVEREINBARUNG (R5). Diese Datei schreibt nichts. Sie
@@ -43,28 +45,32 @@ export const tierCheck: TaskSource = {
   kind: 'tier_check',
 
   async collect(context: TasksContext): Promise<SourceResult> {
-    const candidates = await context.prisma.company.findMany({
+    // Je ABO, gegen die Preistafel SEINER App.
+    const candidates = await context.prisma.subscription.findMany({
       where: {
-        status: 'paying',
+        phase: 'paying',
         priceTier: { not: null },
         customAmount: null,
         instance: { isNot: null },
       },
       select: {
-        id: true,
-        name: true,
-        status: true,
+        appId: true,
         priceTier: true,
+        app: { select: { slug: true } },
+        company: { select: COMPANY_REF_SELECT },
         instance: { select: { id: true } },
       },
     });
     // Der Name ist verschluesselt: im Speicher sortieren.
-    candidates.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    candidates.sort((a, b) => a.company.name.localeCompare(b.company.name, 'de'));
     if (candidates.length === 0) return { total: 0, tasks: [] };
-    // Ohne Preisliste lässt sich keine Stufe prüfen: ein sichtbarer Hinweis statt
-    // Schweigen, und die übrigen Quellen laden weiter.
-    const priceTable = context.priceTable;
-    if (priceTable === null) {
+    // Ohne Preisliste einer App lässt sich ihre Stufe nicht prüfen: ein sichtbarer
+    // Hinweis statt Schweigen, und die übrigen Quellen laden weiter.
+    const missing = candidates.find((k) => !context.priceTables.has(k.appId));
+    if (missing !== undefined) {
+      // Das Ziel ist die Detailseite der ersten betroffenen App (Reiter „Preise" ist dort der erste); ohne Slug die Liste.
+      const app = await context.prisma.app.findUnique({ where: { id: missing.appId }, select: { slug: true } });
+      const target = app === null ? '/settings?tab=apps' : `/settings/apps/${encodeURIComponent(app.slug)}`;
       return {
         total: 1,
         tasks: [
@@ -73,8 +79,8 @@ export const tierCheck: TaskSource = {
             dueAt: context.todayDay,
             urgency: 'high',
             title: 'Preisstufen können nicht geprüft werden',
-            reason: 'Es gibt keine aktive App mit Preisliste. Ohne sie lässt sich keine Preisstufe prüfen.',
-            action: { kind: 'price_agree', label: 'Preise öffnen', target: '/settings' },
+            reason: 'Mindestens eine App mit zahlenden Abos hat keine aktive Preisliste. Ohne sie lässt sich keine Preisstufe prüfen.',
+            action: { kind: 'price_agree', label: 'Preise öffnen', target },
           },
         ],
       };
@@ -83,22 +89,25 @@ export const tierCheck: TaskSource = {
     // Derselbe Zeitraum wie beim Preisvorschlag: er endet HEUTE und umfasst
     // `averageDays` Tage. Die Schwellen kommen aus derselben Preistafel,
     // die auch die Rechnung benutzt — geraten wird hier nichts.
-    const from = datePlusDays(
-      context.todayDay,
-      -(priceTable.averageDays - 1),
-    );
+    const fromOf = (appId: string) =>
+      datePlusDays(context.todayDay, -(context.priceTables.get(appId)!.averageDays - 1));
 
-    // EINE Abfrage für alle Instanzen statt einer je Organisation. Bei
-    // neunzig Tagen und einer Zeile je Tag ist das die Größenordnung, in der
-    // ein N+1 auf der Startseite spürbar wird.
-    const measurements = await context.prisma.metric.findMany({
-      where: {
-        instanceId: { in: candidates.map((k) => k.instance!.id) },
-        date: { gte: toDate(from), lte: toDate(context.todayDay) },
-        fetchSuccessful: true,
-      },
-      select: { instanceId: true, date: true, activePersons: true },
-    });
+    // EINE Abfrage je Zeitraum statt einer je Abo: Der Zeitraum hängt nur an der
+    // Preisliste der App, also gibt es höchstens so viele Abfragen wie Apps.
+    const measurements = (
+      await Promise.all(
+        [...new Set(candidates.map((k) => k.appId))].map((appId) =>
+          context.prisma.metric.findMany({
+            where: {
+              instanceId: { in: candidates.filter((k) => k.appId === appId).map((k) => k.instance!.id) },
+              date: { gte: toDate(fromOf(appId)), lte: toDate(context.todayDay) },
+              fetchSuccessful: true,
+            },
+            select: { instanceId: true, date: true, activePersons: true },
+          }),
+        ),
+      )
+    ).flat();
 
     const perInstance = new Map<string, { values: (number | null)[]; last: Date }>();
     for (const row of measurements) {
@@ -115,6 +124,7 @@ export const tierCheck: TaskSource = {
     }
 
     const differing = candidates.flatMap((row) => {
+      const priceTable = context.priceTables.get(row.appId)!;
       const measured = perInstance.get(row.instance!.id);
       if (measured === undefined) return [];
 
@@ -152,7 +162,7 @@ export const tierCheck: TaskSource = {
           kind: 'tier_check' as const,
           dueAt,
           urgency: urgencyFrom(dueAt, context.todayDay),
-          title: `Preisstufe von ${row.name} prüfen`,
+          title: `Preisstufe von ${row.company.name} prüfen (${row.app.slug})`,
           reason:
             `Vereinbart ist „${agreed.label}", gemessen wurden im ` +
             `Durchschnitt ${round(average)} aktive Personen an ` +
@@ -167,9 +177,13 @@ export const tierCheck: TaskSource = {
           action: {
             kind: 'price_agree' as const,
             label: 'Preisstufe prüfen',
-            target: `/companies/${row.id}`,
+            target: `/companies/${row.company.id}`,
           },
-          company: { id: row.id, name: row.name, status: row.status },
+          company: {
+            id: row.company.id,
+            name: row.company.name,
+            status: derivedStatus(row.company.subscriptions),
+          },
         },
       ];
     });

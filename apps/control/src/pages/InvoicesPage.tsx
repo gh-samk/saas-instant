@@ -17,6 +17,7 @@ import {
   Button,
   EmptyState,
   Menu,
+  ROW_LINK_CLASSES,
   Skeleton,
   Table,
   type MenuItem,
@@ -309,7 +310,7 @@ export function InvoicesPage() {
                   <td className={`${tableRow.compact} whitespace-nowrap`}>
                     <Link
                       to={`/companies/${r.companyId}/invoices/${r.id}`}
-                      className={`${tableText.compact.primary} hover:underline`}
+                      className={ROW_LINK_CLASSES}
                     >
                       {/* Ein Entwurf hat noch keine Nummer — sie wird erst beim
                           Festschreiben vergeben. „—" statt einer erfundenen. */}
@@ -322,7 +323,7 @@ export function InvoicesPage() {
                         lesen. */}
                     <Link
                       to={`/companies/${r.companyId}`}
-                      className={`block break-words ${tableText.compact.primary} hover:underline`}
+                      className={`break-words ${ROW_LINK_CLASSES}`}
                     >
                       {r.companyName ?? t('rechnungen.company')}
                     </Link>
@@ -363,7 +364,7 @@ export function InvoicesPage() {
                   <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                     <Link
                       to={`/companies/${r.companyId}/invoices/${r.id}`}
-                      className="inline-flex min-h-11 items-center ziffern-tabellarisch text-sm font-semibold text-text hover:underline"
+                      className={`ziffern-tabellarisch ${ROW_LINK_CLASSES}`}
                     >
                       {r.invoiceNumber ?? '—'}
                     </Link>
@@ -371,7 +372,7 @@ export function InvoicesPage() {
                   </div>
                   <Link
                     to={`/companies/${r.companyId}`}
-                    className="inline-flex min-h-11 min-w-0 items-center break-words text-sm text-text hover:underline"
+                    className={`min-w-0 break-words ${ROW_LINK_CLASSES}`}
                   >
                     {r.companyName ?? t('rechnungen.company')}
                   </Link>

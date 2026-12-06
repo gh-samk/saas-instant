@@ -51,6 +51,10 @@ und überspringt sie sonst laut sichtbar. Sie laufen gegen eine eigene Datenbank
 (`<name>_integration`), nie gegen die Entwicklungsdatenbank. Vor einem Pull Request
 sollten `pnpm lint` und `pnpm test` grün sein, möglichst mit Datenbank.
 
+Die CI (`.github/workflows/ci.yml`) führt bei jedem Push und Pull Request genau `pnpm lint` und
+`pnpm test` aus, mit Postgres 16 als Dienst; die Integrationstests sind dort verpflichtend
+(ohne Datenbank schlägt der Lauf fehl). Zusätzlich läuft `bash tests/install.test.sh`.
+
 **Tests werden nicht abgeschwächt.** Schlägt ein Test fehl, wird der Code oder die
 Annahme korrigiert, nicht der Test gelockert, übersprungen oder gelöscht. Ein Test
 darf nur geändert werden, wenn sich das geprüfte Verhalten bewusst ändert, und das
@@ -93,7 +97,7 @@ ausschließlich lokale Datenbankzeilen geschrieben, nie Coolify oder Instanzen (
   `apps/control/prisma/migrations`. Bestehende Migrationen werden nicht verändert.
 - **Harte Regeln beachten.** Kein Codepfad, der Deployments, Datenbanken oder
   Instanzen löscht (R1); die einzige Ausnahme ist die automatische Löschung
-  archivierter Instanzen von beendeten Organisationen nach 90 Tagen (`PurgeService`),
+  archivierter Instanzen von beendeten Organisationen nach 14 Tagen (`PurgeService`),
   die Tests wie `coolify/no-delete-path.spec.ts` eng festhalten. Festgeschriebene
   Rechnungen bleiben unveränderlich (R2).
   Wer einen Schreibpfad hinzufügt, der an diese Regeln rührt, bringt den passenden

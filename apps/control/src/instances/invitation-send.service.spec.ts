@@ -21,10 +21,21 @@ const COMPANY = {
 const ACTOR = { name: 'sam', userId: null };
 const SOURCE = { ip: '203.0.113.7', userAgent: 'jest' };
 
-function build(company: unknown, mailFails = false) {
+function build(company: typeof COMPANY | null, mailFails = false) {
   const mailDelivery = { create: jest.fn().mockResolvedValue({}) };
   const prisma = {
-    company: { findUnique: jest.fn().mockResolvedValue(company) },
+    subscription: {
+      findUnique: jest.fn().mockResolvedValue(
+        company === null
+          ? null
+          : {
+              companyId: 'o1',
+              app: { slug: 'app-a' },
+              company: { name: company.name, contactEmail: company.contactEmail },
+              instance: company.instance,
+            },
+      ),
+    },
     mailDelivery,
   };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
@@ -51,7 +62,7 @@ describe('Einrichtungslink per Mail', () => {
   it('schickt den Link mit Geheimnis an die HINTERLEGTE Adresse', async () => {
     const { service, mail } = build(COMPANY);
 
-    const result = await service.send('o1', ACTOR, SOURCE);
+    const result = await service.send('s1', ACTOR, SOURCE);
 
     expect(result).toEqual({ sent: true, email: 'anna@example.com' });
     expect(mail.sendSetupLink).toHaveBeenCalledWith(
@@ -59,13 +70,14 @@ describe('Einrichtungslink per Mail', () => {
       'Musterverein e. V.',
       `https://musterverein.example.com/api/setup/start?token=${TOKEN}`,
       'https://musterverein.example.com',
+      'app-a',
     );
   });
 
   it('legt das Geheimnis weder in die Versandzeile noch ins Audit-Log', async () => {
     const { service, mailDelivery, audit } = build(COMPANY);
 
-    await service.send('o1', ACTOR, SOURCE);
+    await service.send('s1', ACTOR, SOURCE);
 
     expect(mailDelivery.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -85,7 +97,7 @@ describe('Einrichtungslink per Mail', () => {
   it('meldet eine fehlende Adresse, statt zu werfen', async () => {
     const { service, mail } = build({ ...COMPANY, contactEmail: '  ' });
 
-    expect(await service.send('o1', ACTOR, SOURCE)).toEqual({
+    expect(await service.send('s1', ACTOR, SOURCE)).toEqual({
       sent: false,
       email: '',
       reason: 'no_address',
@@ -100,20 +112,20 @@ describe('Einrichtungslink per Mail', () => {
       instance: { ...INSTANCE, setupCompletedAt: new Date('2026-09-12') },
     });
 
-    expect((await service.send('o1', ACTOR, SOURCE)).reason).toBe('no_link');
+    expect((await service.send('s1', ACTOR, SOURCE)).reason).toBe('no_link');
     expect(mail.sendSetupLink).not.toHaveBeenCalled();
   });
 
   it('schickt nichts ohne Instanz', async () => {
     const { service, mail } = build({ ...COMPANY, instance: null });
-    expect((await service.send('o1', ACTOR, SOURCE)).reason).toBe('no_link');
+    expect((await service.send('s1', ACTOR, SOURCE)).reason).toBe('no_link');
     expect(mail.sendSetupLink).not.toHaveBeenCalled();
   });
 
   it('vermerkt nichts als gesendet, was nicht hinausging', async () => {
     const { service, mailDelivery, audit } = build(COMPANY, true);
 
-    expect(await service.send('o1', ACTOR, SOURCE)).toEqual({
+    expect(await service.send('s1', ACTOR, SOURCE)).toEqual({
       sent: false,
       email: 'anna@example.com',
       reason: 'send_failed',
@@ -122,10 +134,10 @@ describe('Einrichtungslink per Mail', () => {
     expect(audit.log).not.toHaveBeenCalled();
   });
 
-  it('antwortet für eine unbekannte Organisation mit 404', async () => {
+  it('antwortet für ein unbekanntes Abo mit 404', async () => {
     const { service } = build(null);
     await expect(service.send('gibts-nicht', ACTOR, SOURCE)).rejects.toMatchObject({
-      errorCode: 'company_not_found',
+      errorCode: 'subscription_not_found',
     });
   });
 });

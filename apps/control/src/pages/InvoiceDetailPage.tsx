@@ -8,7 +8,7 @@ import { NoticeBar } from '@saas-instant/ui';
 import { InvoiceStatusBadge } from '../components/InvoiceStatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { errorText } from '../lib/api-client';
-import { TEXT_BUTTON, TEXT_BUTTON_ACTION } from '../lib/styles';
+import { LINK_BUTTON, TEXT_BUTTON_ACTION } from '../lib/styles';
 import {
   fetchCompany,
   fetchPriceSuggestion,
@@ -146,7 +146,7 @@ export function InvoiceDetailPage() {
         action={
           <Link
             to={`/companies/${companyId}`}
-            className={`text-sm ${TEXT_BUTTON}`}
+            className={`text-sm ${LINK_BUTTON}`}
           >
             {t('rechnungen.backToCompany')}
           </Link>
@@ -171,12 +171,9 @@ export function InvoiceDetailPage() {
         <InvoiceStatusBadge paymentState={invoice.paymentState} />
       )}
     </div>
-    <p className="mt-0.5 text-sm text-leise">
-      {t('rechnungen.forCompany')}{' '}
-      <Link
-        to={`/companies/${company.id}`}
-        className="underline underline-offset-2 hover:text-primaer"
-      >
+    <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-leise">
+      {t('rechnungen.forCompany')}
+      <Link to={`/companies/${company.id}`} className={LINK_BUTTON}>
         {company.name}
       </Link>
     </p>

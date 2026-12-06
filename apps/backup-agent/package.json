@@ -1,6 +1,6 @@
 {
   "name": "@saas-instant/backup-agent",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Backup-Agent: verschluesselte Sicherungen der Instanzen und der Verwaltung (HMAC-geschuetzte interne API, kein NestJS).",
   "type": "module",
@@ -25,6 +25,6 @@
     "@types/ssh2-sftp-client": "^9.0.4",
     "ssh2": "1.17.0",
     "typescript": "^5.4.5",
-    "vitest": "^2.0.0"
+    "vitest": "^5.1.2"
   }
 }

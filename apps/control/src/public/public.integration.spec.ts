@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { companyContactEmailIndex, consentEmailIndex, mailRecipientIndex } from '../crypto/field-crypto';
+import { companyContactEmailIndex, consentEmailIndex, blindIndex, mailRecipientIndex } from '../crypto/field-crypto';
 import { today } from '@saas-instant/shared';
 import { dayReadable } from '../common/calendar';
 import type { ConfigService } from '@nestjs/config';
@@ -9,7 +9,7 @@ import type { MailService } from '../mail/mail.service';
 import { NoteService } from '../notes/note.service';
 import { PublicService } from './public.service';
 import { DOMAINS_ALIASES } from './quota-key';
-import { DEMO_SUBJECT, PILOT_SUBJECT } from '../mail/mail.service';
+import { DEMO_SUBJECT, CONFIRMATION_SUBJECT, type SentMail } from '../mail/mail.service';
 import { ConsentService } from '../consent/consent.service';
 import {
   newPrefix,
@@ -17,6 +17,7 @@ import {
   prisma,
   cleanUp,
   disconnect,
+  statusFrom,
 } from '../test-support/company-provisioning';
 import { truncateAuditLog } from '../test-support/gobd-cleanup';
 
@@ -43,16 +44,23 @@ interface MailDouble {
   confirmations: { email: string; link: string }[];
   notifications: { recipient: string; subject: string; rows: string[] }[];
   demoAccesses: string[];
-  /** Eingangsbestätigungen der Pilotanfrage — nur die Adresse. */
-  pilotConfirmations: string[];
+  /** Bestätigungslinks der Testphase-/Buchungsanfrage — nur die Adresse. */
+  trialConfirmations: string[];
+  /** Dieselben Mails mit Link, Art und App. */
+  registrations: { email: string; link: string; kind: string; appSlug: string | undefined }[];
   fails: boolean;
+  /** Betreff, den die Mail laut App-Vorlage tatsächlich trägt (sonst der Standardbetreff). */
+  sentSubject?: string;
+  /** Gerenderter Text ohne Link (wie ihn `MailService` zurückgibt). */
+  sentSnapshot?: string;
 }
 
 function build(env: Record<string, string> = { CONTROL_INQUIRY_RECIPIENT: RECIPIENT }) {
   const double: MailDouble = {
     notifications: [],
     demoAccesses: [],
-    pilotConfirmations: [],
+    trialConfirmations: [],
+    registrations: [],
     confirmations: [],
     fails: false,
   };
@@ -72,13 +80,22 @@ function build(env: Record<string, string> = { CONTROL_INQUIRY_RECIPIENT: RECIPI
       if (double.fails) throw new MailSendError();
       double.confirmations.push({ email, link });
     },
-    async sendDemoAccess(email: string): Promise<void> {
+    async sendDemoAccess(email: string, _appSlug?: string): Promise<SentMail | undefined> {
       if (double.fails) throw new MailSendError();
       double.demoAccesses.push(email);
+      return double.sentSubject === undefined ? undefined : { subject: double.sentSubject, snapshot: double.sentSnapshot ?? '' };
     },
-    async sendInquiryConfirmation(email: string): Promise<void> {
+    async sendRegistrationConfirmation(
+      email: string,
+      link: string,
+      _validDays: number,
+      kind: string,
+      appSlug?: string,
+    ): Promise<SentMail | undefined> {
       if (double.fails) throw new MailSendError();
-      double.pilotConfirmations.push(email);
+      double.trialConfirmations.push(email);
+      double.registrations.push({ email, link, kind, appSlug });
+      return double.sentSubject === undefined ? undefined : { subject: double.sentSubject, snapshot: double.sentSnapshot ?? '' };
     },
   } as unknown as MailService;
   const config = {
@@ -89,15 +106,22 @@ function build(env: Record<string, string> = { CONTROL_INQUIRY_RECIPIENT: RECIPI
   // Häkchen im Formular bis zur unbestätigten Einwilligung samt
   // Bestätigungsmail ist genau das, was hier zu belegen ist.
   const consents = new ConsentService(prisma, audit, mail, config);
+  const real = new PublicService(prisma, audit, mail, config, consents);
   return {
-    service: new PublicService(prisma, audit, mail, config, consents),
+    // Die Tests fragen die eine Test-App an; der Pfad `/public/apps/:slug/inquiry` trägt den Slug.
+    service: {
+      inquiry: (dto: Parameters<PublicService['inquiry']>[1], source: Parameters<PublicService['inquiry']>[2]) =>
+        real.inquiry(APP_SLUG, dto, source),
+    },
+    real,
     double,
   };
 }
 
 /** Eine Adresse, die nur zu diesem Lauf gehört. */
 function newAddress(): string {
-  return `${PREFIX}-${randomUUID().slice(0, 8)}@example.com`;
+  // Eigene Domäne je Adresse: das Kontingent je App und Domäne soll die übrigen Tests nicht berühren.
+  return `${PREFIX}-${randomUUID().slice(0, 8)}@${randomUUID().slice(0, 8)}.example`;
 }
 
 async function companyTo(email: string) {
@@ -106,8 +130,23 @@ async function companyTo(email: string) {
   });
 }
 
+// Die Test-App, die diese Suite anfragt. Demo an.
+const APP_SLUG = `0-${PREFIX}`;
+const setDemo = (demoEnabled: boolean) =>
+  prisma.app.upsert({
+    where: { slug: APP_SLUG },
+    update: { active: true, demoEnabled },
+    create: { slug: APP_SLUG, name: 'Webseite', manifestText: '', manifestHash: '', demoEnabled, trialDays: 14 },
+  });
+
+beforeAll(async () => {
+  await setDemo(true);
+});
+
 afterAll(async () => {
   await cleanUp(PREFIX);
+  // Abos können noch an der App hängen: stilllegen statt löschen.
+  await prisma.app.update({ where: { slug: APP_SLUG }, data: { active: false } });
   await disconnect();
 });
 
@@ -123,7 +162,7 @@ describe('Demo-Anfrage', () => {
 
     expect(response).toEqual({ ok: true });
     const [company] = await companyTo(email);
-    expect(company.status).toBe('inquiry');
+    expect(await statusFrom(company.id)).toBe('demo');
     expect(company.source).toBe('form');
     expect(company.name).toBe(`${PREFIX} Gast`);
   });
@@ -158,14 +197,32 @@ describe('Demo-Anfrage', () => {
   });
 });
 
-describe('Pilot-Anfrage', () => {
-  it('nimmt den Organisationsnamen, bestätigt den Eingang und schickt KEINE Demo-Zugangsmail', async () => {
+describe('Demo-Anfrage bei abgeschalteter Demo', () => {
+  it('lehnt mit 422 ab: keine Organisation, keine Zugangsmail', async () => {
+    await setDemo(false);
+    try {
+      const { service, double } = build();
+      const email = newAddress();
+      await expect(
+        service.inquiry({ inquiryKind: 'demo', email, name: `${PREFIX} Gast` }, SOURCE),
+      ).rejects.toMatchObject({ errorCode: 'demo_disabled', status: 422 });
+      expect(double.demoAccesses).toEqual([]);
+      expect(double.notifications).toEqual([]);
+      expect(await companyTo(email)).toHaveLength(0);
+    } finally {
+      await setDemo(true);
+    }
+  });
+});
+
+describe('Testphase-Anfrage', () => {
+  it('nimmt den Organisationsnamen, schickt den Bestätigungslink und KEINE Demo-Zugangsmail', async () => {
     const { service, double } = build();
     const email = newAddress();
 
     await service.inquiry(
       {
-        inquiryKind: 'pilot',
+        inquiryKind: 'trial',
         email,
         name: 'Alex',
         company: `${PREFIX} Solawi`,
@@ -180,7 +237,9 @@ describe('Pilot-Anfrage', () => {
     expect(double.demoAccesses).toEqual([]);
     // Der Dialog auf der Webseite sagt „eine Bestätigung liegt bereits in
     // eurem Postfach" — hier steht, dass er die Wahrheit sagt.
-    expect(double.pilotConfirmations).toEqual([email]);
+    expect(double.trialConfirmations).toEqual([email]);
+    expect(double.registrations[0].appSlug).toBe(APP_SLUG);
+    expect(double.registrations[0].link).toContain('/api/registration/confirm/');
 
     // ZWEI Notizen, und die Trennung ist [K1]: die systemerzeugte ohne ein
     // einziges fremdes Wort, die übermittelten Angaben daneben und löschbar.
@@ -190,7 +249,7 @@ describe('Pilot-Anfrage', () => {
     const foreign = notes.filter((n) => !n.bySystem);
     expect(system).toHaveLength(1);
     expect(system[0].text).toBe(
-      `Pilot-Anfrage über das Formular, ${dayReadable(today())}`,
+      `Testphase-Anfrage über das Formular, ${dayReadable(today())}`,
     );
     expect(system[0].text).not.toContain('Wir hätten Interesse.');
     expect(system[0].text).not.toContain(email);
@@ -238,7 +297,7 @@ describe('Dublette', () => {
     expect(first).toHaveLength(1);
 
     await service.inquiry(
-      { inquiryKind: 'pilot', email, name: 'Alex', company: `${PREFIX} Zweit` },
+      { inquiryKind: 'trial', email, name: 'Alex', company: `${PREFIX} Zweit` },
       SOURCE,
     );
 
@@ -249,7 +308,7 @@ describe('Dublette', () => {
     expect(notes).toHaveLength(4);
     expect(
       notes.some(
-        (n) => n.bySystem && n.text.startsWith('Erneute Pilot-Anfrage'),
+        (n) => n.bySystem && n.text.startsWith('Erneute Testphase-Anfrage'),
       ),
     ).toBe(true);
   });
@@ -320,7 +379,7 @@ describe('[K1] Fremdtext kommt nicht in den unveraenderlichen Nachweis', () => {
 
     await service.inquiry(
       {
-        inquiryKind: 'pilot',
+        inquiryKind: 'trial',
         email,
         name: 'Angreifer',
         company: `${PREFIX} Fremd`,
@@ -374,7 +433,7 @@ describe('[K1] Fremdtext kommt nicht in den unveraenderlichen Nachweis', () => {
   });
 });
 
-describe('[W2] Kontingent fuer die Eingangsbestaetigung der Pilotanfrage', () => {
+describe('[W2] Kontingent fuer die Eingangsbestaetigung der Testphase-Anfrage', () => {
   /**
    * Die Bestaetigung geht an eine SELBST EINGETRAGENE Adresse — genau die
    * Bauart, die den Demo-Zugang zu einem Verstaerker fuer unaufgeforderte
@@ -383,24 +442,23 @@ describe('[W2] Kontingent fuer die Eingangsbestaetigung der Pilotanfrage', () =>
    * laufen, ein Dutzend Zustellungen aber auch nicht moeglich sein.
    */
   /**
-   * SEIT 15.09.2026: EINE Bestätigung je Organisation, nicht zwei. Die Regel
-   * „je Art genau einmal pro Organisation" (siehe `loeseAus`) greift vor dem
-   * Kontingent: Dieselbe Adresse ist dieselbe Organisation, und die hat ihre
-   * Bestätigung nach der ersten Anfrage. Das Kontingent von zwei bleibt als
-   * Grenze ÜBER Organisationen hinweg – der Test darunter belegt es mit
-   * Plus-Varianten, die je eine eigene Organisation anlegen.
+   * Eine wiederholte Anfrage zu einem noch unbestätigten Abo bekommt einen NEUEN Link (der alte kann
+   * abgelaufen sein oder die Mail verloren gegangen). Das Kontingent von zwei je Adresse und App ist
+   * die Grenze: weitere Wiederholungen bleiben ohne Mail.
    */
-  it('schickt derselben Adresse nur EINE Bestaetigung – je Art einmal', async () => {
+  it('schickt derselben Adresse höchstens ZWEI Bestätigungen, danach nichts mehr', async () => {
     const { service, double } = build();
     const email = newAddress();
-    const inquiry = { inquiryKind: 'pilot' as const, email, name: 'Alex', company: `${PREFIX} Solawi` };
+    const inquiry = { inquiryKind: 'trial' as const, email, name: 'Alex', company: `${PREFIX} Solawi` };
 
     await service.inquiry(inquiry, SOURCE);
     await service.inquiry(inquiry, SOURCE);
     await service.inquiry(inquiry, SOURCE);
     await service.inquiry(inquiry, SOURCE);
 
-    expect(double.pilotConfirmations).toEqual([email]);
+    expect(double.trialConfirmations).toEqual([email, email]);
+    // Der zweite Link ersetzt den ersten: höchstens EIN gültiger Link je Abo.
+    expect(double.registrations[0].link).not.toBe(double.registrations[1].link);
   });
 
   it('zaehlt gegen den Kontingent-Schluessel, nicht gegen die Zeichenkette', async () => {
@@ -409,7 +467,7 @@ describe('[W2] Kontingent fuer die Eingangsbestaetigung der Pilotanfrage', () =>
     const email = newAddress();
     const [local, domain] = email.split('@');
     const pilot = (address: string) => ({
-      inquiryKind: 'pilot' as const,
+      inquiryKind: 'trial' as const,
       email: address,
       name: 'Alex',
       company: `${PREFIX} Solawi`,
@@ -419,7 +477,26 @@ describe('[W2] Kontingent fuer die Eingangsbestaetigung der Pilotanfrage', () =>
     await service.inquiry(pilot(`${local}+eins@${domain}`), SOURCE);
     await service.inquiry(pilot(`${local}+zwei@${domain}`), SOURCE);
 
-    expect(double.pilotConfirmations).toHaveLength(2);
+    // Alle drei sind dasselbe Postfach und damit dieselbe Organisation: zwei Links (Kontingent), kein dritter.
+    expect(double.trialConfirmations).toHaveLength(2);
+  });
+
+  it('schreibt den tatsächlich versendeten (angepassten) Betreff in den Nachweis; das Kontingent zählt weiter', async () => {
+    const { service, double } = build();
+    double.sentSubject = 'Angepasst: bitte bestätigen';
+    double.sentSnapshot = 'Hallo, euer Link: [nicht gespeichert]';
+    const email = newAddress();
+    const [local, domain] = email.split('@');
+    const pilot = (address: string) => ({ inquiryKind: 'trial' as const, email: address, name: 'Alex', company: `${PREFIX} Solawi` });
+    await service.inquiry(pilot(email), SOURCE);
+    await service.inquiry(pilot(`${local}+eins@${domain}`), SOURCE);
+    await service.inquiry(pilot(`${local}+zwei@${domain}`), SOURCE);
+
+    const evidence = await prisma.mailDelivery.findMany({ where: { recipientIdx: mailRecipientIndex(email) } });
+    expect(evidence.map((e) => e.subject)).toEqual(['Angepasst: bitte bestätigen']);
+    expect(evidence[0]!.contentSnapshot).toBe('Hallo, euer Link: [nicht gespeichert]');
+    // Der Betreff ist nicht Teil des Kontingent-Schlüssels: die dritte Anfrage bekommt trotz anderem Betreff nichts.
+    expect(double.trialConfirmations).toHaveLength(2);
   });
 
   it('schreibt den Versandnachweis unter dem eigenen Betreff', async () => {
@@ -427,7 +504,7 @@ describe('[W2] Kontingent fuer die Eingangsbestaetigung der Pilotanfrage', () =>
     const { service } = build();
     const email = newAddress();
     await service.inquiry(
-      { inquiryKind: 'pilot', email, name: 'Alex', company: `${PREFIX} Solawi` },
+      { inquiryKind: 'trial', email, name: 'Alex', company: `${PREFIX} Solawi` },
       SOURCE,
     );
 
@@ -435,7 +512,8 @@ describe('[W2] Kontingent fuer die Eingangsbestaetigung der Pilotanfrage', () =>
       where: { recipientIdx: mailRecipientIndex(email) },
     });
     expect(evidence).toHaveLength(1);
-    expect(evidence[0].subject).toBe(PILOT_SUBJECT);
+    expect(evidence[0].subject).toBe(CONFIRMATION_SUBJECT);
+    expect(evidence[0].contentSnapshot).not.toContain('/confirm/');
     expect(evidence[0].channel).toBe('transactional');
     // KEINE uebermittelten Angaben im Nachweis.
     expect(evidence[0].contentSnapshot).not.toContain(email);
@@ -447,7 +525,7 @@ describe('[W2] Kontingent fuer die Eingangsbestaetigung der Pilotanfrage', () =>
     const email = newAddress();
 
     await service.inquiry(
-      { inquiryKind: 'pilot', email, name: 'Alex', company: `${PREFIX} Solawi` },
+      { inquiryKind: 'trial', email, name: 'Alex', company: `${PREFIX} Solawi` },
       SOURCE,
     );
 
@@ -490,6 +568,7 @@ describe('[W2] Kontingent fuer die Demo-Zugangsmail', () => {
       where: { companyId: company.id },
       data: { companyId: null },
     });
+    await prisma.subscription.deleteMany({ where: { companyId: company.id } });
     await prisma.company.delete({ where: { id: company.id } });
 
     const second = build();
@@ -555,12 +634,15 @@ describe('[W2] Kontingent fuer die Demo-Zugangsmail', () => {
     // 600 fremde Demo-Versandzeilen derselben Domaene, alle JUENGER als die
     // des Opfers — genau die Reihenfolge, die das alte Fenster verdraengte.
     const now = Date.now();
+    const app = await prisma.app.findUniqueOrThrow({ where: { slug: APP_SLUG } });
+    const domainKey = blindIndex(`${app.id}|${domain}`, 'MailDelivery.quotaDomain');
     await prisma.mailDelivery.createMany({
       data: Array.from({ length: 600 }, (_, i) => ({
         recipientAddress: `fuellung${i}-${local}@${domain}`,
         channel: 'transactional',
         subject: DEMO_SUBJECT,
         contentSnapshot: 'Fuellung',
+        quotaDomainHash: domainKey,
         createdAt: new Date(now + i + 1),
       })),
     });
@@ -571,6 +653,23 @@ describe('[W2] Kontingent fuer die Demo-Zugangsmail', () => {
       SOURCE,
     );
     expect(second.double.demoAccesses).toEqual([]);
+
+    // Auch eine ganz andere Adresse derselben Domäne bekommt nichts: die Domänengrenze greift (die Füllzeilen tragen
+    // ihren Schlüssel), unabhängig von der Adresse des Opfers.
+    await second.service.inquiry({ inquiryKind: 'demo', email: `${PREFIX}-fremd@${domain}` }, SOURCE);
+    expect(second.double.demoAccesses).toEqual([]);
+  });
+
+  it('begrenzt je App und Domäne auf DREI Mails am Tag, auch bei vier verschiedenen Adressen', async () => {
+    const { service, double } = build();
+    const domain = `${randomUUID().slice(0, 8)}.example`;
+    const addresses = [0, 1, 2, 3].map((i) => `${PREFIX}-dom${i}@${domain}`);
+    for (const email of addresses) await service.inquiry({ inquiryKind: 'demo', email }, SOURCE);
+
+    expect(double.demoAccesses).toEqual(addresses.slice(0, 3));
+    expect(double.demoAccesses).not.toContain(addresses[3]);
+    // Die verweigerte Anfrage bleibt festgehalten (Organisation steht), nur die Mail bleibt aus.
+    expect(await companyTo(addresses[3]!)).toHaveLength(1);
   });
 
   it('behandelt Alias-Domäne und Hauptdomäne als dasselbe Postfach', async () => {
@@ -769,7 +868,7 @@ describe('Newsletter-Einwilligung im Anfrageformular', () => {
 
 /**
  * JE ART GENAU EINMAL PRO ORGANISATION (15.09.2026). Gemeldet: Eine
- * Organisation fragte erst die Pilotphase an, dann zweimal die Demo – und
+ * Organisation fragte erst die Testphase an, dann zweimal die Demo – und
  * bekam nie Zugangsdaten, weil die Adresse schon bekannt war.
  */
 describe('Je Art einmal – auch bei bekannter Adresse', () => {
@@ -782,18 +881,18 @@ describe('Je Art einmal – auch bei bekannter Adresse', () => {
     return rows.map((z) => `${z.kind}:${z.outcome}`).sort();
   }
 
-  it('schickt nach einer Pilot-Anfrage bei der Demo-Anfrage trotzdem die Zugangsdaten', async () => {
+  it('schickt nach einer Testphase-Anfrage bei der Demo-Anfrage trotzdem die Zugangsdaten', async () => {
     const { service, double } = build();
     const email = newAddress();
 
     await service.inquiry(
-      { inquiryKind: 'pilot', email, name: 'Alex', company: `${PREFIX} Beides` },
+      { inquiryKind: 'trial', email, name: 'Alex', company: `${PREFIX} Beides` },
       SOURCE,
     );
     await service.inquiry({ inquiryKind: 'demo', email, name: 'Alex' }, SOURCE);
 
     expect(await companyTo(email)).toHaveLength(1);
-    expect(double.pilotConfirmations).toEqual([email]);
+    expect(double.trialConfirmations).toEqual([email]);
     expect(double.demoAccesses).toEqual([email]);
   });
 
@@ -802,7 +901,7 @@ describe('Je Art einmal – auch bei bekannter Adresse', () => {
     const email = newAddress();
 
     await service.inquiry(
-      { inquiryKind: 'pilot', email, name: 'Alex', company: `${PREFIX} Verlauf` },
+      { inquiryKind: 'trial', email, name: 'Alex', company: `${PREFIX} Verlauf` },
       SOURCE,
     );
     await service.inquiry({ inquiryKind: 'demo', email }, SOURCE);
@@ -810,9 +909,9 @@ describe('Je Art einmal – auch bei bekannter Adresse', () => {
 
     expect(await inquiriesFrom(email)).toEqual(
       [
-        'demo:already_triggered',
+        'demo:quota_exhausted',
         'demo:credentials_sent',
-        'pilot:confirmation_sent',
+        'trial:confirmation_sent',
       ].sort(),
     );
   });
@@ -826,7 +925,7 @@ describe('Je Art einmal – auch bei bekannter Adresse', () => {
 
     expect(double.notifications).toHaveLength(2);
     expect(double.notifications[0].rows[0]).toContain('automatisch hinausgegangen');
-    expect(double.notifications[1].rows[0]).toContain('nichts');
+    expect(double.notifications[1].rows[0]).toContain('NICHT hinaus');
     expect(double.notifications[1].rows[0]).not.toContain('automatisch hinausgegangen');
   });
 

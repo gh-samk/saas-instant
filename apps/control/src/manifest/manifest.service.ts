@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { AppIcon } from './icon';
 import { loadManifestDir, MANIFEST_DIR_PRESET, type LoadedApp } from './manifest.loader';
 import type { AdminManifest, AppManifest } from './manifest.types';
 import type { MailManifest } from './sections/mail';
@@ -15,8 +16,8 @@ import type { UiManifest } from './sections/ui';
  *
  * Die Kurzzugriffe `product`, `mail`, `provisioning` und `defaultApp` gelten
  * für Stellen OHNE App-Kontext und liefern die App, die dort gemeint ist.
- * TODO P2b: Diese Stellen lösen die App über das Abo des Kunden auf; danach
- * entfallen die Kurzzugriffe.
+ * Wo ein Abo oder eine Instanz vorliegt, gilt deren App (`app(slug)`); die
+ * Kurzzugriffe bleiben nur für Stellen ohne App-Auswahl (UI 2.0: App-Auswahl).
  */
 @Injectable()
 export class ManifestService {
@@ -48,6 +49,14 @@ export class ManifestService {
   app(slug: string): AppManifest | undefined {
     return this.loaded.find((a) => a.manifest.product.slug === slug)?.manifest;
   }
+  /** Das Icon der App (`product.icon`), schon geprüft; `undefined` ohne Icon. */
+  icon(slug: string): AppIcon | undefined {
+    return this.loaded.find((a) => a.manifest.product.slug === slug)?.icon ?? undefined;
+  }
+  /** Adresse, unter der die Oberfläche das Icon lädt; `null`, solange die App keins hat. */
+  iconUrl(slug: string): string | null {
+    return this.icon(slug) === undefined ? null : `/api/apps/${encodeURIComponent(slug)}/icon`;
+  }
   /** Dateitext des App-Manifests (für die Spiegelung in `App.manifestText`). */
   appText(slug: string): string | undefined {
     return this.loaded.find((a) => a.manifest.product.slug === slug)?.text;
@@ -55,7 +64,7 @@ export class ManifestService {
 
   /**
    * Die App, die ohne App-Kontext gemeint ist: die einzige, bei mehreren die
-   * erste nach Slug (TODO P2b: über das Abo auflösen, dann entfällt das).
+   * erste nach Slug (UI 2.0: App-Auswahl).
    */
   get defaultApp(): AppManifest | undefined {
     return this.apps[0];

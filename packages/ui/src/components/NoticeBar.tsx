@@ -19,7 +19,7 @@ import type { LucideIcon } from 'lucide-react';
  * - `problem` (rot) — Sperre, Fehler, unumkehrbare Folge
  * - `bestaetigt` (grün) — eine Zusicherung, die das System einhält
  *
- * Das Icon ist NICHT frei wählbar. Es gehört zur Bedeutung, und ein
+ * Das Icon steht auf Höhe der ersten Textzeile, nicht mittig, damit es bei mehrzeiligem Text nicht wandert. Es ist NICHT frei wählbar. Es gehört zur Bedeutung, und ein
  * abweichendes Symbol an einer Stelle machte die Farbfamilie unlesbar.
  */
 
@@ -69,9 +69,9 @@ export function NoticeBar({
   const style = STYLES[kind];
   return (
     <div
-      className={`flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 text-sm ${style.surface} ${style.layout} ${style.text} ${className ?? ''}`}
+      className={`flex flex-wrap items-start gap-3 rounded-lg border px-3 py-2 text-sm ${style.surface} ${style.layout} ${style.text} ${className ?? ''}`}
     >
-      <style.Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+      <style.Icon className="mt-px h-[18px] w-[18px] shrink-0" aria-hidden="true" />
       {/* Unter 640 px steht der Satz oben (Breite abzüglich Icon), der Knopf
           darunter in voller Breite; erst darüber sitzt er rechts in der Zeile. */}
       <span
@@ -79,7 +79,7 @@ export function NoticeBar({
       >
         {children}
       </span>
-      {action && <div className="w-full sm:w-auto">{action}</div>}
+      {action && <div className="w-full sm:w-auto sm:self-center">{action}</div>}
     </div>
   );
 }

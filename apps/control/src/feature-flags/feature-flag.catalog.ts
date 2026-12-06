@@ -8,7 +8,7 @@
  */
 export const FeatureFlag = {
   feedback: {
-    // Pilotphase: an.
+    // Testphase: an.
     defaultValue: true,
     label: 'Feedback in den Instanzen',
     description:

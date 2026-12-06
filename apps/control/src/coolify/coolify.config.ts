@@ -1,6 +1,5 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ManifestService } from '../manifest/manifest.service';
 import { sanitize } from '../instances/instance-contract.service';
 
 /**
@@ -20,9 +19,7 @@ export interface CoolifyConfig {
   projectUuid: string;
   serverUuid: string;
   deployKeyUuid: string;
-  repository: string;
   branch: string;
-  composePath: string;
   environmentName: string;
 }
 
@@ -33,9 +30,7 @@ export const PRESETS = {
   projectUuid: '',
   serverUuid: '',
   deployKeyUuid: '',
-  repository: '',
   branch: 'main',
-  composePath: '/docker-compose.coolify.yml',
   environmentName: 'production',
 } as const;
 
@@ -45,13 +40,7 @@ export class CoolifyConfigService {
 
   constructor(
     private readonly config: ConfigService,
-    @Optional() private readonly manifestService?: ManifestService,
   ) {}
-
-  /** Der Manifest-Abschnitt `provisioning` — ohne ManifestService (Tests) leer. */
-  private get manifest() {
-    return this.manifestService?.provisioning;
-  }
 
   /**
    * Die Konfiguration — oder `null`, wenn kein API-Token vorliegt.
@@ -105,22 +94,6 @@ export class CoolifyConfigService {
     return old;
   }
 
-  /**
-   * Die Compose-Quelle aus dem Manifest: `repository`, sonst `composeSource`,
-   * sofern diese eine Git-URL ist. Ist `composeSource` ein Pfad, gilt er als
-   * Pfad der Compose-Datei im Repository (`composePath`).
-   */
-  private manifestRepository(): string | undefined {
-    const source = sanitize(this.manifest?.composeSource);
-    return sanitize(this.manifest?.repository) ?? (isPath(source) ? undefined : source);
-  }
-
-  /** Ist `composeSource` ein Pfad (statt einer Git-URL), ist es der Pfad der Compose-Datei. */
-  private manifestComposePath(): string | undefined {
-    const source = sanitize(this.manifest?.composeSource);
-    return isPath(source) ? source : undefined;
-  }
-
   read(): CoolifyConfig | null {
     const token = this.value('TOKEN');
     if (!token) {
@@ -157,13 +130,11 @@ export class CoolifyConfigService {
       return null;
     }
 
-    const repository = this.value('REPO') ?? this.manifestRepository();
     const missing = (
       [
         ['PROJECT_UUID', this.value('PROJECT_UUID')],
         ['SERVER_UUID', this.value('SERVER_UUID')],
         ['DEPLOY_KEY_UUID', this.value('DEPLOY_KEY_UUID')],
-        ['REPO', repository],
       ] as const
     )
       .filter(([, value]) => value === undefined)
@@ -181,26 +152,10 @@ export class CoolifyConfigService {
       projectUuid: this.value('PROJECT_UUID') ?? PRESETS.projectUuid,
       serverUuid: this.value('SERVER_UUID') ?? PRESETS.serverUuid,
       deployKeyUuid: this.value('DEPLOY_KEY_UUID') ?? PRESETS.deployKeyUuid,
-      repository: this.value('REPO') ?? this.manifestRepository() ?? PRESETS.repository,
       branch,
-      composePath:
-        this.value('COMPOSE') ??
-        this.manifestComposePath() ??
-        sanitize(this.manifest?.composePath) ??
-        PRESETS.composePath,
       environmentName: this.value('UMGEBUNG') ?? PRESETS.environmentName,
     };
   }
-}
-
-/** Ein Dateipfad (`/docker-compose.yml`, `./x.yaml`) statt einer Git-URL. */
-function isPath(value: string | undefined): value is string {
-  return (
-    value !== undefined &&
-    !value.includes('://') &&
-    !value.includes('@') &&
-    (value.startsWith('/') || value.startsWith('./') || /\.ya?ml$/i.test(value))
-  );
 }
 
 /**

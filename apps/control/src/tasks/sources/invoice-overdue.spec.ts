@@ -43,7 +43,7 @@ function contextWith(rows: unknown[]): {
       now: new Date('2026-09-01T08:00:00Z'),
       since: '2026-08-25',
       limit: 25,
-      priceTable: PRICE_PRESETS,
+      priceTables: new Map([['app-1', PRICE_PRESETS]]),
       outbox: [],
     },
   };
@@ -53,7 +53,7 @@ const Row = {
   id: 'r1',
   invoiceNumber: '2026-001',
   dueDate: toDate('2026-08-14'),
-  company: { id: 'o1', name: 'Kollektiv Grünspecht e. V.', status: 'paying' },
+  company: { id: 'o1', name: 'Kollektiv Grünspecht e. V.', subscriptions: [{ phase: 'paying' }] },
   lines: [{ grossAmount: new Prisma.Decimal('458.15') }],
   paidAmount: null,
 };

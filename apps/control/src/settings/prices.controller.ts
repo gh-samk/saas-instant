@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Put, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import type { SessionUser } from '../auth/session.service';
@@ -29,8 +29,8 @@ export class PricesController {
   @WithoutSecondFactor(
     'Rein lesend: die Preisliste enthält keine Geheimnisse und keinen Personenbezug.',
   )
-  async get(): Promise<PricesResponse> {
-    return this.prices.get();
+  async get(@Query('app') appSlug?: string): Promise<PricesResponse> {
+    return this.prices.get(appSlug);
   }
 
   @RequireAdmin()
@@ -41,7 +41,8 @@ export class PricesController {
     @LoggedInUser() user: SessionUser,
     @Body() dto: PricesUpdateDto,
     @Req() req: Request,
+    @Query('app') appSlug?: string,
   ): Promise<PricesResponse> {
-    return this.prices.update(dto, user, sourceFrom(req));
+    return this.prices.update(dto, user, sourceFrom(req), appSlug);
   }
 }

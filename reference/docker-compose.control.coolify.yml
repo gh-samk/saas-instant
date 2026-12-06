@@ -44,12 +44,6 @@
 #   Er erzeugt das PDF/A-3b mit eingebettetem factur-x.xml und prueft es selbst
 #   nach. Er bekommt KEINE Domain und KEINEN Port — er kennt keine Anmeldung.
 #   Optional zu setzen:
-#       CONTROL_PRICE_TABLE          Preisstufen als JSON. Ohne den Wert gelten
-#                                   die Vorgaben aus dem Auftrag. IST ER
-#                                   GESETZT UND FEHLERHAFT, STARTET DIE
-#                                   ANWENDUNG NICHT — Absicht: eine still
-#                                   zurueckfallende Preistafel schriebe falsche
-#                                   Betraege auf echte Rechnungen.
 #       CONTROL_INVOICE_IBAN/-BIC/-MANAGING_DIRECTOR
 #                                   nur noetig, wenn sich Bankverbindung oder
 #                                   Geschaeftsfuehrung aendern.
@@ -281,12 +275,6 @@ services:
       # laesst sich spaeter nachziehen, weil es ausschliesslich aus dem
       # Schnappschuss entsteht.
       RECHNUNGSDIENST_URL: ${RECHNUNGSDIENST_URL:-http://rechnungsdienst:8080}
-      # Preistafel als JSON. OHNE diesen Wert gelten die Vorgaben aus dem
-      # Auftrag (19/35/59 EUR monatlich, 209/385/649 jaehrlich, 290/490/790
-      # Einrichtung). Ist der Wert gesetzt und fehlerhaft, STARTET DIE
-      # ANWENDUNG NICHT — eine still zurueckfallende Preistafel schriebe
-      # falsche Betraege auf echte Rechnungen.
-      CONTROL_PRICE_TABLE: ${CONTROL_PRICE_TABLE:-}
       # Ausstellerdaten. Vorrangig im Manifest (billing.issuer); diese
       # Variablen ueberschreiben es.
       CONTROL_INVOICE_IBAN: ${CONTROL_INVOICE_IBAN:-}

@@ -1,8 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { ManifestService } from '../manifest/manifest.service';
 import { datePlusDays, dateStringFromDate, today } from '@saas-instant/shared';
 import type { OrphanedApplication } from '../instances/instance.types';
 import { OutboxService } from '../outbox/outbox.service';
 import { PriceListMissingError } from '../invoices/invoice.errors';
+import type { PriceTable } from '../invoices/pricing.types';
 import { PricingConfigService } from '../invoices/pricing.config';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
@@ -28,7 +30,11 @@ import { tierCheck } from './sources/tier-check.source';
 import { instanceStillActive } from './sources/instance-still-active.source';
 import { documentTampered } from './sources/document-tampered.source';
 import { controlBackupMissing } from './sources/control-backup-missing.source';
+import { pauseFailed } from './sources/pause-failed.source';
 import { purgeFailed } from './sources/purge-failed.source';
+import { registrationReview } from './sources/registration-review.source';
+import { confirmationPending } from './sources/confirmation-pending.source';
+import { registrationNoInstance } from './sources/registration-no-instance.source';
 
 /**
  * Alle Quellen. Eine neue Aufgabenart wird HIER eingetragen — und sonst
@@ -78,6 +84,11 @@ export const Sources: readonly TaskSource[] = [
   controlBackupMissing,
   // Archivierte Instanz über die Löschfrist hinaus noch da.
   purgeFailed,
+  pauseFailed,
+  // Registrierung über den öffentlichen Anfrageweg: Freigabe offen / Bestätigung ausstehend.
+  registrationReview,
+  confirmationPending,
+  registrationNoInstance,
 ];
 
 /** Voreinstellung für „seit dem letzten Blick", wenn niemand etwas sagt. */
@@ -116,19 +127,25 @@ export class TasksService {
     // einfaches Objekt ohne NestJS-Einbindung.
     private readonly priceConfig: PricingConfigService,
     private readonly outbox: OutboxService,
+    @Optional() private readonly manifest?: ManifestService,
   ) {}
 
   /**
-   * Die Preistafel, oder `null` ohne Preisliste (keine aktive App). Nur die
-   * Stufenprüfung braucht sie und meldet den Fehler; die übrige Liste lädt weiter.
+   * Die Preistafeln der aktiven Apps (App-Id → Tafel). Eine App ohne Preisliste
+   * fehlt in der Map; nur die Stufenprüfung braucht sie und meldet den Fehler,
+   * die übrige Liste lädt weiter.
    */
-  private priceTable() {
-    try {
-      return this.priceConfig.read();
-    } catch (exception) {
-      if (exception instanceof PriceListMissingError) return null;
-      throw exception;
+  private async priceTables(): Promise<Map<string, PriceTable>> {
+    const tables = new Map<string, PriceTable>();
+    const apps = await this.prisma.app.findMany({ where: { active: true }, select: { id: true } });
+    for (const app of apps) {
+      try {
+        tables.set(app.id, this.priceConfig.read(app.id));
+      } catch (exception) {
+        if (!(exception instanceof PriceListMissingError)) throw exception;
+      }
     }
+    return tables;
   }
 
   /**
@@ -152,7 +169,10 @@ export class TasksService {
       now: new Date(),
       since: sinceDay,
       limit: LIMIT_PER_KIND,
-      priceTable: this.priceTable(),
+      declaresMetric: (appSlug: string, key: string) =>
+        this.manifest === undefined ||
+        (this.manifest.app(appSlug)?.app.metrics.some((m) => m.key === key) ?? false),
+      priceTables: await this.priceTables(),
       outbox: this.outbox.situation(),
     };
 

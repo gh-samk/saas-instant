@@ -59,10 +59,10 @@ describe('Die Übersicht aller Instanzen', () => {
     const a = await createCompany(PREFIX);
     const b = await createCompany(PREFIX);
     await prisma.instance.create({
-      data: { companyId: a.id, subdomain: `zz-liste-${identifier}`, status: 'active' },
+      data: { subscriptionId: a.subscriptionId, subdomain: `zz-liste-${identifier}`, status: 'active' },
     });
     await prisma.instance.create({
-      data: { companyId: b.id, subdomain: `aa-liste-${identifier}`, status: 'provisioning' },
+      data: { subscriptionId: b.subscriptionId, subdomain: `aa-liste-${identifier}`, status: 'provisioning' },
     });
 
     const own = (await build().all()).filter((e) => e.subdomain.endsWith(identifier));
@@ -79,12 +79,30 @@ describe('Die Übersicht aller Instanzen', () => {
     expect(own[1]!.company.id).toBe(a.id);
   });
 
+  it('blendet gelöschte Instanzen standardmäßig aus und zeigt sie auf Wunsch, auch je Organisation', async () => {
+    const identifier = randomUUID().slice(0, 6);
+    const a = await createCompany(PREFIX);
+    const b = await createCompany(PREFIX);
+    await prisma.instance.create({ data: { subscriptionId: a.subscriptionId, subdomain: `lebt-${identifier}`, status: 'active' } });
+    await prisma.instance.create({
+      data: { subscriptionId: b.subscriptionId, subdomain: `weg-${identifier}`, status: 'archived', deletedAt: new Date() },
+    });
+    const names = async (filter: Parameters<ReturnType<typeof build>['all']>[0]) =>
+      (await build().all(filter)).filter((e) => e.subdomain.endsWith(identifier)).map((e) => e.subdomain);
+
+    expect(await names(undefined)).toEqual([`lebt-${identifier}`]);
+    expect(await names({ deleted: 'include' })).toEqual([`lebt-${identifier}`, `weg-${identifier}`]);
+    expect(await names({ deleted: 'only' })).toEqual([`weg-${identifier}`]);
+    expect(await names({ deleted: 'include', companyId: b.id })).toEqual([`weg-${identifier}`]);
+    expect((await build().all({ deleted: 'only' })).find((e) => e.subdomain === `weg-${identifier}`)?.deletedAt).not.toBeNull();
+  });
+
   it('gibt keine Geheimnisse heraus', async () => {
     const identifier = randomUUID().slice(0, 6);
     const org = await createCompany(PREFIX);
     await prisma.instance.create({
       data: {
-        companyId: org.id,
+        subscriptionId: org.subscriptionId,
         subdomain: `geheim-liste-${identifier}`,
         status: 'active',
         metricsTokenEncrypted: 'verschluesselt-kennzahlen',
@@ -96,10 +114,13 @@ describe('Die Übersicht aller Instanzen', () => {
     expect(Object.keys(entry!).sort()).toEqual(
       [
         'activePersons',
+        'appSlug',
         'appVersion',
+        'archivedAt',
         'backupMissing',
         'company',
         'createdAt',
+        'deletedAt',
         'id',
         'lastBackupAt',
         'status',
@@ -115,14 +136,14 @@ describe('Die Übersicht aller Instanzen', () => {
     const overdue = await createCompany(PREFIX);
     const never = await createCompany(PREFIX);
     const stopped = await createCompany(PREFIX);
-    const mk = (companyId: string, name: string, status: 'active' | 'stopped') =>
+    const mk = (subscriptionId: string, name: string, status: 'active' | 'stopped') =>
       prisma.instance.create({
-        data: { companyId, subdomain: `${name}-${identifier}`, status, appVersion: '1.4.2' },
+        data: { subscriptionId, subdomain: `${name}-${identifier}`, status, appVersion: '1.4.2' },
       });
-    const a = await mk(fresh.id, 'frisch', 'active');
-    const b = await mk(overdue.id, 'alt', 'active');
-    await mk(never.id, 'nie', 'active');
-    const d = await mk(stopped.id, 'aus', 'stopped');
+    const a = await mk(fresh.subscriptionId, 'frisch', 'active');
+    const b = await mk(overdue.subscriptionId, 'alt', 'active');
+    await mk(never.subscriptionId, 'nie', 'active');
+    const d = await mk(stopped.subscriptionId, 'aus', 'stopped');
     const day = (back: number) => toDate(datePlusDays(today(), -back));
     // Frist: BACKUP_MISSING_AFTER_DAYS (2) — gestern ist in Ordnung, vor drei Tagen nicht.
     await prisma.backup.create({ data: { instanceId: a.id, date: day(1), sizeBytes: 10n } });

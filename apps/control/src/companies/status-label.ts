@@ -1,4 +1,4 @@
-import type { CompanyStatus } from '.prisma/control-client';
+import type { SubscriptionPhase } from '.prisma/control-client';
 
 /**
  * Deutsche Bezeichnungen der Status — für den WORTLAUT der systemerzeugten
@@ -8,12 +8,14 @@ import type { CompanyStatus } from '.prisma/control-client';
  * danach unverändert im Verlauf steht. Eine spätere Umbenennung in der
  * Oberfläche darf alte Notizen nicht rückwirkend anders lesen lassen.
  */
-export const STATUS_LABEL: Record<CompanyStatus, string> = {
+export const STATUS_LABEL: Record<SubscriptionPhase, string> = {
   inquiry: 'Anfrage',
+  demo: 'Demo',
   trial: 'Testphase',
   paying: 'Zahlend',
+  paused: 'Pausiert',
   exempt: 'Beitragsbefreit',
-  ended: 'Beendet',
+  ended: 'Archiviert',
 };
 
 /**
@@ -22,7 +24,6 @@ export const STATUS_LABEL: Record<CompanyStatus, string> = {
  * die damaligen Bezeichnungen.
  */
 export const LEGACY_STATUS_LABEL: Record<string, string> = {
-  demo: 'Demo',
   pilot_approved: 'Pilot beschlossen',
   pilot_running: 'Pilot läuft',
   review_pending: 'Überprüfung offen',
@@ -32,7 +33,7 @@ export const LEGACY_STATUS_LABEL: Record<string, string> = {
 /** Bezeichnung für aktuelle und frühere Statuswerte; Unbekanntes bleibt roh. */
 export function statusLabelOf(status: string): string {
   return (
-    STATUS_LABEL[status as CompanyStatus] ??
+    STATUS_LABEL[status as SubscriptionPhase] ??
     LEGACY_STATUS_LABEL[status] ??
     status
   );

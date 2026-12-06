@@ -197,13 +197,14 @@ describe('InvoiceView: Posten als Karten unter 640 px', () => {
       quantity: '2.000',
       unitPriceNet: '250.00',
       taxRate: '19.00',
+      netAmount: '500.00',
       grossAmount: '595.00',
     },
   ] as unknown as InvoiceWithRetention['lines'];
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it('zeigt Bezeichnung, Menge × Einzelpreis, Steuer und Brutto statt der Tabelle', () => {
+  it('zeigt Bezeichnung, Menge × Einzelpreis, Steuer und nur Netto statt der Tabelle', () => {
     stubNarrow();
     show({ lines: LINES });
 
@@ -211,7 +212,9 @@ describe('InvoiceView: Posten als Karten unter 640 px', () => {
     const list = screen.getByRole('list', { name: 'Rechnungsposten' });
     const item = within(list).getByRole('listitem');
     expect(item).toHaveTextContent('Einrichtungspauschale');
-    expect(item).toHaveTextContent('595,00');
+    expect(item).toHaveTextContent('500,00');
+    // Brutto steht nur in der Summe, nie je Position.
+    expect(item).not.toHaveTextContent('595,00');
     expect(item).toHaveTextContent('250,00');
     expect(item).toHaveTextContent('Steuer');
   });

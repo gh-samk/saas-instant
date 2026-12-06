@@ -39,6 +39,7 @@ const COMPANY = (id: string, name: string, city: string | null = null) => ({
   contactName: null,
   contactEmail: null,
   lastStatusChangeAt: null,
+  subscriptions: [],
   createdAt: '2026-01-01T00:00:00Z',
   instanceStatus: null,
   openAmountCent: 0,

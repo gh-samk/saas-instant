@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 import { isIP } from 'node:net';
-import { KEY_HEADER, keyMatches } from '../public/key';
+import { KEY_HEADER, appKeyKnown, keyMatches } from '../public/key';
 
 /**
  * Wogegen zählt das Rate-Limit? ([W1])
@@ -96,7 +96,7 @@ import { KEY_HEADER, keyMatches } from '../public/key';
  * sein, und keine andere darf es sein.
  */
 export const INQUIRY_PATHS = [
-  // Der Anfrageweg der Webseite (Demo/Pilot). Ganzes Modul, weil jede Route
+  // Der Anfrageweg der Webseite (Demo/Testphase). Ganzes Modul, weil jede Route
   // darin am `AnfrageSchluesselGuard` hängt.
   '/api/public',
   // NUR die Eintragung. Bestätigung, Abmeldung und Sperre kommen nicht über
@@ -171,10 +171,12 @@ function keyIncluded(
   req: Request,
   expected: string | undefined,
 ): boolean {
-  const clean = (expected ?? '').trim();
-  if (clean === '') return false;
   const raw = req.headers[KEY_HEADER];
   const value = Array.isArray(raw) ? undefined : raw;
+  // Der Schlüssel einer App (öffentlicher Anfrageweg je App) gilt ebenso wie der gemeinsame der Umgebung.
+  if (appKeyKnown(value)) return true;
+  const clean = (expected ?? '').trim();
+  if (clean === '') return false;
   return keyMatches(value, clean);
 }
 

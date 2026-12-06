@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # Wegwerf-Datenbank des Runners, kein echtes Geheimnis.
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Die Integrationstests verlangen in CI eine Datenbank (CI=true wird von
+      # GitHub gesetzt). control und portal-auth bekommen je eine eigene
+      # Datenbank, weil beide ihr Schema migrieren und alle Tabellen leeren;
+      # die Skripte hängen selbst `_integration` an den Namen an und legen die
+      # Datenbank über `prisma migrate deploy` selbst an (geprüft: es meldet
+      # "database ... created"); ein eigener createdb-Schritt ist nicht nötig.
+      CONTROL_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/control
+      PORTAL_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/portal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build der Pakete
+        run: pnpm --filter "./packages/*" run build
+      - name: Prisma-Clients erzeugen
+        run: |
+          pnpm --filter @saas-instant/control exec prisma generate
+          pnpm --filter @saas-instant/portal-auth exec prisma generate
+        env:
+          DATABASE_URL: ${{ env.CONTROL_DATABASE_URL }}
+      - run: pnpm -r run lint
+      - name: Tests control (mit Datenbank)
+        run: pnpm --filter @saas-instant/control test
+        env:
+          DATABASE_URL: ${{ env.CONTROL_DATABASE_URL }}
+      - name: Tests portal-auth (mit Datenbank)
+        run: pnpm --filter @saas-instant/portal-auth test
+        env:
+          DATABASE_URL: ${{ env.PORTAL_DATABASE_URL }}
+      - name: Tests übrige Pakete
+        run: pnpm -r --filter '!@saas-instant/control' --filter '!@saas-instant/portal-auth' test
+
+  install-script:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/install.test.sh

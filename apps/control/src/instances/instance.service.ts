@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ManifestService } from '../manifest/manifest.service';
 import { randomBytes } from 'crypto';
 import { datePlusDays, dateStringFromDate, today, toDate } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
@@ -12,6 +13,8 @@ import {
 import { ProvisionerRegistry } from '../provisioning/provisioner-registry';
 import { CryptoService } from '../crypto/crypto.service';
 import { CompanyNotFoundError } from '../companies/company.errors';
+import type { DbClient } from '../prisma/db-client';
+import { AwaitingApprovalError, SubscriptionNotFoundError } from '../subscriptions/subscription.errors';
 import { writeSystemNote } from '../notes/system-note';
 import { PrismaService } from '../prisma/prisma.service';
 import { REACHABILITY_PENDING, InstanceProvisioningService } from './instance-provisioning.service';
@@ -71,23 +74,25 @@ export class InstanceService {
     private readonly instanceContract: InstanceContractService,
     private readonly provisioning: InstanceProvisioningService,
     private readonly provisioners: ProvisionerRegistry,
+    @Optional() private readonly manifest?: ManifestService,
   ) {}
 
-  private hostFor(subdomain: string): string {
-    return instanceHost(this.instanceContract.contract(), subdomain);
+  private hostFor(subdomain: string, appSlug?: string): string {
+    return instanceHost(this.instanceContract.contract(appSlug), subdomain);
   }
 
-  private applicationName(subdomain: string): string {
-    return `${this.instanceContract.contract().instancePrefix}-${subdomain}`;
+  private applicationName(subdomain: string, appSlug?: string): string {
+    return `${this.instanceContract.contract(appSlug).instancePrefix}-${subdomain}`;
   }
 
-  /** Die Instanz einer Organisation — oder `null`, wenn es keine gibt. */
-  async get(companyId: string): Promise<InstanceDetail | null> {
+  /** Die Instanz eines Abos — oder `null`, wenn es keine gibt. */
+  async get(subscriptionId: string): Promise<InstanceDetail | null> {
     const instance = await this.prisma.instance.findUnique({
-      where: { companyId },
+      where: { subscriptionId },
       include: {
         metrics: { orderBy: { date: 'desc' }, take: 60 },
         backups: { orderBy: { date: 'desc' }, take: 1 },
+        subscription: { select: { app: { select: { slug: true } } } },
       },
     });
     if (instance === null) return null;
@@ -95,8 +100,10 @@ export class InstanceService {
       instance,
       instance.metrics,
       instance.backups,
-      this.instanceContract.contract().baseDomain,
+      this.instanceContract.contract(instance.subscription.app.slug).baseDomain,
       instance.setupTokenEncrypted !== null,
+      undefined,
+      this.manifest?.app(instance.subscription.app.slug)?.app.metrics,
     );
   }
 
@@ -113,22 +120,25 @@ export class InstanceService {
    * jemand es versucht hat, ist die eigentliche Auskunft.
    */
   async invitationLink(
-    companyId: string,
+    subscriptionId: string,
     actor: Actor,
     source: InquirySource,
   ): Promise<{ invitationLink: string | null }> {
     // Erst die Organisation: Für eine fremde oder ausgedachte ID gibt es ein
     // 404 wie bei den Zahlungsdaten — und KEINEN Audit-Eintrag, sonst liesse
     // sich das Nachweisprotokoll mit 5 Anfragen je Minute füllen.
-    const company = await this.prisma.company.findUnique({
-      where: { id: companyId },
+    const subscription = await this.prisma.subscription.findUnique({
+      where: { id: subscriptionId },
       select: { id: true },
     });
-    if (!company) throw new CompanyNotFoundError();
+    if (!subscription) throw new SubscriptionNotFoundError();
 
     const instance = await this.prisma.instance.findUnique({
-      where: { companyId },
-      include: { metrics: { orderBy: { date: 'desc' }, take: 60 } },
+      where: { subscriptionId },
+      include: {
+        metrics: { orderBy: { date: 'desc' }, take: 60 },
+        subscription: { select: { app: { select: { slug: true } } } },
+      },
     });
 
     await this.audit.log({
@@ -143,6 +153,7 @@ export class InstanceService {
     });
 
     if (instance === null) return { invitationLink: null };
+    const contract = this.instanceContract.contract(instance.subscription.app.slug);
 
     const status = instance.status as InstanceStatus;
     const values =
@@ -152,11 +163,11 @@ export class InstanceService {
         status,
         values,
         instance.subdomain,
-        this.instanceContract.contract().baseDomain,
+        contract.baseDomain,
         this.setupToken(instance.setupTokenEncrypted, instance.subdomain),
         instance.setupCompletedAt !== null,
-        this.instanceContract.contract().setupPath,
-        this.instanceContract.contract().subdomainPattern,
+        contract.setupPath,
+        contract.subdomainPattern,
       ),
     };
   }
@@ -192,35 +203,49 @@ export class InstanceService {
    */
   async checkSubdomain(
     value: string,
+    subscriptionId?: string,
   ): Promise<{ available: boolean; reason?: 'taken' | 'unverifiable' }> {
     const subdomain = normalizeSubdomain(value);
     const reason = subdomainError(subdomain);
     if (reason !== null) throw new SubdomainInvalidError(reason);
-    const state = await this.availability(subdomain);
+    const appSlug =
+      subscriptionId === undefined
+        ? undefined
+        : (
+            await this.prisma.subscription.findUnique({
+              where: { id: subscriptionId },
+              select: { app: { select: { slug: true } } },
+            })
+          )?.app.slug;
+    const state = await this.availability(subdomain, appSlug);
     // `reason` trennt „gehört schon jemandem" von „ließ sich nicht prüfen":
     // `available` ist in beiden Fällen `false` (im Zweifel vergeben), die
     // Oberfläche aber soll das eine nicht als das andere melden.
     return state === 'free' ? { available: true } : { available: false, reason: state };
   }
 
-  private async isTaken(subdomain: string): Promise<boolean> {
-    return (await this.availability(subdomain)) !== 'free';
+  private async isTaken(subdomain: string, appSlug?: string): Promise<boolean> {
+    return (await this.availability(subdomain, appSlug)) !== 'free';
   }
 
-  private async availability(subdomain: string): Promise<'free' | 'taken' | 'unverifiable'> {
-    const inCrm = await this.prisma.instance.findUnique({
-      where: { subdomain },
+  private async availability(
+    subdomain: string,
+    appSlug?: string,
+  ): Promise<'free' | 'taken' | 'unverifiable'> {
+    // Eine gelöschte Instanz gibt die Subdomain wieder frei (partieller Unique-Index).
+    const inCrm = await this.prisma.instance.findFirst({
+      where: { subdomain, deletedAt: null },
       select: { id: true },
     });
     if (inCrm !== null) return 'taken';
 
-    const fqdn = this.hostFor(subdomain);
+    const fqdn = this.hostFor(subdomain, appSlug);
     try {
       const applications = await this.provisioners
         .get(this.provisioners.defaultName())
         .status();
       return applications.some(
-        (a) => a.domains.includes(fqdn) || a.name === this.applicationName(subdomain),
+        (a) => a.domains.includes(fqdn) || a.name === this.applicationName(subdomain, appSlug),
       )
         ? 'taken'
         : 'free';
@@ -268,7 +293,7 @@ export class InstanceService {
   }
 
   async createPreview(
-    companyId: string,
+    subscriptionId: string,
     value: string,
     actor: Actor,
     source?: InquirySource,
@@ -277,25 +302,35 @@ export class InstanceService {
     // lässt, wäre ein Versprechen ohne Deckung.
     this.checkSendData();
 
-    const company = await this.prisma.company.findUnique({
-      where: { id: companyId },
-      select: { id: true, name: true, instance: { select: { subdomain: true } } },
+    const subscription = await this.prisma.subscription.findUnique({
+      where: { id: subscriptionId },
+      select: {
+        companyId: true,
+        awaitingApproval: true,
+        company: { select: { name: true } },
+        app: { select: { slug: true } },
+        instance: { select: { subdomain: true, deletedAt: true } },
+      },
     });
-    if (company === null) throw new CompanyNotFoundError();
-    if (company.instance !== null) {
-      throw new InstanceExistsAlreadyError(company.instance.subdomain);
+    if (subscription === null) throw new SubscriptionNotFoundError();
+    // Eine Buchung, die auf Freigabe wartet, bekommt ihre Instanz erst mit der Freigabe (`RegistrationService.approve`).
+    if (subscription.awaitingApproval) throw new AwaitingApprovalError();
+    // Eine gelöschte Instanz zählt nicht: ihre Zeile wird beim Anlegen wiederverwendet.
+    if (subscription.instance !== null && subscription.instance.deletedAt === null) {
+      throw new InstanceExistsAlreadyError(subscription.instance.subdomain);
     }
+    const company = subscription.company;
 
     const subdomain = normalizeSubdomain(value);
     const reason = subdomainError(subdomain);
     if (reason !== null) throw new SubdomainInvalidError(reason);
-    if (await this.isTaken(subdomain)) {
+    if (await this.isTaken(subdomain, subscription.app.slug)) {
       throw new SubdomainTakenError(subdomain);
     }
 
     const validUntil = new Date(Date.now() + PREVIEW_VALID_MINUTES * 60_000);
     const preview = await this.prisma.instancePreview.create({
-      data: { companyId, subdomain, validUntil },
+      data: { subscriptionId, subdomain, validUntil },
     });
 
     await this.audit.log({
@@ -304,7 +339,7 @@ export class InstanceService {
       action: AUDIT_ACTION.instancePreviewGenerated,
       objectType: 'Instance',
       objectId: null,
-      afterValue: { companyId, subdomain, previewId: preview.id },
+      afterValue: { companyId: subscription.companyId, subscriptionId, subdomain, previewId: preview.id },
       ip: source?.ip ?? null,
       userAgent: source?.userAgent ?? null,
     });
@@ -313,8 +348,8 @@ export class InstanceService {
     return {
       previewId: preview.id,
       subdomain,
-      url: `https://${this.hostFor(subdomain)}`,
-      applicationName: this.applicationName(subdomain),
+      url: `https://${this.hostFor(subdomain, subscription.app.slug)}`,
+      applicationName: this.applicationName(subdomain, subscription.app.slug),
       databaseName: DATABASE_NAME,
       environmentVariables: [...ENVIRONMENT_VARIABLES],
       validUntil: validUntil.toISOString(),
@@ -342,30 +377,42 @@ export class InstanceService {
    *    wenig.
    */
   async create(
-    companyId: string,
+    subscriptionId: string,
     value: string,
     actor: Actor,
     source?: InquirySource,
+    /** Läuft in der Transaktion der Zeile, direkt davor (Grenzen, die mit dem Anlegen gesperrt werden müssen). */
+    beforeCreate?: (tx: DbClient) => Promise<void>,
   ): Promise<InstanceDetail> {
     const subdomain = normalizeSubdomain(value);
     const reason = subdomainError(subdomain);
     if (reason !== null) throw new SubdomainInvalidError(reason);
 
-    const company = await this.prisma.company.findUnique({
-      where: { id: companyId },
-      select: { id: true, instance: { select: { subdomain: true } } },
+    const subscription = await this.prisma.subscription.findUnique({
+      where: { id: subscriptionId },
+      select: {
+        companyId: true,
+        awaitingApproval: true,
+        app: { select: { slug: true } },
+        company: { select: { contactEmail: true, contactName: true } },
+        instance: { select: { id: true, subdomain: true, deletedAt: true } },
+      },
     });
-    if (company === null) throw new CompanyNotFoundError();
-    if (company.instance !== null) {
-      throw new InstanceExistsAlreadyError(company.instance.subdomain);
+    if (subscription === null) throw new SubscriptionNotFoundError();
+    if (subscription.awaitingApproval) throw new AwaitingApprovalError();
+    if (subscription.instance !== null && subscription.instance.deletedAt === null) {
+      throw new InstanceExistsAlreadyError(subscription.instance.subdomain);
     }
+    // Ein Abo hat höchstens EINE Instanzzeile (`subscriptionId` unique). Hatte es eine gelöschte, wird diese Zeile für
+    // die neue Instanz wiederverwendet; der Eckdatensatz der alten steht dann nur noch im Audit-Log (`instance.purged`).
+    const revived = subscription.instance?.id ?? null;
 
-    await consumePreview(this.prisma, companyId, subdomain);
+    await consumePreview(this.prisma, subscriptionId, subdomain);
 
     // ZWEITE Verfügbarkeitsprüfung, NACH der Vorschau: zwischen Vorschau und
     // Bestätigung können Minuten liegen, und in dieser Zeit kann jemand
     // dieselbe Subdomain in Coolify angelegt haben.
-    if (await this.isTaken(subdomain)) {
+    if (await this.isTaken(subdomain, subscription.app.slug)) {
       throw new SubdomainTakenError(subdomain);
     }
 
@@ -378,19 +425,40 @@ export class InstanceService {
     // erratbare Adresse `/setup`, und wer die frische Subdomain zuerst
     // erreicht, würde Admin der Organisation.
     const setupToken = randomBytes(32).toString('hex');
-    const instance = await this.prisma.instance.create({
-      data: {
-        companyId,
+    const instance = await this.prisma.$transaction((tx) => {
+      const data = {
         subdomain,
         provider: this.provisioners.defaultName(),
-        status: 'provisioning',
+        status: 'provisioning' as const,
         message: 'Anwendung wird beim Anbieter angelegt …',
         // Beide Geheimnisse liegen AB SOFORT nur verschlüsselt vor (AES-256-GCM
         // über den bestehenden KryptoService). Der Klartext existiert nur in
         // diesen Variablen, geht an Coolify und ist danach weg.
         metricsTokenEncrypted: this.crypto.encrypt(metricsToken),
         setupTokenEncrypted: this.crypto.encrypt(setupToken),
-      },
+      };
+      const make = () =>
+        revived === null
+          ? tx.instance.create({ data: { subscriptionId, ...data } })
+          : tx.instance.updateMany({
+              // Bedingt und gezählt: zwei gleichzeitige Anlagen beleben dieselbe Zeile nicht beide.
+              where: { id: revived, deletedAt: { not: null } },
+              data: {
+                ...data,
+                createdAt: new Date(),
+                archivedAt: null,
+                deletedAt: null,
+                providerRef: null,
+                environmentEncrypted: null,
+                appVersion: null,
+                lastMetricsFetchAt: null,
+                setupCompletedAt: null,
+              },
+            }).then(async ({ count }) => {
+              if (count !== 1) throw new InstanceExistsAlreadyError(subdomain);
+              return tx.instance.findUniqueOrThrow({ where: { id: revived } });
+            });
+      return beforeCreate === undefined ? make() : beforeCreate(tx).then(make);
     });
 
     await this.audit.log({
@@ -402,7 +470,7 @@ export class InstanceService {
       // Kein Token, auch nicht verschlüsselt: `saeubereFuerAudit` entfernt
       // Feldnamen mit „token" ohnehin, aber er wird hier gar nicht erst
       // übergeben.
-      afterValue: { companyId, subdomain, status: 'provisioning' },
+      afterValue: { companyId: subscription.companyId, subscriptionId, subdomain, status: 'provisioning' },
       ip: source?.ip ?? null,
       userAgent: source?.userAgent ?? null,
     });
@@ -410,13 +478,26 @@ export class InstanceService {
     // Ab hier läuft es im Hintergrund weiter. Der Fehlerfall landet als
     // `meldung` an der Instanz — kein stiller Halbzustand (E3-12).
     void this.provisioning
-      .executeFrom(instance.id, subdomain, { metricsToken, setupToken }, instance.provider)
+      .executeFrom(
+        instance.id,
+        subdomain,
+        { metricsToken, setupToken },
+        instance.provider,
+        subscription.app.slug,
+        { email: subscription.company.contactEmail, name: subscription.company.contactName },
+      )
       .catch((exception: unknown) => {
         const text = exception instanceof Error ? exception.message : String(exception);
         this.logger.error(`Aufbau von ${subdomain} abgebrochen: ${text}`);
       });
 
-    return toInstanceDetail(instance, [], [], this.instanceContract.contract().baseDomain, true);
+    return toInstanceDetail(
+      instance,
+      [],
+      [],
+      this.instanceContract.contract(subscription.app.slug).baseDomain,
+      true,
+    );
   }
 
   /**
@@ -429,15 +510,16 @@ export class InstanceService {
    * beschrieben.
    */
   async archive(
-    companyId: string,
+    subscriptionId: string,
     actor: Actor,
     source?: InquirySource,
   ): Promise<InstanceDetail> {
     const instance = await this.prisma.instance.findUnique({
-      where: { companyId },
+      where: { subscriptionId },
     });
     if (instance === null) throw new InstanceNotFoundError();
-    if (instance.status !== 'active') {
+    // Auch eine pausierte Instanz lässt sich archivieren (unbezahltes Abo wird beendet).
+    if (instance.status !== 'active' && instance.status !== 'paused') {
       throw new InstanceStatusMismatchError(instance.status, 'active');
     }
 
@@ -451,7 +533,7 @@ export class InstanceService {
     // `instance-provisioning.service.ts`; hier stand vorübergehend eine Sperre, die
     // das Symptom behandelt hätte und nicht die Ursache.
     const adopted = await this.prisma.instance.updateMany({
-      where: { id: instance.id, status: 'active' },
+      where: { id: instance.id, status: instance.status },
       // [H7]: „und gesichert" stand hier und war falsch — dieser Weg stösst
       // KEINE Sicherung an, er stoppt nur. Der Text geht in die Oberfläche;
       // wer ihn liest, verliesse sich auf eine Sicherung, die es nicht gibt.
@@ -480,7 +562,7 @@ export class InstanceService {
       this.logger.error(`Archivierung von ${instance.subdomain} abgebrochen: ${text}`);
     });
 
-    const state = await this.get(companyId);
+    const state = await this.get(subscriptionId);
     if (state === null) throw new InstanceNotFoundError();
     return state;
   }
@@ -514,14 +596,15 @@ export class InstanceService {
    * 4. Es hängen keine Sicherungen daran.
    */
   async discardCreation(
-    companyId: string,
+    subscriptionId: string,
     actor: Actor,
     source?: InquirySource,
   ): Promise<{ discarded: true }> {
     const instance = await this.prisma.instance.findUnique({
-      where: { companyId },
+      where: { subscriptionId },
       select: {
         id: true,
+        subscription: { select: { companyId: true, app: { select: { slug: true } } } },
         subdomain: true,
         status: true,
         message: true,
@@ -564,13 +647,13 @@ export class InstanceService {
       } catch {
         throw new DiscardNotPossibleError(
           'Der Anbieter ist gerade nicht erreichbar. Ob die Anwendung ' +
-            `${this.applicationName(instance.subdomain)} dort noch steht, lässt sich deshalb ` +
+            `${this.applicationName(instance.subdomain, instance.subscription.app.slug)} dort noch steht, lässt sich deshalb ` +
             'nicht prüfen — bitte später noch einmal versuchen.',
         );
       }
       if (present) {
         throw new DiscardNotPossibleError(
-          `Beim Anbieter steht noch die Anwendung ${this.applicationName(instance.subdomain)} ` +
+          `Beim Anbieter steht noch die Anwendung ${this.applicationName(instance.subdomain, instance.subscription.app.slug)} ` +
             `(${instance.providerRef}). Lösche sie dort von Hand — danach ` +
             'lässt sich die Erstellung hier verwerfen. Dieses System fasst sie ' +
             'selbst nicht an.',
@@ -604,7 +687,7 @@ export class InstanceService {
     });
     await writeSystemNote(
       this.prisma,
-      companyId,
+      instance.subscription.companyId,
       fromHandRemoved
         ? `Die Erstellung der Instanz ${instance.subdomain} wurde verworfen. Die ` +
             'halb angelegte Anwendung war beim Anbieter bereits von Hand entfernt; ' +
@@ -650,17 +733,18 @@ export class InstanceService {
    * Es wird NUR die Instanz gefragt, nicht Coolify angefasst (R1).
    */
   async checkReachability(
-    companyId: string,
+    subscriptionId: string,
     actor: Actor,
   ): Promise<{ reachable: boolean }> {
     const instance = await this.prisma.instance.findUnique({
-      where: { companyId },
+      where: { subscriptionId },
       select: {
         id: true,
         subdomain: true,
         status: true,
         message: true,
         providerRef: true,
+        subscription: { select: { app: { select: { slug: true } } } },
       },
     });
     if (instance === null) throw new InstanceNotFoundError();
@@ -675,6 +759,7 @@ export class InstanceService {
       instance.id,
       instance.subdomain,
       actor,
+      instance.subscription.app.slug,
     );
     return { reachable };
   }
@@ -686,16 +771,27 @@ export class InstanceService {
    * Geheimnisse und keine Kennzahlen: Die Liste ist ein Wegweiser in die
    * Organisation, keine zweite Detailseite.
    */
-  async all(): Promise<InstanceListenEntry[]> {
+  async all(
+    filter: { deleted?: 'exclude' | 'include' | 'only'; companyId?: string } = {},
+  ): Promise<InstanceListenEntry[]> {
+    const deleted = filter.deleted ?? 'exclude';
     const rows = await this.prisma.instance.findMany({
+      where: {
+        ...(deleted === 'exclude' ? { deletedAt: null } : deleted === 'only' ? { deletedAt: { not: null } } : {}),
+        ...(filter.companyId !== undefined ? { subscription: { companyId: filter.companyId } } : {}),
+      },
       orderBy: { subdomain: 'asc' },
       select: {
         id: true,
         subdomain: true,
         status: true,
         createdAt: true,
+        archivedAt: true,
+        deletedAt: true,
         appVersion: true,
-        company: { select: { id: true, name: true } },
+        subscription: {
+          select: { company: { select: { id: true, name: true } }, app: { select: { slug: true } } },
+        },
       },
     });
     if (rows.length === 0) return [];
@@ -743,10 +839,13 @@ export class InstanceService {
       return {
         id: row.id,
         subdomain: row.subdomain,
-        url: `https://${this.hostFor(row.subdomain)}`,
+        url: `https://${this.hostFor(row.subdomain, row.subscription.app.slug)}`,
         status: row.status as InstanceListenEntry['status'],
         createdAt: row.createdAt.toISOString(),
-        company: row.company,
+        archivedAt: row.archivedAt === null ? null : dateStringFromDate(row.archivedAt),
+        deletedAt: row.deletedAt === null ? null : dateStringFromDate(row.deletedAt),
+        company: row.subscription.company,
+        appSlug: row.subscription.app.slug,
         appVersion: row.appVersion,
         activePersons: active ? (persons.get(row.id) ?? null) : null,
         lastBackupAt,

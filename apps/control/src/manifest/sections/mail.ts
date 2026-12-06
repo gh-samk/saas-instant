@@ -6,6 +6,12 @@ import {
   type ErrorList,
 } from '../validation';
 
+/** Absendername: ohne `<>"` und Steuerzeichen (kein untergeschobener Absender), höchstens 80 Zeichen. */
+export const SENDER_NAME = {
+  pattern: /^[^<>"\u0000-\u001f\u007f]{1,80}$/,
+  patternHint: 'darf höchstens 80 Zeichen haben und weder < > " noch Zeilenumbrüche oder Steuerzeichen enthalten',
+};
+
 export interface MailManifest {
   /** Absendername im From-Header. */
   senderName: string;
@@ -94,7 +100,7 @@ function checkLinks(raw: unknown, error: ErrorList): { text: string; url: string
 export function checkMail(raw: unknown, error: ErrorList): MailManifest {
   const o = sectionAsObject(raw, 'mail', error);
   return {
-    senderName: textField(o, 'senderName', 'mail', MAIL_PRESET.senderName, error, { notEmpty: true }),
+    senderName: textField(o, 'senderName', 'mail', MAIL_PRESET.senderName, error, { notEmpty: true, ...SENDER_NAME }),
     senderAddress: textField(o, 'senderAddress', 'mail', MAIL_PRESET.senderAddress, error, {
       pattern: MAIL_ADDRESS,
       patternHint: 'keine gültige E-Mail-Adresse',

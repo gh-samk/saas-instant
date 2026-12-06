@@ -193,7 +193,7 @@ describe('Rundmail — Übersicht der Vorlagen', () => {
     expect(screen.queryByText(/Versand nur an bestätigte Einwilligungen/)).toBeNull();
   });
 
-  it('nennt die Reiter Vorlagen, Einwilligungen, Sperrliste und blendet „0“ aus', async () => {
+  it('nennt die Reiter Vorlagen, Einwilligungen, Sperrliste, Mail-Protokoll und blendet „0“ aus', async () => {
     mockFetch();
     openPage();
 
@@ -202,7 +202,7 @@ describe('Rundmail — Übersicht der Vorlagen', () => {
     const labels = within(nav)
       .getAllByRole('link')
       .map((link) => link.textContent?.replace(/\d+$/, ''));
-    expect(labels).toEqual(['Vorlagen', 'Einwilligungen', 'Sperrliste']);
+    expect(labels).toEqual(['Vorlagen', 'Einwilligungen', 'Sperrliste', 'Mail-Protokoll']);
     expect(nav.textContent).not.toMatch(/(^|\D)0(\D|$)/);
   });
 

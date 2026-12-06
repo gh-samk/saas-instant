@@ -3,7 +3,7 @@ import { AuditService, AUDIT_ACTION } from '../audit/audit.service';
 import type { SessionUser } from '../auth/session.service';
 import { BusinessError } from '../common/errors/business-error';
 import type { InquirySource } from '../common/inquiry-source';
-import { issues, PricingConfigService } from '../invoices/pricing.config';
+import { issues, rateIssues, PricingConfigService } from '../invoices/pricing.config';
 import type { StoredPriceList } from '../invoices/pricing.config';
 import { PrismaService } from '../prisma/prisma.service';
 import type { PricesUpdateDto } from './dto/prices.dto';
@@ -96,10 +96,17 @@ export class PriceSettingsService {
   ) {}
 
   /**
-   * Die Preisliste der Standard-App (die einzige aktive, bei mehreren die erste
-   * nach Slug). TODO P2b: Die Route bekommt die App als Parameter; dann entfällt das.
+   * Die Preisliste der genannten App; ohne Angabe die der Standard-App (die
+   * einzige aktive, bei mehreren die erste nach Slug) — UI 2.0: App-Auswahl.
    */
-  private appId(): string {
+  private async appId(appSlug?: string): Promise<string> {
+    if (appSlug) {
+      const app = await this.prisma.app.findFirst({ where: { slug: appSlug, active: true }, select: { id: true } });
+      if (app === null) {
+        throw new BusinessError('app_not_found', 'Die App gibt es nicht.', HttpStatus.NOT_FOUND);
+      }
+      return app.id;
+    }
     const appId = this.pricing.standardAppId;
     if (appId === null) {
       throw new BusinessError(
@@ -111,20 +118,17 @@ export class PriceSettingsService {
     return appId;
   }
 
-  async get(): Promise<PricesResponse> {
-    const appId = this.appId();
-    let stored = await this.pricing.readStored(appId);
-    if (stored === null) {
-      await this.pricing.ensureSeeded(appId);
-      stored = await this.pricing.reload(appId);
-    }
-    return asResponse(stored!);
+  async get(appSlug?: string): Promise<PricesResponse> {
+    const appId = await this.appId(appSlug);
+    // Lesen legt nichts an: Ohne gespeicherte Liste zeigt GET die Startwerte; gespeichert wird erst beim ersten Speichern.
+    return asResponse((await this.pricing.readStored(appId)) ?? (await this.pricing.startValues(appId)));
   }
 
   async update(
     dto: PricesUpdateDto,
     user: Pick<SessionUser, 'id' | 'username'>,
     source: InquirySource,
+    appSlug?: string,
   ): Promise<PricesResponse> {
     const tiers = dto.tiers.map((s, index) => ({
       key: s.key,
@@ -144,17 +148,14 @@ export class PriceSettingsService {
       if (seen.has(s.key)) problems.push(`Der Schlüssel „${s.key}" kommt doppelt vor.`);
       seen.add(s.key);
     }
-    problems.push(
-      ...issues({
-        tiers: tiers.filter((s) => !s.archived),
-        taxRate: dto.taxRatePercent,
-        averageDays: dto.averageDays,
-        paymentDueDays: dto.paymentTermDays,
-      }),
-    );
+    // Die letzte aktive Stufe zu archivieren ist erlaubt (App ohne Stufen, Bestandsschutz für laufende Abos); geprüft werden
+    // die aktiven Stufen nur, wenn es welche gibt.
+    const active = tiers.filter((s) => !s.archived);
+    const rates = { taxRate: dto.taxRatePercent, averageDays: dto.averageDays, paymentDueDays: dto.paymentTermDays };
+    problems.push(...(active.length > 0 ? issues({ tiers: active, ...rates }) : rateIssues(rates)));
     if (problems.length > 0) throw new PricesInvalidError(problems);
 
-    const appId = this.appId();
+    const appId = await this.appId(appSlug);
     await this.pricing.ensureSeeded(appId);
 
     await this.prisma.$transaction(async (tx) => {
@@ -164,16 +165,15 @@ export class PriceSettingsService {
       const existingAfterKey = new Map(existing.map((r) => [r.key, r]));
       const now = new Date();
 
-      await tx.priceList.update({
-        where: { appId },
-        data: {
-          taxRatePercent: dto.taxRatePercent,
-          paymentTermDays: dto.paymentTermDays,
-          averageDays: dto.averageDays,
-          currency: dto.currency ?? 'EUR',
-          updatedBy: user.id,
-        },
-      });
+      // Upsert: eine App ohne Stufen im Manifest hat bis zum ersten Speichern keine Preisliste.
+      const list = {
+        taxRatePercent: dto.taxRatePercent,
+        paymentTermDays: dto.paymentTermDays,
+        averageDays: dto.averageDays,
+        currency: dto.currency ?? 'EUR',
+        updatedBy: user.id,
+      };
+      await tx.priceList.upsert({ where: { appId }, create: { appId, ...list }, update: list });
 
       for (const s of tiers) {
         const row = existingAfterKey.get(s.key);

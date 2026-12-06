@@ -6,9 +6,9 @@ import { useT } from '../i18n';
  * Knöpfe in der Leiste: mobil 44 px hoch und enger gesetzt, ab `sm` die
  * gewohnte Größe. Auch für die Knöpfe, die ein Formular in `actions`/`idle` liefert.
  */
-export const BAR_BUTTON = 'min-h-11 max-sm:px-2.5 sm:min-h-10';
+export const BAR_BUTTON = 'min-h-11 max-sm:px-2.5 lg:min-h-10';
 /** Wie `BAR_BUTTON`, für den Textknopf ohne Rand (Verwerfen, Abbrechen): noch enger. */
-export const BAR_BUTTON_GHOST = 'min-h-11 max-sm:px-2 sm:min-h-10';
+export const BAR_BUTTON_GHOST = 'min-h-11 max-sm:px-2 lg:min-h-10';
 
 /** Luft zwischen einem angescrollten Feld und der Leiste (Fokusring inbegriffen). */
 const SCROLL_GAP = 8;

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   datePlusDays,
   dateStringFromDate,
@@ -16,6 +16,7 @@ import { buildInstanceEnvironment } from './instance-environment';
 import { writeSystemNote } from '../notes/system-note';
 import { PrismaService } from '../prisma/prisma.service';
 import { HEALTH_TIMEOUT_S, BACKUP_MISSING_AFTER_DAYS } from './instance.rules';
+import { InvitationSendService } from './invitation-send.service';
 
 export { WAIT, realWait };
 export type { Wait };
@@ -56,6 +57,7 @@ export const realHealthCheck: HealthCheck = async (fqdn, path = '/api/health') =
   try {
     const response = await fetch(`https://${fqdn}${path}`, {
       signal: abort.signal,
+      redirect: 'error',
     });
     return response.ok;
   } catch {
@@ -97,14 +99,16 @@ export class InstanceProvisioningService {
     @Inject(HEALTH_CHECK)
     private readonly checkHealth: HealthCheck,
     private readonly crypto: CryptoService,
+    /** Schickt die Einladung einer selbst registrierten Instanz, sobald sie aktiv ist; ohne ihn (Prüfläufe) entfällt das. */
+    @Optional() private readonly invitation?: InvitationSendService,
   ) {}
 
-  private hostFor(subdomain: string): string {
-    return instanceHost(this.instanceContract.contract(), subdomain);
+  private hostFor(subdomain: string, appSlug?: string): string {
+    return instanceHost(this.instanceContract.contract(appSlug), subdomain);
   }
 
-  private applicationName(subdomain: string): string {
-    return `${this.instanceContract.contract().instancePrefix}-${subdomain}`;
+  private applicationName(subdomain: string, appSlug?: string): string {
+    return `${this.instanceContract.contract(appSlug).instancePrefix}-${subdomain}`;
   }
 
   /**
@@ -120,8 +124,16 @@ export class InstanceProvisioningService {
     subdomain: string,
     secrets: { metricsToken: string; setupToken: string },
     provider: string,
+    /** App der Instanz: bestimmt Vertrag UND Compose-Quelle. Ohne sie scheitert der Aufbau. */
+    appSlug?: string,
+    /** Angaben der Registrierung; gehen nur an die Instanz, wenn das App-Manifest sie anfordert. */
+    registration?: { email: string | null; name: string | null },
   ): Promise<void> {
-    const host = this.hostFor(subdomain);
+    if (appSlug === undefined) {
+      await this.fail(instanceId, 'Der Aufbau kennt die App der Instanz nicht.');
+      return;
+    }
+    const host = this.hostFor(subdomain, appSlug);
     try {
       // GENAU EINMAL erzeugt. Ein zweiter Aufruf lieferte andere Zufallswerte —
       // dann stünde in der Anwendung ein anderes Datenbankpasswort als in den
@@ -131,7 +143,11 @@ export class InstanceProvisioningService {
         subdomain,
         smtp: this.instanceContract.instanceSmtp(),
         secrets,
-        templates: this.instanceContract.instanceEnvTemplates(),
+        templates: this.instanceContract.instanceEnvTemplates(appSlug),
+        registration:
+          this.instanceContract.passesRegistrationData(appSlug) && registration?.email
+            ? { email: registration.email, name: registration.name }
+            : undefined,
       });
       // Die Umgebung (alle Geheimnisse der Instanz) liegt ab hier verschlüsselt
       // in der Verwaltung — VOR dem Anlegen, damit sie auch bei einem
@@ -142,7 +158,12 @@ export class InstanceProvisioningService {
       });
 
       await this.provisioners.get(provider).create(
-        { name: this.applicationName(subdomain), host, environment },
+        {
+          name: this.applicationName(subdomain, appSlug),
+          host,
+          environment,
+          source: this.instanceContract.source(appSlug),
+        },
         {
           onProgress: (text) => this.report(instanceId, text),
           onCreated: async (ref) => {
@@ -155,12 +176,12 @@ export class InstanceProvisioningService {
       );
 
       await this.report(instanceId, 'Warte auf Health-Check …');
-      const healthy = await this.waitOnHealth(host);
+      const healthy = await this.waitOnHealth(host, appSlug);
       if (!healthy) {
         await this.fail(
           instanceId,
           `${REACHABILITY_PENDING}Das Deployment ist durchgelaufen, ` +
-            `aber https://${host}${this.instanceContract.contract().healthPath} antwortet noch nicht. Meist ` +
+            `aber https://${host}${this.instanceContract.contract(appSlug).healthPath} antwortet noch nicht. Meist ` +
             'fehlt nur das TLS-Zertifikat — „Erneut prüfen" fragt noch einmal.',
         );
         return;
@@ -240,6 +261,37 @@ export class InstanceProvisioningService {
       afterValue: { subdomain, status: 'active' },
     });
     this.logger.log(`Instanz ${fqdn} ist bereit.`);
+    if (adopted.count === 1) await this.inviteIfRegistered(instanceId);
+  }
+
+  /**
+   * Eine Instanz, die ein Kunde über den öffentlichen Weg selbst bestätigt und angefordert hat
+   * (`Subscription.registrationKind`), bekommt ihre Einladung automatisch, sobald sie aktiv ist. Von Hand
+   * angelegte Instanzen nicht: dort schickt die Betreiberin sie, wann sie will. Ein Fehler hier darf den
+   * Aufbau nicht zurückdrehen; er steht im Log (und die Einladung lässt sich von Hand schicken).
+   */
+  private async inviteIfRegistered(instanceId: string): Promise<void> {
+    if (this.invitation === undefined) return;
+    try {
+      const instance = await this.prisma.instance.findUnique({
+        where: { id: instanceId },
+        select: { subscriptionId: true, subscription: { select: { registrationKind: true, confirmedAt: true } } },
+      });
+      // Nur nach bestätigter Adresse (Double-Opt-in): ohne Bestätigung geht keine Einladung an eine fremde Adresse.
+      if (instance === null || instance.subscription.registrationKind === null || instance.subscription.confirmedAt === null) return;
+      const result = await this.invitation.send(
+        instance.subscriptionId,
+        { name: 'registration', userId: null },
+        { ip: null, userAgent: null },
+      );
+      if (!result.sent) {
+        this.logger.error(`Einladung zu Instanz ${instanceId} ging nicht hinaus (${result.reason ?? 'unbekannt'}).`);
+      }
+    } catch (error) {
+      this.logger.error(
+        `Einladung zu Instanz ${instanceId} ging nicht hinaus: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /**
@@ -255,9 +307,10 @@ export class InstanceProvisioningService {
     instanceId: string,
     subdomain: string,
     actor: { name: string; userId: string | null },
+    appSlug?: string,
   ): Promise<boolean> {
-    const fqdn = this.hostFor(subdomain);
-    if (!(await this.checkHealth(fqdn, this.instanceContract.contract().healthPath))) return false;
+    const fqdn = this.hostFor(subdomain, appSlug);
+    if (!(await this.checkHealth(fqdn, this.instanceContract.contract(appSlug).healthPath))) return false;
     await this.reportReady(instanceId, subdomain, fqdn, actor);
     return true;
   }
@@ -274,7 +327,7 @@ export class InstanceProvisioningService {
       where: { id: instanceId },
       select: {
         id: true,
-        companyId: true,
+        subscription: { select: { companyId: true } },
         subdomain: true,
         provider: true,
         providerRef: true,
@@ -345,7 +398,7 @@ export class InstanceProvisioningService {
       // Organisation und ist unveränderlich.
       await writeSystemNote(
         this.prisma,
-        instance.companyId,
+        instance.subscription.companyId,
         [
           `Instanz ${instance.subdomain} archiviert: gestoppt, Status auf ` +
             '„Archiviert" gesetzt. Es wurde nichts gelöscht — die Daten ' +
@@ -394,7 +447,7 @@ export class InstanceProvisioningService {
   }
 
   /** Fragt den Health-Endpunkt der frischen Instanz, bis er antwortet. */
-  private async waitOnHealth(fqdn: string): Promise<boolean> {
+  private async waitOnHealth(fqdn: string, appSlug?: string): Promise<boolean> {
     // FESTE VERSUCHSZAHL statt Uhrzeit. Gegen `Date.now()` gerechnet drehte
     // die Schleife in Tests mit ausgeschalteter Wartefunktion 180 Sekunden
     // leer; so ist sie dort sofort durch. Im Betrieb dauert es gleich lang
@@ -402,7 +455,7 @@ export class InstanceProvisioningService {
     // Zertifikat, das noch unterwegs ist, eher ein Vorteil.
     const attempts = Math.ceil((HEALTH_TIMEOUT_S * 1000) / HEALTH_INTERVAL_MS);
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      if (await this.checkHealth(fqdn, this.instanceContract.contract().healthPath)) return true;
+      if (await this.checkHealth(fqdn, this.instanceContract.contract(appSlug).healthPath)) return true;
       await this.wait(HEALTH_INTERVAL_MS);
     }
     return false;

@@ -139,7 +139,7 @@ describe('Organisationsliste', () => {
     const bar = within(
       screen.getByRole('group', { name: 'Nach Status filtern' }),
     );
-    fireEvent.click(bar.getByRole('button', { name: /Beendet/ }));
+    fireEvent.click(bar.getByRole('button', { name: /Archiviert/ }));
 
     await waitFor(() =>
       expect(

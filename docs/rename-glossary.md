@@ -55,7 +55,7 @@ Regel R1 (kein Loeschpfad gegen Coolify/Instanzen, keine zweite DB-Verbindung) b
 | `MailKanal` | `MailChannel` | `transaktion` -> `transactional`, `werblich` -> `marketing` |
 | `Zustellstatus` | `DeliveryStatus` | `in_warteschlange` -> `queued`, `in_zustellung` -> `sending`, `gesendet` -> `sent`, `abgewiesen` -> `rejected`, `fehlgeschlagen` -> `failed` |
 | `EinwilligungStatus` | `ConsentStatus` | `unbestaetigt` -> `unconfirmed`, `bestaetigt` -> `confirmed`, `abgemeldet` -> `unsubscribed`, `hart_abgewiesen` -> `hard_bounced`, `spam_gemeldet` -> `spam_reported` |
-| `AnfrageArt` | `InquiryKind` | `demo` -> `demo`, `pilot` -> `pilot` |
+| `AnfrageArt` | `InquiryKind` | `demo` -> `demo`, `pilot` -> `trial` (seit 2.0; Wert `inquiryKind` im öffentlichen Anfrageweg) |
 | `AnfrageFolge` | `InquiryOutcome` | `zugangsdaten_gesendet` -> `credentials_sent`, `bestaetigung_gesendet` -> `confirmation_sent`, `bereits_ausgeloest` -> `already_triggered`, `kontingent_erschoepft` -> `quota_exhausted`, `versand_fehlgeschlagen` -> `send_failed` |
 
 Frontend-/API-Typen mit gleichen Namen (`OrganisationStatus`, `Zahlungsweise`, `InstanzStatus` ...) folgen derselben Tabelle.

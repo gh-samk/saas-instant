@@ -31,6 +31,7 @@ function company(part: Partial<Company>): Company {
     deputyRole: null,
     status: 'paying',
     lastStatusChangeAt: null,
+    subscriptions: [],
     priceTier: null,
     buyerType: 'business',
     vatId: null,

@@ -80,7 +80,7 @@ export function monthFromDate(s: string): string {
 }
 
 /** Eine archivierte Instanz wird so viele Tage nach `archivedAt` automatisch gelöscht. */
-export const PURGE_DAYS = 90;
+export const PURGE_DAYS = 14;
 
 /** Tag der automatischen Löschung (Tagesdatum `YYYY-MM-DD`). */
 export function deletionDay(archivedAt: string): string {

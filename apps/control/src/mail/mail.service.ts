@@ -1,13 +1,17 @@
-import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import { CODE_MAX_FAILED_ATTEMPTS } from '../auth/email-login-code.service';
 import { BusinessError } from '../common/errors/business-error';
 import { mailBrand } from '@saas-instant/shared';
-import { senderAddresses } from './sender';
+import type { ManifestService } from '../manifest/manifest.service';
+import { addressFrom, senderAddresses } from './sender';
 import { displayName } from './mail-brand';
 import { htmlFromText, transactionalLayout } from './layout';
 import { buildTransport, transportEnvironment } from './transport';
+import { APP_MAIL, renderAppMail, SECRET_PLACEHOLDERS } from './app-mail-templates';
+import type { AppMailKind } from '.prisma/control-client';
+import { PrismaService } from '../prisma/prisma.service';
 
 /**
  * Einordnung eines Versandfehlers — das Einzige, was den Server nach aussen
@@ -277,6 +281,14 @@ export const PREHEADER_INTAKE =
 export const PREHEADER_SETUP =
   'Der Link zur Einrichtung eurer Instanz steht in dieser Nachricht.';
 
+/** Vorschautext der Pause-Mitteilung. */
+export const PREHEADER_PAUSED =
+  'Eine Rechnung ist offen: die App ist pausiert, eure Daten bleiben erhalten.';
+
+/** Vorschautext der Erinnerung zum Ende der Testphase. */
+export const PREHEADER_TRIAL_REMINDER =
+  'Eure Testphase endet bald; hier steht, wie es danach weitergeht.';
+
 /** Vorschautext der Demo-Zugangsmail — ohne das Passwort. */
 export const PREHEADER_DEMO =
   'Die Zugangsdaten für die Demo stehen in dieser Nachricht.';
@@ -291,12 +303,15 @@ export const PREHEADER_DEMO =
 export const DEMO_SUBJECT = 'Deine Demo-Zugangsdaten';
 
 /**
- * Betreff der Eingangsbestätigung einer Pilotphase-Anfrage.
+ * Betreff der Bestätigungsmail einer Testphase- oder Buchungsanfrage (Double-Opt-in).
  *
- * Konstante aus demselben Grund wie `DEMO_BETREFF`: Das Kontingent zählt
+ * Konstante aus demselben Grund wie `DEMO_SUBJECT`: Das Kontingent zählt
  * danach. Ein zweiter Wortlaut an anderer Stelle machte es wirkungslos.
  */
-export const PILOT_SUBJECT = 'Eure Anfrage ist angekommen';
+export const CONFIRMATION_SUBJECT = 'Bitte bestätigt eure Anfrage';
+
+/** Betreff der Absage einer zahlenden Buchung. */
+export const REJECTION_SUBJECT = 'Zu eurer Buchung';
 
 /**
  * Betreff der Mail mit dem Aufnahmelink.
@@ -342,6 +357,15 @@ export class DemoAccessNotSetUpError extends BusinessError {
   }
 }
 
+/** Was in einem Nachweis an die Stelle eines Links, Tokens oder Passworts tritt. */
+export const SNAPSHOT_MASK = '[nicht gespeichert]';
+
+/** Was ein Versand für den Nachweis hinterlässt: der tatsächliche Betreff und der gerenderte Text ohne Geheimnisse. */
+export interface SentMail {
+  subject: string;
+  snapshot: string;
+}
+
 /**
  * Mailversand der Verwaltung per Nodemailer.
  *
@@ -371,7 +395,41 @@ export class MailService {
    */
   private lastError: { timestamp: Date; errorClass: ErrorClass } | null = null;
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    /** Liefert Produktname und Absendername je App; ohne ihn gilt überall die Marke der Verwaltung. */
+    @Optional() private readonly manifest?: ManifestService,
+    /** Liefert die angepassten Kundenmail-Texte je App; ohne ihn (Prüfläufe) gilt immer der Standardtext. */
+    @Optional() private readonly prisma?: PrismaService,
+  ) {}
+
+  /** Betreff und Text einer Kundenmail: die Anpassung der App, sonst der eingebaute Standard, mit eingesetzten Werten. */
+  private async content(
+    kind: AppMailKind,
+    appSlug: string | undefined,
+    values: Record<string, string>,
+  ): Promise<{ subject: string; text: string; snapshot: string }> {
+    const custom =
+      appSlug !== undefined && this.prisma !== undefined
+        ? await this.prisma.appMailTemplate.findFirst({
+            where: { kind, app: { slug: appSlug } },
+            select: { subject: true, text: true },
+          })
+        : null;
+    const template = custom ?? APP_MAIL[kind];
+    const all = { app: this.appBrand(appSlug).name, ...values };
+    // Der Nachweis (`MailDelivery.contentSnapshot`) bekommt den gerenderten Text mit maskierten Links und Passwörtern.
+    const masked = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, SECRET_PLACEHOLDERS.includes(k) ? SNAPSHOT_MASK : v]));
+    return { ...renderAppMail(template, all), snapshot: renderAppMail(template, masked).text };
+  }
+
+  /** Produktname (`{appName}` in den Texten) und Absendername der App; ohne bekannte App die Marke der Verwaltung. */
+  private appBrand(appSlug?: string): { name: string; senderName: string | null } {
+    const app = appSlug ? this.manifest?.app(appSlug) : undefined;
+    return app
+      ? { name: app.product.name, senderName: app.mail.senderName }
+      : { name: mailBrand().name, senderName: null };
+  }
 
   /**
    * Betriebsstand des Postausgangs. NUR hinter Authentifizierung ausgeben.
@@ -530,7 +588,7 @@ export class MailService {
   ): Promise<void> {
     const text =
       `Hallo,\n\n` +
-      `die archivierte Instanz „${subdomain}" wird in ${daysLeft} Tagen, am ${day}, ` +
+      `die archivierte Instanz „${subdomain}" wird in ${daysLeft} ${daysLeft === 1 ? 'Tag' : 'Tagen'}, am ${day}, ` +
       `automatisch gelöscht: Anwendung und Daten beim Anbieter, die Sicherungen im ` +
       `Sicherungsziel und die Zeilen in der Verwaltung. Rechnungen und das ` +
       `Rechnungsarchiv bleiben.\n\n` +
@@ -612,43 +670,67 @@ export class MailService {
   }
 
   /**
-   * Bestätigt den EINGANG einer Pilotphase-Anfrage bei den Anfragenden.
+   * Schickt den Bestätigungslink einer Testphase- oder Buchungsanfrage (Double-Opt-in). Gibt den tatsächlich versendeten Betreff zurück.
    *
-   * =======================================================================
-   * WARUM ES DIESE MAIL GIBT
-   * =======================================================================
+   * SIE IST EINE TRANSAKTIONSMAIL und keine Werbung (R3): Sie beantwortet eine Handlung der Empfängerin,
+   * wirbt für nichts und trägt keine Abmeldefusszeile. Erst der Klick darauf führt zum Erfassungsbogen;
+   * bis dahin entsteht keine Instanz.
    *
-   * Der Dialog auf der Webseite sagt seit jeher „eine Bestätigung liegt
-   * bereits in eurem Postfach" — und es ging keine hinaus. Zwei Auswege gab
-   * es: den Satz streichen oder die Mail bauen. Gebaut wird sie, weil sie
-   * das Einzige ist, was einer anfragenden Organisation belegt, dass ihr
-   * Formular nicht ins Leere lief; das Formular meldet aus Absicht auch dann
-   * „gesendet", wenn hier etwas schiefgeht ([kein Aufzählungskanal]).
-   *
-   * SIE IST EINE TRANSAKTIONSMAIL und keine Werbung (R3): Sie beantwortet
-   * eine Handlung der Empfängerin, wirbt für nichts und trägt keine
-   * Abmeldefusszeile. Der Rundmail-Kanal bleibt unberührt — dafür gibt es
-   * das Häkchen im Formular und die Bestätigungsmail des Double-Opt-in.
-   *
-   * SIE ENTHÄLT KEINE ANGABEN AUS DEM FORMULAR. Das ist kein Sparen am
-   * Wortlaut, sondern dieselbe Überlegung wie beim Demo-Zugang: Wer eine
-   * fremde Adresse einträgt, soll dieser Adresse nicht auch noch den
-   * mitgeschickten Text zustellen können. Bestätigt wird, DASS etwas
-   * ankam — nicht, was.
+   * SIE ENTHÄLT KEINE ANGABEN AUS DEM FORMULAR: Wer eine fremde Adresse einträgt, soll dieser Adresse nicht
+   * auch noch den mitgeschickten Text zustellen können. Der Link steht im Mailtext, nicht im Vorschautext.
    */
-  async sendInquiryConfirmation(email: string): Promise<void> {
-    const text =
-      'Hallo,\n\neure Anfrage zur Pilotphase von ' +
-      mailBrand().name +
-      ' ist bei uns ' +
-      'angekommen. Wir sehen sie uns an und melden uns innerhalb weniger ' +
-      'Tage bei euch.\n\nDie Instanz ' +
-      'richten wir für euch ein.\n\nWenn ihr in der Zwischenzeit etwas ' +
-      'ergänzen wollt, antwortet einfach auf diese Nachricht.\n';
-    await this.send(email, PILOT_SUBJECT, text, 'Anfrage-Bestätigung');
+  async sendRegistrationConfirmation(
+    email: string,
+    link: string,
+    validDays: number,
+    kind: 'trial' | 'paid' | 'demo',
+    appSlug?: string,
+  ): Promise<SentMail> {
+    const { name: appName } = this.appBrand(appSlug);
+    const what =
+      kind === 'paid'
+        ? `die Buchung von ${appName}`
+        : kind === 'trial'
+          ? `die Testphase von ${appName}`
+          : `den Demo-Zugang zu ${appName}`;
+    const content = await this.content('confirmation', appSlug, { anfrage: what, link, tage: String(validDays) });
+    await this.send(
+      email,
+      content.subject,
+      content.text,
+      'Anfrage-Bestätigung',
+      undefined,
+      'admin',
+      undefined,
+      appSlug,
+    );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Anfrage-Bestätigung an ${email}`);
     }
+    return { subject: content.subject, snapshot: content.snapshot };
+  }
+
+  /** Sagt einer Organisation ab, deren zahlende Buchung das Personal nicht freigegeben hat. */
+  async sendRegistrationRejected(
+    email: string,
+    companyName: string,
+    appSlug?: string,
+  ): Promise<SentMail> {
+    const content = await this.content('rejection', appSlug, { organisation: companyName });
+    await this.send(
+      email,
+      content.subject,
+      content.text,
+      'Absage Buchung',
+      undefined,
+      'admin',
+      undefined,
+      appSlug,
+    );
+    if (!this.config.get<string>('SMTP_HOST')) {
+      this.logger.log(`[DEV-MAIL] Absage Buchung an ${email}`);
+    }
+    return { subject: content.subject, snapshot: content.snapshot };
   }
 
   /**
@@ -673,28 +755,23 @@ export class MailService {
     companyName: string,
     link: string,
     validDays: number,
-  ): Promise<void> {
-    const text =
-      `Hallo,\n\nschön, dass ${companyName} bei der Pilotphase von ` +
-      mailBrand().name + ' dabei ist. Damit wir eure Instanz einrichten und euch ' +
-      'Rechnungen schicken können, brauchen wir noch ein paar Angaben.\n\n' +
-      'Über diesen Link könnt ihr sie selbst eintragen — das dauert ein paar ' +
-      'Minuten und ihr könnt zwischendurch abbrechen:\n\n' +
-      `${link}\n\n` +
-      `Der Link ist ${validDays} Tage gültig und lässt sich einmal ` +
-      'ausfüllen. Wenn die Frist abläuft, schicken wir gern einen neuen.\n';
+    appSlug?: string,
+  ): Promise<SentMail> {
+    const content = await this.content('intake', appSlug, { organisation: companyName, link, tage: String(validDays) });
     await this.send(
       email,
-      INTAKE_SUBJECT,
-      text,
+      content.subject,
+      content.text,
       'Aufnahmelink',
       undefined,
       'admin',
       PREHEADER_INTAKE,
+      appSlug,
     );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Aufnahmelink an ${email}`);
     }
+    return { subject: content.subject, snapshot: content.snapshot };
   }
 
   /**
@@ -717,37 +794,76 @@ export class MailService {
     companyName: string,
     link: string,
     instanceUrl: string,
-  ): Promise<void> {
-    const text =
-      `Hallo,\n\ndie ${mailBrand().name}-Instanz für ${companyName} ist bereit:\n\n` +
-      `  ${instanceUrl}\n\n` +
-      'Mit dem folgenden Link richtet ihr sie ein. Wer ihn öffnet, legt die ' +
-      'ersten Personen an und bestimmt damit, wer die Instanz verwaltet — ' +
-      'bitte gebt ihn deshalb nicht weiter:\n\n' +
-      `${link}\n\n` +
-      'Die Einrichtung dauert etwa zehn Minuten und hat vier Schritte:\n\n' +
-      `  1. Organisation — der Name, unter dem ihr in ${mailBrand().name} erscheint.\n` +
-      '  2. Hauptdomäne — Name, Ziel und Aufgaben eures ersten Kreises.\n' +
-      '  3. Startpersonen — drei Personen mit Name und E-Mail-Adresse: eine ' +
-      'für die Verwaltung (Admin), eine für die Moderation und eine ' +
-      'teilhabende Person.\n' +
-      '  4. Zusammenfassung — prüfen und abschließen.\n\n' +
-      'Danach bekommen die drei Startpersonen je eine Einladung per E-Mail, ' +
-      'mit der sie ihr eigenes Passwort festlegen. Der Link gilt, bis die ' +
-      'Einrichtung abgeschlossen ist; danach ist er gesperrt, und angemeldet ' +
-      `wird sich unter ${instanceUrl}.\n\n` +
-      'Fragen? Antwortet einfach auf diese Mail.\n';
+    appSlug?: string,
+  ): Promise<SentMail> {
+    const content = await this.content('setup', appSlug, { organisation: companyName, link, adresse: instanceUrl });
     await this.send(
       email,
-      SETUP_SUBJECT,
-      text,
+      content.subject,
+      content.text,
       'Einrichtungslink',
       undefined,
       'admin',
       PREHEADER_SETUP,
+      appSlug,
     );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Einrichtungslink an ${email}`);
+    }
+    return { subject: content.subject, snapshot: content.snapshot };
+  }
+
+  /**
+   * Wortlaut der Erinnerung zum Ende der Testphase — je App mit deren Produktnamen (der Absendername kommt beim
+   * Versand). Ohne Link und ohne Geheimnis, deshalb steht der volle Text auch im Nachweis (`MailDelivery`).
+   */
+  async trialReminderContent(
+    companyName: string,
+    endDay: string,
+    daysLeft: number,
+    appSlug?: string,
+  ): Promise<{ subject: string; text: string }> {
+    const when = daysLeft === 1 ? 'morgen' : `in ${daysLeft} Tagen`;
+    return this.content('trial_reminder', appSlug, { organisation: companyName, ende: endDay, frist: when });
+  }
+
+  /** Wortlaut der Mitteilung „App pausiert wegen offener Rechnung", je App mit deren Produktnamen. Ohne Link und Geheimnis. */
+  async pausedContent(companyName: string, appSlug?: string): Promise<{ subject: string; text: string }> {
+    return this.content('paused', appSlug, { organisation: companyName });
+  }
+
+  /** Wortlaut der Mitteilung „Testphase verlängert" (`endDay` lesbar formatiert). Ohne Link und Geheimnis. */
+  async trialExtendedContent(companyName: string, endDay: string, appSlug?: string): Promise<{ subject: string; text: string }> {
+    return this.content('trial_extended', appSlug, { organisation: companyName, ende: endDay });
+  }
+
+  /** Verschickt die Mitteilung „Testphase verlängert" (Wortlaut aus `trialExtendedContent`). */
+  async sendTrialExtended(email: string, content: { subject: string; text: string }, appSlug?: string): Promise<void> {
+    await this.send(email, content.subject, content.text, 'Testphase-Verlängerung', undefined, 'admin', undefined, appSlug);
+    if (!this.config.get<string>('SMTP_HOST')) {
+      this.logger.log(`[DEV-MAIL] Testphase-Verlängerung an ${email}`);
+    }
+  }
+
+  /** Verschickt die Pause-Mitteilung (Wortlaut aus `pausedContent`). */
+  async sendPausedNotice(email: string, content: { subject: string; text: string }, appSlug?: string): Promise<void> {
+    await this.send(email, content.subject, content.text, 'Pause-Mitteilung', undefined, 'admin', PREHEADER_PAUSED, appSlug);
+  }
+
+  /** Verschickt die Erinnerung (Wortlaut aus `trialReminderContent`). */
+  async sendTrialReminder(email: string, content: { subject: string; text: string }, appSlug?: string): Promise<void> {
+    await this.send(
+      email,
+      content.subject,
+      content.text,
+      'Testphase-Erinnerung',
+      undefined,
+      'admin',
+      PREHEADER_TRIAL_REMINDER,
+      appSlug,
+    );
+    if (!this.config.get<string>('SMTP_HOST')) {
+      this.logger.log(`[DEV-MAIL] Testphase-Erinnerung an ${email}`);
     }
   }
 
@@ -763,7 +879,7 @@ export class MailService {
    * nicht im Code: die Demo wird stündlich zurückgesetzt, es gibt dort nichts
    * zu schützen.
    */
-  async sendDemoAccess(email: string): Promise<void> {
+  async sendDemoAccess(email: string, appSlug?: string): Promise<SentMail> {
     // Betreff als Konstante, weil das Kontingent aus [W2] danach zählt.
     const url = this.config.get<string>('DEMO_URL');
     const user = this.config.get<string>('DEMO_LOGIN_USER');
@@ -776,16 +892,11 @@ export class MailService {
     if (!url || !user || !password) {
       throw new DemoAccessNotSetUpError();
     }
-    const text =
-      `Hallo,\n\nschön, dass du ${mailBrand().name} ausprobieren möchtest. Hier deine ` +
-      `Zugangsdaten für die Demo:\n\n` +
-      `  Adresse:    ${url}\n  Nutzername: ${user}\n  Passwort:   ${password}\n\n` +
-      `Die Demo ist eine echte Instanz mit erfundenen Daten. Probier alles aus – ` +
-      `alle Änderungen werden stündlich automatisch zurückgesetzt.\n`;
+    const content = await this.content('demo', appSlug, { adresse: url, nutzername: user, passwort: password });
     await this.send(
       email,
-      DEMO_SUBJECT,
-      text,
+      content.subject,
+      content.text,
       'Demo-Zugang',
       undefined,
       'admin',
@@ -793,10 +904,12 @@ export class MailService {
       // Passwort. Dass der abgeleitete Ausschnitt heute davor endet, ist ein
       // Zufall der Satzlänge und keine Zusicherung.
       PREHEADER_DEMO,
+      appSlug,
     );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Demo-Zugang an ${email}`);
     }
+    return { subject: content.subject, snapshot: content.snapshot };
   }
 
   /**
@@ -910,8 +1023,12 @@ export class MailService {
     attachment?: { filename: string; content: Buffer },
     senderKind: SenderKind = 'admin',
     preheader?: string,
+    appSlug?: string,
   ): Promise<void> {
-    const { transporter, sender } = this.transport(senderKind);
+    const { transporter, sender: defaultSender } = this.transport(senderKind);
+    // Mit App trägt die Mail deren Absendernamen; die Adresse bleibt die der Verwaltung (DMARC-Ausrichtung).
+    const { senderName } = this.appBrand(appSlug);
+    const sender = senderName ? { name: senderName, address: addressFrom(defaultSender) } : defaultSender;
     const addresses = senderAddresses(this.config);
     // DER RAHMEN. Aus demselben Wortlaut entstehen beide Teile: der HTML-Teil
     // fuer die Anzeige, der Textteil fuer alles, was kein HTML zeigt oder

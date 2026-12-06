@@ -6,7 +6,6 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
-  IsNumber,
   IsOptional,
   IsString,
   Matches,
@@ -19,11 +18,12 @@ import type {
   BuyerType,
   ConsentStatus,
   Source,
-  CompanyStatus,
   PaymentMethod,
   PaymentInterval,
 } from '.prisma/control-client';
 import { IsCalendarDate } from '../../common/validators/is-calendar-date';
+import { SUBSCRIPTION_PHASES } from '../../subscriptions/subscription.status';
+import type { SubscriptionPhase } from '.prisma/control-client';
 
 /**
  * Die Werte der Enums als Laufzeit-Listen.
@@ -33,14 +33,6 @@ import { IsCalendarDate } from '../../common/validators/is-calendar-date';
  * nicht. Der Typ oben stellt sicher, dass die Liste vollständig bleibt — fehlt
  * ein Wert, meldet es der Typprüfer.
  */
-export const COMPANY_STATUS: readonly CompanyStatus[] = [
-  'inquiry',
-  'trial',
-  'paying',
-  'exempt',
-  'ended',
-];
-
 export const PaymentMethods: readonly PaymentMethod[] = [
   'direct_debit',
   'bank_transfer',
@@ -84,15 +76,15 @@ export const CONSENT_STATUS: readonly ConsentStatus[] = [
  * Stammdaten einer Organisation.
  *
  * NICHT enthalten und das mit Absicht:
- * - `status` — der Wechsel läuft über `POST …/status`, weil jeder Wechsel eine
- *   systemerzeugte Notiz und einen Audit-Eintrag nach sich zieht. Beim ANLEGEN
- *   ist er erlaubt (siehe `CompanyCreateDto`): dort gibt es keinen
- *   Wechsel, nur einen Anfangswert.
+ * - `status`, `priceTier`, `paymentInterval`, `instanceStartDate`, `customAmount` —
+ *   sie gehören dem Abo (`PATCH /subscriptions/:id`); der Status der Organisation
+ *   wird aus den Abos abgeleitet. Jeder Phasenwechsel zieht eine
+ *   systemerzeugte Notiz und einen Audit-Eintrag nach sich.
  * - `ansprechpartnerin*` beim Bearbeiten — der Wechsel läuft über
  *   `POST …/ansprechpartnerin`, weil der Datensatz ERSETZT wird und dabei die
  *   Notiz „Ansprechpartnerin gewechselt: … → …" entsteht. Beim Anlegen ist er
  *   erlaubt, dort wird niemand abgelöst.
- * - `lastStatusChangeAt` — setzt der Statuswechsel selbst.
+ * - `lastStatusChangeAt` — setzt der Phasenwechsel selbst.
  */
 export class CompanyMasterDataDto {
   @IsOptional() @IsString() @MaxLength(120) legalForm?: string;
@@ -123,8 +115,6 @@ export class CompanyMasterDataDto {
   @IsOptional() @IsString() @MaxLength(60) deputyPhone?: string;
   @IsOptional() @IsString() @MaxLength(120) deputyRole?: string;
 
-  @IsOptional() @IsString() @MaxLength(60) priceTier?: string;
-
   // --- E-Rechnung (ZUGFeRD / XRechnung) -----------------------------------
   /** Unternehmen (Vorgabe), Behörde (Leitweg-ID Pflicht) oder Privatperson. */
   @IsOptional() @IsIn(BuyerTypes as string[]) buyerType?: BuyerType;
@@ -144,8 +134,6 @@ export class CompanyMasterDataDto {
     message: 'Unbekanntes Schema der elektronischen Adresse.',
   })
   electronicAddressScheme?: string;
-  @IsOptional() @IsIn(PaymentIntervals as string[]) paymentInterval?: PaymentInterval;
-
   /**
    * Lastschrift oder Ueberweisung.
    *
@@ -164,8 +152,6 @@ export class CompanyMasterDataDto {
   // „Stammdaten zu ändern ist innerhalb der Sitzung folgenlos" — trägt für
   // eine Bankverbindung nicht: Mit einem 25 Stunden alten Cookie war sie
   // lesbar UND änderbar.
-
-  @IsOptional() @IsCalendarDate() instanceStartDate?: string;
 
   @IsOptional()
   @IsIn(CONSENT_STATUS as string[])
@@ -188,8 +174,6 @@ export class CompanyCreateDto extends CompanyMasterDataDto {
   @IsNotEmpty({ message: 'Der Name der Organisation ist erforderlich.' })
   @MaxLength(200)
   name!: string;
-
-  @IsOptional() @IsIn(COMPANY_STATUS as string[]) status?: CompanyStatus;
 
   @IsOptional() @IsString() @MaxLength(200) contactName?: string;
   @IsOptional()
@@ -228,14 +212,6 @@ export class ContactPersonChangeDto {
   @IsOptional() @IsString() @MaxLength(120) functionValue?: string;
 }
 
-/** Statuswechsel von Hand. */
-export class StatusChangeDto {
-  @IsIn(COMPANY_STATUS as string[], {
-    message: 'Unbekannter Status.',
-  })
-  status!: CompanyStatus;
-}
-
 /** Filter der Liste. */
 export class CompanyListDto {
   /**
@@ -254,9 +230,9 @@ export class CompanyListDto {
       : value,
   )
   @IsArray()
-  @ArrayMaxSize(COMPANY_STATUS.length)
-  @IsIn(COMPANY_STATUS as string[], { each: true })
-  status?: CompanyStatus[];
+  @ArrayMaxSize(SUBSCRIPTION_PHASES.length)
+  @IsIn(SUBSCRIPTION_PHASES as string[], { each: true })
+  status?: SubscriptionPhase[];
 
   @IsOptional() @IsString() @MaxLength(200) search?: string;
 
@@ -286,15 +262,6 @@ export class PaymentDetailsDto {
   @IsOptional() @IsString() @MaxLength(40) iban?: string;
   @IsOptional() @IsString() @MaxLength(60) sepaMandateReference?: string;
   @IsOptional() @IsCalendarDate() sepaMandateDate?: string;
-  @IsOptional()
-  @IsNumber(
-    { maxDecimalPlaces: 2 },
-    { message: 'Der Betrag darf höchstens zwei Nachkommastellen haben.' },
-  )
-  @Min(0)
-  @Max(99_999_999)
-  customAmount?: number;
-
   @IsOptional() @IsString() @MaxLength(1024) currentPassword?: string;
   @IsOptional() @IsString() @MaxLength(6) totpCode?: string;
 }
@@ -303,6 +270,16 @@ export class PaymentDetailsDto {
 export class EvidenceDto {
   @IsOptional() @IsString() @MaxLength(1024) currentPassword?: string;
   @IsOptional() @IsString() @MaxLength(6) totpCode?: string;
+}
+
+/** Freigabe einer Buchung: optional die Preisstufe (Schlüssel einer aktiven Stufe aus der Preisliste der App des Abos). */
+export class ApproveDto extends EvidenceDto {
+  @IsOptional() @IsString() @MaxLength(100) priceTierKey?: string;
+}
+
+/** Absage einer Buchung: die Begründung (optional) steht nur im Audit-Eintrag, nie in der Mail an die Kundschaft. */
+export class RejectDto extends EvidenceDto {
+  @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }
 
 /**

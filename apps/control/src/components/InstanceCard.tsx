@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Server,
 } from 'lucide-react';
-import { Card, Button, EmptyState, Skeleton, useToast } from '@saas-instant/ui';
+import { Card, Button, EmptyState, NoticeBar, Skeleton, useToast } from '@saas-instant/ui';
 import { Field } from './DetailBlock';
 import { InstanceCreateDialog } from './InstanceCreateDialog';
 import { InstanceArchiveDialog } from './InstanceArchiveDialog';
@@ -578,6 +578,12 @@ function InstanceContent({
       ) : instance.status === 'archived' ? (
         <Archived instance={instance} />
       ) : (
+        <>
+        {instance.status === 'paused' && (
+          <NoticeBar kind="attention" className="mb-3">
+            {t('components.instanceCard.paused')}
+          </NoticeBar>
+        )}
         <Active
           instance={instance}
           companyName={companyName}
@@ -589,6 +595,7 @@ function InstanceContent({
           onMetricsFetch={onMetricsFetch}
           onCopy={onCopy}
         />
+        </>
       )}
     </>
   );
@@ -941,12 +948,20 @@ function Active({
             <Field label={t('components.instanceCard.label5')}>
               <ComparisonValue point={k.activePersons} />
             </Field>
-            <Field label={t('components.instanceCard.label6')}>
-              <ComparisonValue point={k.circles} />
-            </Field>
-            <Field label={t('components.instanceCard.label7')}>
-              <DayWithGap tag={k.lastEntryAt} />
-            </Field>
+            {/* App-Kennzahlen aus dem Manifest (`app.metrics`): Titel und Typ kommen aus der Deklaration. */}
+            {k.declaration.map((m) => {
+              const value = k.values[m.key];
+              if (value === undefined) return null;
+              return (
+                <Field key={m.key} label={m.title}>
+                  <MetricValue
+                    type={m.type}
+                    value={value}
+                    before={k.valuesBeforeThreeWeeks[m.key] ?? null}
+                  />
+                </Field>
+              );
+            })}
             <Field label={t('components.instanceCard.label8')}>
               <DayWithGap tag={k.lastLoginAt} />
             </Field>
@@ -1076,6 +1091,22 @@ function ComparisonValue({ point }: { point: InstanceMetricsPoint }) {
       )}
     </>
   );
+}
+
+/** Ein App-Kennzahlwert, typgerecht: Zahl mit Vergleich, Prozent, Datum mit Spanne oder Text. */
+function MetricValue({
+  type,
+  value,
+  before,
+}: {
+  type: 'count' | 'number' | 'percent' | 'date' | 'text';
+  value: number | string;
+  before: number | null;
+}) {
+  if (type === 'date') return <DayWithGap tag={String(value)} />;
+  if (type === 'text') return <span>{value}</span>;
+  if (type === 'percent') return <span className="ziffern-tabellarisch">{value} %</span>;
+  return <ComparisonValue point={{ current: Number(value), beforeThreeWeeks: before }} />;
 }
 
 /** Exaktes Datum, daneben die Spanne in Worten — nie an dessen Stelle. */

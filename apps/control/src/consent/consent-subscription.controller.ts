@@ -19,7 +19,7 @@ const RESPONSE: SubscribeResponse = { ok: true };
 /**
  * DAS EIGENE ANMELDEFORMULAR DES NEWSLETTERS.
  *
- * Getrennt vom Anfrageformular (Demo/Pilot) — mit eigenem Endpunkt, eigenem
+ * Getrennt vom Anfrageformular (Demo/Testphase) — mit eigenem Endpunkt, eigenem
  * Häkchen, eigenem Formulartext. Die Begründung steht am DTO und ist die
  * Kernaussage des Auftrags zu diesem Punkt.
  *

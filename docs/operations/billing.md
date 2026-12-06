@@ -20,6 +20,14 @@ Umgebungsvariablen.
 | teilweise bezahlt, bezahlt | Zahlungsstand von Hand vermerkt | nur der Zahlungsstand |
 | storniert | eine Stornorechnung hebt sie auf | nein |
 
+**Rechnungslauf.** Hat eine Organisation mehrere zahlende Abos (mehrere Apps),
+erzeugt `POST /api/companies/:id/invoices/billing-run` EINEN Entwurf mit einem Posten je
+zahlendem Abo: Preis aus der Preisliste der jeweiligen App (oder der abweichende
+Betrag des Abos), Einheit nach dem Rhythmus des Abos, die App steht am Posten.
+Befreite Abos erzeugen nie einen Posten; fehlt einem zahlenden Abo Preisstufe oder
+Rhythmus, entsteht kein Entwurf, und die Fehlermeldung nennt die Abos. Die Nummer
+vergibt wie immer erst das Festschreiben, aus dem einen Nummernkreis.
+
 **Überfällig ist kein gespeicherter Zustand.** Er ergibt sich aus Fälligkeit,
 Status und bezahltem Betrag und wird abgeleitet angezeigt. Dazu gibt es eine
 Aufgabe „Rechnung überfällig“. Ein nächtlicher Lauf, der Rechnungen anfasst, wäre
@@ -82,8 +90,8 @@ Rechnung verhindern eine Zeilensperre und ein eindeutiger Datenbankschlüssel.
 
 ## 2. Preise
 
-Die Preisliste lebt in der Datenbank und wird unter **Einstellungen → Preise**
-gepflegt (Stufen, Steuersatz, Zahlungsziel, Stufen lassen sich archivieren). Beim
+Die Preisliste lebt in der Datenbank, gehört je einer App und wird unter **Einstellungen → Preise**
+gepflegt (die Preisstufe eines Abos und jeder Rechnungsposten gelten gegen die Liste ihrer App) (Stufen, Steuersatz, Zahlungsziel, Stufen lassen sich archivieren). Beim
 ersten Start ohne Preisliste übernimmt die Verwaltung sie einmalig in der Reihenfolge
 je App aus dem App-Manifest (`billing.tiers`), sonst neutrale Vorgaben;
 danach hat das Manifest keinen Einfluss mehr. Dasselbe gilt für die
@@ -105,7 +113,7 @@ einen Einrichtungspreis, alle in ganzen Cent netto.
 
 ## 3. Zahlungsart und Zahlungsrhythmus
 
-Rhythmus (monatlich, halbjährlich, jährlich) und Zahlungsart (Lastschrift oder
+Der Rhythmus steht am Abo, die Zahlungsart an der Organisation. Rhythmus (monatlich, halbjährlich, jährlich) und Zahlungsart (Lastschrift oder
 Überweisung) sind getrennte Felder. Die Regel „**monatlich nur per Lastschrift**“
 gilt serverseitig und wird gegen den Zustand *nach* der Änderung geprüft, nicht
 gegen den Request allein. Im Formular wird bei „monatlich“ die Lastschrift
@@ -232,3 +240,10 @@ Deshalb gilt für die Absenderadressen:
 | Schnittstelle zu Buchhaltungsprogrammen | Belege werden von Hand übergeben, die Übertragung wird vermerkt |
 | Sequenztyp (FRST/RCUR) und Vorlauffristen | gehören zum Einreichen der Lastschrift, nicht zum Erfassen des Mandats |
 | Löschen oder Ändern festgeschriebener Rechnungen | Regel R2 |
+
+## Phasen, Befreiung und Testphase je App
+
+- **Befreit (`exempt`) gibt es nur von Hand.** Nur angemeldetes Personal setzt die Phase über `PATCH /api/subscriptions/:id`; Zeitplan, öffentliche Anfrage, Aufnahmeformular und Seed setzen sie nie. Befreite Abos erzeugen keinen Rechnungsposten.
+- **Dauer und Demo je App:** Unter Einstellungen → Apps (`/api/settings/apps`) stehen je App der Demo-Schalter und die Testdauer (1–365 Tage). Eine neue Dauer gilt nur für neue Testphasen; laufende behalten ihr Ende. Ist die Demo einer App abgeschaltet, lehnt die Verwaltung eine Demo für sie mit einer Fehlermeldung ab.
+- **Testphase verlängern:** `POST /api/subscriptions/:id/trial-extension` mit neuem Enddatum und Begründung. Möglich nur in der Phase Testphase; das neue Ende liegt nach dem bisherigen und höchstens 365 Tage in der Zukunft. Die Begründung steht als Notiz im Verlauf der Organisation und im Audit-Log. Der Zeitplan wechselt danach erst zum neuen Ende auf „zahlend“.
+- **Kundenmails je App:** Aufnahmelink und Einrichtungslink gehen mit dem Absendernamen (`mail.senderName`) und dem Produktnamen der App des Abos hinaus; die Absenderadresse bleibt die der Verwaltung (DMARC-Ausrichtung).

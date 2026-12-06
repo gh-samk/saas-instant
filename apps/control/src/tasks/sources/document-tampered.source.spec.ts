@@ -38,7 +38,7 @@ function documentRow(
   };
 }
 
-const COMPANY = { id: 'c1', name: 'Muster GmbH', status: 'customer' };
+const COMPANY = { id: 'c1', name: 'Muster GmbH', subscriptions: [{ phase: 'paying' }] };
 
 function setup(findingRows: unknown[], numbers: string[]) {
   // Zaehlt nur die Abrufe der Dokumentpruefung (Befundabfrage), nicht die Nummernabfrage.
@@ -65,7 +65,7 @@ function setup(findingRows: unknown[], numbers: string[]) {
     now: new Date('2026-09-01T08:00:00Z'),
     since: '2026-08-25',
     limit: 25,
-    priceTable: PRICE_PRESETS,
+    priceTables: new Map([['app-1', PRICE_PRESETS]]),
     outbox: [],
   };
   return { context, prisma, queryRaw };
@@ -90,7 +90,7 @@ describe('Aufgabenquelle document_tampered', () => {
       urgency: 'high',
       dueAt: '2026-09-01',
       title: 'Beleg manipuliert',
-      company: COMPANY,
+      company: { id: 'c1', name: 'Muster GmbH', status: 'paying' },
       action: { kind: 'company_open', target: '/companies/c1' },
     });
     expect(task?.reason).toContain('2026-001');

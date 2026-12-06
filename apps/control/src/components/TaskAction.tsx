@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, RefreshCw } from 'lucide-react';
-import { ROW_LINK_CLASSES, useToast } from '@saas-instant/ui';
+import { useToast } from '@saas-instant/ui';
 import { errorText } from '../lib/api-client';
 import { checkOutbox, type Action } from '../lib/api';
+import { LINK_BUTTON } from '../lib/styles';
 import { useT } from '../i18n';
 
 /**
@@ -46,25 +47,29 @@ import { useT } from '../i18n';
 export function TaskAction({
   action,
   afterAction,
+  to,
+  label,
 }: {
   action: Action;
   /** Wird nach einer Handlung gerufen, die keine Seite wechselt. */
   afterAction?: () => void;
+  /** Eigenes Ziel statt `action.target` (z. B. Detailseite einer Registrierung). */
+  to?: string;
+  /** Eigene Beschriftung statt `action.label`. */
+  label?: string;
 }) {
   if (action.kind === 'outbox_check') {
     return <OutboxCheck label={action.label} afterAction={afterAction} />;
   }
-  if (!action.target.startsWith('/')) {
-    return <span className="text-sm text-leise">{action.label}</span>;
+  const text = label ?? action.label;
+  const target = to ?? `${action.target}${TARGET_TAB[action.kind] ?? ''}`;
+  if (!target.startsWith('/')) {
+    return <span className="text-sm text-leise">{text}</span>;
   }
   return (
-    <Link
-      to={`${action.target}${TARGET_TAB[action.kind] ?? ''}`}
-      // `text-right` und Umbruch erlaubt: Eine lange Beschriftung soll
-      // die Spalte nicht sprengen, sondern zweizeilig werden.
-      className={`${ROW_LINK_CLASSES} justify-end text-right`}
-    >
-      {action.label}
+    // Knopf-Optik statt Textlink: Handlungen sind erkennbare Knöpfe.
+    <Link to={target} className={LINK_BUTTON}>
+      {text}
       <ArrowRight className="h-[15px] w-[15px]" aria-hidden="true" />
     </Link>
   );
@@ -150,7 +155,7 @@ function OutboxCheck({
       onClick={() => void check()}
       disabled={running}
       aria-busy={running}
-      className={`${ROW_LINK_CLASSES} justify-end text-right disabled:opacity-60`}
+      className={`${LINK_BUTTON} disabled:opacity-60`}
     >
       {running ? t('components.taskAction.button') : label}
       <RefreshCw

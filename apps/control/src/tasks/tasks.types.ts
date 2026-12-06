@@ -1,4 +1,4 @@
-import type { CompanyStatus } from '.prisma/control-client';
+import type { SubscriptionPhase } from '.prisma/control-client';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { OutboxSituation } from '../outbox/outbox.types';
 import type { PriceTable } from '../invoices/pricing.types';
@@ -61,6 +61,12 @@ export const TASKS_KINDS = [
   'control_backup_missing',
   // Archivierte Instanz über die Löschfrist hinaus noch da (Löschung nach 90 Tagen hängt).
   'purge_failed',
+  // Abo und Instanz widersprechen sich: Pausieren oder Wiederanlaufen beim Anbieter ist misslungen.
+  'pause_failed',
+  // Zahlende Buchung wartet auf Freigabe; Bestätigungslink einer Registrierung ist abgelaufen.
+  'registration_review',
+  'confirmation_pending',
+  'registration_no_instance',
 ] as const;
 
 export type TasksKind = (typeof TASKS_KINDS)[number];
@@ -128,6 +134,11 @@ export interface Task {
    * Aufgabenliste Empfänger, Beträge und Status jeder Rechnung mitschleppt.
    */
   invoiceId?: string;
+  /** Das Abo hinter der Aufgabe — bei `registration_review` (Freigabe, Absage, Detail der Registrierung). */
+  subscriptionId?: string;
+  /** App des Abos (Kennung und Slug) — bei `registration_review`. */
+  appId?: string;
+  appSlug?: string;
   /**
    * Bezug zur Organisation — OPTIONAL.
    *
@@ -137,7 +148,8 @@ export interface Task {
   company?: {
     id: string;
     name: string;
-    status: CompanyStatus;
+    /** Abgeleitet aus den Abos der Organisation. */
+    status: SubscriptionPhase;
   };
 }
 
@@ -165,8 +177,13 @@ export interface TasksContext {
    */
   limit: number;
   /**
-   * Die geltende Preistafel — Stufen, Schwellen und der Zeitraum, ueber den
-   * der Durchschnitt gebildet wird.
+   * Deklariert die App die Kennzahl `key` JETZT im Manifest? Fehlt die Funktion
+   * (Prüfläufe ohne Manifest), gilt jede Kennzahl als deklariert.
+   */
+  declaresMetric?: (appSlug: string, key: string) => boolean;
+  /**
+   * Die geltenden Preistafeln JE APP (Schluessel: App-Id) — Stufen, Schwellen
+   * und der Zeitraum, ueber den der Durchschnitt gebildet wird.
    *
    * Sie steht im KONTEXT und wird nicht in der Quelle gelesen, weil sie aus
    * der Umgebung kommt (`PricingConfigService`) und ein `PricingConfigService`
@@ -179,7 +196,7 @@ export interface TasksContext {
    * haben; die Aufgabe „Stufe pruefen" waere dann eine Aussage ueber Preise,
    * die niemand vereinbart hat.
    */
-  priceTable: PriceTable | null;
+  priceTables: ReadonlyMap<string, PriceTable>;
   /** Stand beider Postausgänge — aus dem Speicher, ohne neue Probe. */
   outbox: readonly OutboxSituation[];
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { MailChannel, Preview } from '../lib/api';
-import { TEXT_BUTTON } from '../lib/styles';
+import { LINK_BUTTON } from '../lib/styles';
 import { useT } from '../i18n';
 
 /**
@@ -86,7 +86,7 @@ export function BroadcastPreview({
       <button
         type="button"
         onClick={() => setOnlyTextOpen(!onlyTextOpen)}
-        className={`mt-3 text-sm ${TEXT_BUTTON}`}
+        className={`mt-3 text-sm ${LINK_BUTTON}`}
         aria-expanded={onlyTextOpen}
       >
         {onlyTextOpen

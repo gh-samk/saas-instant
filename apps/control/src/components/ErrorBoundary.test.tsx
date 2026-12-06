@@ -68,7 +68,7 @@ describe('[K1] Fehlergrenze', () => {
     );
     expect(
       consoleSpy.mock.calls.some(
-        (call) => String(call[0]).includes('[Fehlergrenze]') &&
+        (call: unknown[]) => String(call[0]).includes('[Fehlergrenze]') &&
           String(call[1]).includes('absichtlich kaputt'),
       ),
     ).toBe(true);

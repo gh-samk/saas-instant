@@ -6,6 +6,7 @@ import {
   COMPARISON_DAYS,
 } from './instance.rules';
 import type {
+  InstanceMetricDeclaration,
   InstanceDetail,
   InstanceMetrics,
   InstanceMetricsPoint,
@@ -37,12 +38,13 @@ export function toInstanceDetail(
    */
   hasSetupSecret = false,
   todayDay: string = today(),
+  declaration: InstanceMetricDeclaration[] = [],
 ): InstanceDetail {
   const status = instance.status as InstanceStatus;
-  const values = status === 'active' ? toMetrics(metrics, todayDay) : null;
+  const values = status === 'active' ? toMetrics(metrics, todayDay, declaration) : null;
   return {
     id: instance.id,
-    companyId: instance.companyId,
+    subscriptionId: instance.subscriptionId,
     subdomain: instance.subdomain,
     status,
     appVersion: instance.appVersion,
@@ -51,6 +53,10 @@ export function toInstanceDetail(
       instance.archivedAt === null
         ? null
         : dateStringFromDate(instance.archivedAt),
+    deletedAt:
+      instance.deletedAt === null
+        ? null
+        : dateStringFromDate(instance.deletedAt),
     message: instance.message,
     metrics: values,
     backup: toBackup(backups, todayDay),
@@ -185,6 +191,7 @@ export function toBackup(
 export function toMetrics(
   metrics: Metric[],
   todayDay: string,
+  declaration: InstanceMetricDeclaration[] = [],
 ): InstanceMetrics | null {
   const afterDay = [...metrics].sort(
     (a, b) => b.date.getTime() - a.date.getTime(),
@@ -196,9 +203,10 @@ export function toMetrics(
     // Es gab Versuche, aber nie einen Erfolg. Auch das ist eine Aussage.
     return {
       activePersons: { current: 0, beforeThreeWeeks: null },
-      circles: { current: 0, beforeThreeWeeks: null },
-      lastEntryAt: null,
       lastLoginAt: null,
+      declaration,
+      values: {},
+      valuesBeforeThreeWeeks: {},
       lastSuccessfulQueryAt: null,
       sinceDaysFailed: daysBetween(
         dateStringFromDate(afterDay[afterDay.length - 1].date),
@@ -219,11 +227,11 @@ export function toMetrics(
 
   return {
     activePersons: point(latest.activePersons, comparison?.activePersons ?? null),
-    circles: point(latest.circles, comparison?.circles ?? null),
-    lastEntryAt:
-      latest.lastEntryAt === null
-        ? null
-        : dateStringFromDate(latest.lastEntryAt),
+    declaration,
+    values: declaredValues(latest.values, declaration),
+    valuesBeforeThreeWeeks: numericValues(
+      declaredValues(comparison?.values, declaration),
+    ),
     lastLoginAt:
       latest.lastLoginAt === null
         ? null
@@ -232,6 +240,27 @@ export function toMetrics(
     sinceDaysFailed: daysBetween(lastSuccessDay, todayDay),
     database: databaseStateFrom(latest.databaseState),
   };
+}
+
+/** Nur deklarierte Schlüssel mit Zahl oder Text — alles andere in der Zeile bleibt unsichtbar. */
+function declaredValues(
+  stored: unknown,
+  declaration: InstanceMetricDeclaration[],
+): Record<string, number | string> {
+  const out: Record<string, number | string> = {};
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return out;
+  const row = stored as Record<string, unknown>;
+  for (const { key } of declaration) {
+    const value = row[key];
+    if (typeof value === 'number' || typeof value === 'string') out[key] = value;
+  }
+  return out;
+}
+
+function numericValues(values: Record<string, number | string>): Record<string, number> {
+  return Object.fromEntries(
+    Object.entries(values).filter((e): e is [string, number] => typeof e[1] === 'number'),
+  );
 }
 
 function point(

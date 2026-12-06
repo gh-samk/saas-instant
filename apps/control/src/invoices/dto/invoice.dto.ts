@@ -13,6 +13,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -87,6 +88,12 @@ export class InvoiceLineDto {
    * schreibbar; mit dem Festschreiben friert der Bezug ein. Das Etikett setzt
    * der Dienst aus der Preisliste, nicht der Client.
    */
+  /**
+   * App, deren Abo dieser Posten berechnet; fehlt sie, ist der Posten frei.
+   * Die Preisstufe wird in der Preisliste dieser App gesucht.
+   */
+  @IsOptional() @IsUUID() appId?: string;
+
   @IsOptional() @IsString() @MaxLength(60) priceTierKey?: string;
   @IsOptional() @IsString() @MaxLength(120) priceTierLabel?: string;
 
@@ -105,6 +112,18 @@ export class InvoiceLineDto {
   @IsString()
   @MaxLength(300)
   taxExemptionReason?: string;
+}
+
+/** Der Rechnungslauf: Daten der einen Rechnung; die Posten ergeben sich aus den zahlenden Abos. */
+export class BillingRunDto {
+  @IsCalendarDate()
+  invoiceDate!: string;
+
+  @IsCalendarDate()
+  servicePeriodFrom!: string;
+
+  @IsCalendarDate()
+  servicePeriodUntil!: string;
 }
 
 /** Ein neuer Rechnungsentwurf. */
@@ -263,6 +282,12 @@ export class PriceSuggestionQueryDto {
   @IsOptional()
   @IsCalendarDate()
   cutoffDate?: string;
+
+  /** Welches Abo; fehlt sie, gilt das einzige der Organisation. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  appSlug?: string;
 }
 
 /** Filter der Rechnungsliste. */

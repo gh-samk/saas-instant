@@ -3,7 +3,7 @@ import { History, StickyNote } from 'lucide-react';
 import { Button } from '@saas-instant/ui';
 import { errorText } from '../lib/api-client';
 import { updateNote, type HistoryEntry } from '../lib/api';
-import { TEXT_BUTTON } from '../lib/styles';
+import { LINK_BUTTON } from '../lib/styles';
 import { formatDate } from '../utils/date';
 import { useT } from '../i18n';
 
@@ -122,7 +122,7 @@ export function HistoryRow({
               <button
                 type="button"
                 onClick={() => setEdit(true)}
-                className={`mt-1 text-sm ${TEXT_BUTTON}`}
+                className={`mt-1 text-sm ${LINK_BUTTON}`}
               >
                 {t('components.historyRow.button3')}</button>
             )}

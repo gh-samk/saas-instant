@@ -148,6 +148,7 @@ describe('Etappe 2 — Rahmen, Liste und Detailseite', () => {
     contactName: 'Elif Aydin',
     contactEmail: 'elif@example.com',
     lastStatusChangeAt: null,
+    subscriptions: [],
     createdAt: '2026-04-02T09:12:00.000Z',
     instanceStatus: 'active',
     openAmountCent: 124_000,
@@ -447,6 +448,7 @@ describe('Etappe 4 — der zweispaltige Bearbeiten-Schirm', () => {
               city: 'Freiburg',
               country: 'Deutschland',
               status: 'paying',
+              subscriptions: [],
             }),
             { status: 200 },
           );

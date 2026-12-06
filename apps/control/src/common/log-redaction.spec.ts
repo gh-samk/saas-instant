@@ -1,3 +1,5 @@
+import { createServer } from 'http';
+import type { AddressInfo } from 'net';
 import { Writable } from 'stream';
 import pinoHttp from 'pino-http';
 import { buildLogConfig, LOG_REDACT } from './log-config';
@@ -8,7 +10,7 @@ import { KEY_HEADER } from '../public/key';
  * WAS OHNE DIESEN TEST PASSIERT IST (Produktionslog, 07.09.2026):
  *
  * Die `redact`-Liste deckte Cookie, CSRF-Header und `set-cookie` ab — aber
- * nicht `x-inquiry-key`. Bei JEDEM `POST /api/public/inquiry`
+ * nicht `x-inquiry-key`. Bei JEDEM `POST /api/public/apps/demo-software/inquiry`
  * schrieb der Request-Logger daher den vollständigen Header-Satz samt dem
  * Geheimnis, mit dem sich das nginx der Webseite bei der Verwaltung ausweist.
  * Wer es hat, kann beliebige Anfragen einliefern. Es liegt bewusst ausserhalb
@@ -53,7 +55,7 @@ function logLineFor(inquiry: Record<string, unknown>): string {
 
 const PUBLIC_INQUIRY = {
   method: 'POST',
-  url: '/api/public/inquiry',
+  url: '/api/public/apps/demo-software/inquiry',
   headers: {
     [KEY_HEADER]: NGINX_KEY,
     'x-backup-key': BACKUP_KEY,
@@ -88,7 +90,7 @@ describe('Redaktion des Anwendungslogs', () => {
 
     // Ohne diese Zusicherung wäre „alles wegwerfen" eine bestandene Prüfung.
     expect(line).toContain('Mozilla/5.0');
-    expect(line).toContain('/api/public/inquiry');
+    expect(line).toContain('/api/public/apps/demo-software/inquiry');
     expect(line).toContain('POST');
   });
 
@@ -134,5 +136,53 @@ describe('Redaktion des Anwendungslogs', () => {
    */
   it('führt den Anfrage-Schlüssel unter genau dem Namen, den der Guard prüft', () => {
     expect(LOG_REDACT).toContain(`req.headers["${KEY_HEADER}"]`);
+  });
+});
+
+describe('Redaktion der Registrierungs-Token', () => {
+  const CONFIRM_TOKEN = 'GEHEIM-bestaetigungstoken';
+  const INTAKE_TOKEN = 'GEHEIM-bogentoken';
+
+  it('schreibt den Bestätigungs-Token aus Pfad und Referer NICHT ins Log', () => {
+    const line = logLineFor({
+      method: 'POST',
+      url: `/api/registration/confirm/${CONFIRM_TOKEN}`,
+      headers: { referer: `https://verwaltung.example.com/api/registration/confirm/${CONFIRM_TOKEN}` },
+    });
+    expect(line).not.toContain(CONFIRM_TOKEN);
+    expect(line).toContain(`/api/registration/confirm/${MASK}`);
+  });
+
+  it('schreibt den Bogen-Token der 303-Weiterleitung (Location) NICHT ins Log', async () => {
+    let output = '';
+    const stream = new Writable({
+      write(piece, _encoding, done) {
+        output += String(piece);
+        done();
+      },
+    });
+    const before = process.env['NODE_ENV'];
+    process.env['NODE_ENV'] = 'production';
+    const logger = pinoHttp(buildLogConfig() as never, stream);
+    process.env['NODE_ENV'] = before;
+    const server = createServer((req, res) => {
+      logger(req, res);
+      res.statusCode = 303;
+      res.setHeader('Location', `/api/intake/${INTAKE_TOKEN}`);
+      res.end();
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as AddressInfo;
+    const response = await fetch(`http://127.0.0.1:${port}/api/registration/confirm/${CONFIRM_TOKEN}`, {
+      method: 'POST',
+      redirect: 'manual',
+    });
+    await new Promise<void>((done) => server.close(() => done()));
+
+    expect(response.status).toBe(303);
+    expect(output).toContain('"statusCode":303');
+    expect(output).not.toContain(INTAKE_TOKEN);
+    expect(output).not.toContain(CONFIRM_TOKEN);
+    expect(output).toContain(`/api/intake/${MASK}`);
   });
 });

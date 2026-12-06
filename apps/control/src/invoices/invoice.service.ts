@@ -113,6 +113,25 @@ import {
 } from './invoice.query';
 import type { InvoiceDraftDto } from './dto/invoice.dto';
 
+/**
+ * Das Zahlungsziel einer Rechnung: das KÜRZESTE `paymentDueDays` aller Apps ihrer Posten, unabhängig von der
+ * Reihenfolge der Posten. Ohne Posten mit App gilt die App des einzigen Abos der Organisation, ohne Abo die
+ * Standard-App (UI 2.0: App-Auswahl). Entwurf und Festschreiben rechnen beide hier.
+ */
+async function paymentDueDaysFor(
+  prices: PricingConfigService,
+  db: Prisma.TransactionClient | PrismaService,
+  companyId: string,
+  appIds: readonly (string | null | undefined)[],
+): Promise<number> {
+  const explicit = [...new Set(appIds.filter((id): id is string => typeof id === 'string'))];
+  if (explicit.length > 0) return Math.min(...explicit.map((id) => prices.read(id).paymentDueDays));
+  const subs = await db.subscription.findMany({ where: { companyId }, select: { appId: true }, take: 2 });
+  // Mehrere Abos: keine Annahme über die App, die Posten müssen sie nennen.
+  if (subs.length > 1) throw new InvoiceIncompleteError(['Die Organisation hat mehrere Abos; die Posten brauchen eine App.']);
+  return prices.read(subs[0]?.appId).paymentDueDays;
+}
+
 /** Wer die Handlung ausgelöst hat — dieselbe Form wie im InstanzService. */
 export interface Actor {
   userId: string | null;
@@ -373,11 +392,12 @@ export class InvoiceService {
     dto: InvoiceDraftDto,
     actor: Actor,
     source: InquirySource,
+    /** Läuft der Aufruf in einer Transaktion des Aufrufers (Rechnungslauf), gilt sie; sonst eine eigene. */
+    outer?: Prisma.TransactionClient,
   ): Promise<InvoiceResponse> {
-    const table = this.prices.read();
-    const data = await this.draftData(companyId, dto, table.paymentDueDays);
-
-    const row = await this.prisma.$transaction(async (tx) => {
+    const insert = async (tx: Prisma.TransactionClient): Promise<string> => {
+      const paymentDueDays = await paymentDueDaysFor(this.prices, tx, companyId, dto.lines.map((p) => p.appId));
+      const data = await this.draftData(companyId, dto, paymentDueDays, tx);
       const created = await tx.invoice.create({
         data: { companyId, ...data.invoice },
         select: { id: true },
@@ -408,10 +428,10 @@ export class InvoiceService {
         },
         tx,
       );
-      return created;
-    });
-
-    return this.get(row.id);
+      return created.id;
+    };
+    const id = await (outer ? insert(outer) : this.prisma.$transaction(insert));
+    return getInvoice(outer ?? this.prisma, id);
   }
 
   /**
@@ -426,14 +446,13 @@ export class InvoiceService {
     actor: Actor,
     source: InquirySource,
   ): Promise<InvoiceResponse> {
-    const table = this.prices.read();
-
     await this.prisma.$transaction(async (tx) => {
       const before = await this.lockAndCheck(tx, id, DRAFT);
+      const paymentDueDays = await paymentDueDaysFor(this.prices, tx, before.companyId, dto.lines.map((p) => p.appId));
       const data = await this.draftData(
         before.companyId,
         dto,
-        table.paymentDueDays,
+        paymentDueDays,
         tx,
       );
 
@@ -624,7 +643,15 @@ export class InvoiceService {
         const invoiceDay = dateStringFromDate(draft.invoiceDate);
         const dueDay = draft.dueDateManual
           ? dateStringFromDate(draft.dueDate)
-          : datePlusDays(invoiceDay, this.prices.read().paymentDueDays);
+          : datePlusDays(
+              invoiceDay,
+              await paymentDueDaysFor(
+                this.prices,
+                tx,
+                draft.companyId,
+                (await tx.invoiceLine.findMany({ where: { invoiceId: id }, select: { appId: true } })).map((l) => l.appId),
+              ),
+            );
         if (dueDay < invoiceDay) {
           throw new InvoiceIncompleteError([
             'Die Fälligkeit liegt vor dem Rechnungsdatum.',
@@ -1051,9 +1078,24 @@ export class InvoiceService {
     // Preisstufe je Posten: der Schlüssel muss in der Preisliste stehen (auch
     // archiviert — ein Entwurf darf eine ältere Stufe weiterführen); das
     // Etikett kommt aus der Preisliste, nicht vom Client.
-    const tierOfLine = dto.lines.map((p) => {
+    const subs = await db.subscription.findMany({ where: { companyId }, select: { appId: true } });
+    const known = new Set(
+      (await db.app.findMany({ where: { id: { in: dto.lines.flatMap((p) => (p.appId ? [p.appId] : [])) } }, select: { id: true } })).map(
+        (a) => a.id,
+      ),
+    );
+    const unknownApp = dto.lines.flatMap((p, i) =>
+      p.appId && !known.has(p.appId) ? [`Posten ${i + 1}: Die App gibt es nicht.`] : [],
+    );
+    if (unknownApp.length > 0) throw new InvoiceIncompleteError(unknownApp);
+    const tierOfLine = dto.lines.map((p, i) => {
       if (!p.priceTierKey) return { key: null, label: null };
-      const tier = this.prices.tier(p.priceTierKey);
+      // Die Stufe gehört zur Preisliste der App des Postens; ohne App gilt das einzige Abo (UI 2.0: App-Auswahl).
+      const appId = p.appId ?? (subs.length === 1 ? subs[0]!.appId : undefined);
+      if (appId === undefined) {
+        throw new InvoiceIncompleteError([`Posten ${i + 1}: Zur Preisstufe fehlt die App.`]);
+      }
+      const tier = this.prices.tier(p.priceTierKey, appId);
       if (tier === null) throw new PriceTierUnknownError(p.priceTierKey);
       return { key: tier.key, label: tier.label };
     });
@@ -1102,6 +1144,7 @@ export class InvoiceService {
         // [M11] Eingabereihenfolge festhalten; ab 0.
         position: index,
         label: p.label,
+        appId: dto.lines[index]?.appId ?? null,
         priceTierKey: tierOfLine[index]?.key ?? null,
         priceTierLabel: tierOfLine[index]?.label ?? null,
         // [H2]: WIRD JETZT GESPEICHERT. Vorher endete die Angabe hier und im

@@ -24,6 +24,7 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 import { hasOwnBillingAddress } from '../utils/recipient';
 import { IntakeCard } from '../components/IntakeCard';
 import { InstanceCard } from '../components/InstanceCard';
+import { SubscriptionsCard } from '../components/SubscriptionsCard';
 import { ConsentStatusBadge } from '../components/ConsentStatusBadge';
 import { CompanyStatusBadge } from '../components/CompanyStatusBadge';
 import { CompanyOverview } from '../components/CompanyOverview';
@@ -50,6 +51,7 @@ import {
   SOURCE_LABEL,
   PAYMENT_INTERVAL_LABEL,
 } from '../lib/company-status';
+import { LINK_BUTTON } from '../lib/styles';
 import { formatDate } from '../utils/date';
 import { useT } from '../i18n';
 import { safeHref } from '../common/http-url';
@@ -186,6 +188,7 @@ function noBillingAddress(o: Company): boolean {
  */
 const TABS = [
   { value: 'overview', labelKey: 'organisationen.tabOverview' },
+  { value: 'apps', labelKey: 'apps.tabApps' },
   { value: 'instance', labelKey: 'organisationen.instance' },
   { value: 'invoices', labelKey: 'organisationen.invoices' },
   { value: 'contract', labelKey: 'organisationen.tabContactContract' },
@@ -439,8 +442,11 @@ export function CompanyDetailPage() {
   // Schritt ist der Statuswechsel. Danach gilt:
   // ohne Instanz „Instanz anlegen", sonst „Rechnung anlegen".
   const statusPrimary = o.status === 'inquiry';
+  // Der Statuswechsel trifft das EINE Abo. Bei mehreren gibt es keinen Organisationsstatus zu setzen:
+  // die Phase wird je Abo im Reiter Apps gewechselt.
+  const changeStatus = () => (o.subscriptions.length > 1 ? setTab('apps') : setStatusOpen(true));
   const primaryAction = statusPrimary
-    ? { label: t('organisationen.changeStatus'), run: () => setStatusOpen(true) }
+    ? { label: t('organisationen.changeStatus'), run: changeStatus }
     : instanceState === 'loading'
       ? null
       : instanceState === 'no' && o.status !== 'ended'
@@ -478,7 +484,7 @@ export function CompanyDetailPage() {
           {
             id: 'status',
             label: t('organisationen.changeStatus'),
-            onSelect: () => setStatusOpen(true),
+            onSelect: changeStatus,
           },
         ]),
   ];
@@ -491,7 +497,7 @@ export function CompanyDetailPage() {
     <section aria-labelledby="company-title">
       <Link
         to={backToList}
-        className="mb-2 inline-flex min-h-11 items-center sm:min-h-0 gap-1 text-sm text-primaer underline underline-offset-2 hover:text-primaer-hover"
+        className={`${LINK_BUTTON} mb-2`}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         {t('organisationen.toAllCompanies')}
@@ -546,8 +552,12 @@ export function CompanyDetailPage() {
             </div>
           </div>
 
-          <div className="mt-3 overflow-x-auto">
+          {/* Unter 640 px eine Zeile zum Wischen; der Verlauf rechts zeigt, dass es weitergeht. */}
+          <div
+            className="-mx-2 mt-2 scroll-px-2 overflow-x-auto px-2 py-1 max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-20px),transparent)]"
+          >
             <FilterChips
+              className="max-sm:w-max max-sm:flex-nowrap max-sm:pr-5"
               label={t('organisationen.companyAreaLabel')}
               active={tab.value}
               onSelect={setTab}
@@ -587,6 +597,20 @@ export function CompanyDetailPage() {
               setTab('instance');
             }}
             onInvoice={() => navigate(`/companies/${o.id}/invoices/new`)}
+          />
+        </ErrorBoundary>
+      )}
+
+      {/* =============================================== Reiter „Apps" */}
+      {tab.value === 'apps' && (
+        <ErrorBoundary area={t('apps.tabApps')}>
+          <SubscriptionsCard
+            companyId={o.id}
+            onChanged={() => {
+              void load();
+              setHistoryState((n) => n + 1);
+              void checkInstance();
+            }}
           />
         </ErrorBoundary>
       )}
@@ -812,7 +836,7 @@ export function CompanyDetailPage() {
             <button
               type="button"
               onClick={() => setIntakeShown(true)}
-              className="inline-flex min-h-11 items-center text-sm text-leise underline underline-offset-2 hover:text-text sm:min-h-0"
+              className="inline-flex min-h-11 items-center text-sm text-leise underline underline-offset-2 hover:text-text lg:min-h-0"
             >
               {t('organisationen.intakeShow')}
             </button>
@@ -1132,7 +1156,7 @@ export function CompanyDetailPage() {
                 editStart('einvoice', o);
               }}
               disabled={openBlock !== null}
-              className="inline-flex min-h-11 items-center text-sm text-leise underline underline-offset-2 hover:text-text disabled:no-underline disabled:opacity-60 sm:min-h-0"
+              className="inline-flex min-h-11 items-center text-sm text-leise underline underline-offset-2 hover:text-text disabled:no-underline disabled:opacity-60 lg:min-h-0"
             >
               {t('organisationen.einvoiceSetup')}
             </button>

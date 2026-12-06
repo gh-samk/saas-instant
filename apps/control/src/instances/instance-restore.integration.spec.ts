@@ -70,18 +70,17 @@ const audit = new AuditService(prisma);
 const crypto = new CryptoService({
   get: () => 'test-schluessel-mindestens-32-zeichen-lang-x',
 } as never);
-const manifest = {
-  provisioning: {
-    backup: {
-      dbServiceName: 'db',
-      dbName: 'app',
-      dbUser: 'app',
-      uploadsService: 'app',
-      uploadsPath: '/app/uploads',
-      composeProjectPattern: 'proj-{applicationId}',
-    },
+const provisioning = {
+  backup: {
+    dbServiceName: 'db',
+    dbName: 'app',
+    dbUser: 'app',
+    uploadsService: 'app',
+    uploadsPath: '/app/uploads',
+    composeProjectPattern: 'proj-{applicationId}',
   },
-} as unknown as ManifestService;
+};
+const manifest = { provisioning, app: () => ({ provisioning }) } as unknown as ManifestService;
 
 let agent: FakeBackupAgent;
 let agentUrl: string;
@@ -130,7 +129,7 @@ async function withInstanceAndBackup(mock: ProviderMock) {
   const old = mock.setUp(`instanz-${subdomain}`, `${subdomain}.example.com`);
   const instance = await prisma.instance.create({
     data: {
-      companyId: company.id,
+      subscriptionId: company.subscriptionId,
       subdomain,
       status: 'active',
       providerRef: old.uuid,
@@ -160,9 +159,9 @@ function dto(backupId: string, instanceName: string, extra: Partial<RestoreStart
 async function wipe(): Promise<void> {
   // Der Name ist verschlüsselt: im Speicher auswählen.
   const all = await prisma.instance.findMany({
-    select: { id: true, company: { select: { name: true } } },
+    select: { id: true, subscription: { select: { company: { select: { name: true } } } } },
   });
-  const ours = all.filter((i) => i.company.name.startsWith('teilf-sicherung'));
+  const ours = all.filter((i) => i.subscription.company.name.startsWith('teilf-sicherung'));
   await prisma.instanceRestore.deleteMany({ where: { instanceId: { in: ours.map((i) => i.id) } } });
   await cleanUp('teilf-sicherung');
 }
@@ -268,7 +267,7 @@ describe('Meldeweg und Sicherungsplan', () => {
       uploadsPath: '/app/uploads',
     });
     expect(JSON.stringify(plan)).not.toMatch(/token|passwor|secret/i);
-    const none = await new BackupPlanService(prisma, { provisioning: { backup: null } } as never, ACTIVE).plan();
+    const none = await new BackupPlanService(prisma, { provisioning: { backup: null }, app: () => ({ provisioning: { backup: null } }) } as never, ACTIVE).plan();
     expect(none).toEqual([]);
   });
 
@@ -374,7 +373,7 @@ describe('Wiederherstellung als NEUE Instanz', () => {
     // ... NUR NEUE Coolify-Anwendung, keine zweite Instanz-Zeile, alte unberührt.
     expect(mock.calls.filter((c) => c === 'createApplication')).toHaveLength(1);
     expect(mock.stopped).toHaveLength(0);
-    expect(await prisma.instance.count({ where: { companyId: company.id } })).toBe(1);
+    expect(await prisma.instance.count({ where: { subscriptionId: company.subscriptionId } })).toBe(1);
     const untouched = await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } });
     expect(untouched).toMatchObject({ subdomain: instance.subdomain, status: 'active', providerRef: instance.providerRef });
     // Die neue Anwendung bekam dieselben Geheimnisse wie die alte (Übernahme ohne Umschlüsseln).

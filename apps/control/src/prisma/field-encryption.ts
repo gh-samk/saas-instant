@@ -462,6 +462,11 @@ function decryptRow(model: string, row: Obj, plan: Plan | undefined): Obj {
     const kind = enc[key];
     if (kind) {
       if (value === null || value === undefined) continue;
+      // Ein per SQL gespeicherter leerer Text ist kein Chiffrat und kein Klartext-Befund: er gilt als leer (nur Text).
+      if (kind === 'text' && typeof value === 'string' && value.trim() === '') {
+        out[key] = null;
+        continue;
+      }
       if (typeof row.id !== 'string') {
         throw new EncryptedFieldQueryError(
           `${model}.${key}: Entschlüsselung braucht die id der Zeile im Ergebnis.`,

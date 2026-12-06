@@ -15,6 +15,8 @@ import {
 } from './instance-contract.service';
 import { CryptoService } from '../crypto/crypto.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { ManifestService } from '../manifest/manifest.service';
+import type { MetricManifest } from '../manifest/sections/app';
 import { METRICS_TIMEOUT_MS } from './instance.rules';
 
 /** Die festen Fehlerarten. Nie eine durchgereichte Meldung — die kann alles enthalten. */
@@ -30,10 +32,14 @@ export type ErrorKind =
 export interface MetricsResponse {
   datenbank: 'erreichbar' | 'gestoert';
   aktivePersonen: number | null;
-  kreise: number | null;
-  letzterEintragAm: string | null;
   letzteAnmeldungAm: string | null;
   appVersion: string;
+  /**
+   * App-spezifische Kennzahlen, Schlüssel wie in `app.metrics` des Manifests.
+   * Fehlt bei Instanzen ohne eigene Kennzahlen; unbekannte Schlüssel und
+   * Werte falschen Typs verwirft `acceptValues`.
+   */
+  werte?: unknown;
   /**
    * `null` = nicht gemessen. Fehlt bei Instanzen auf älterem Stand ganz und
    * wird dann ebenfalls als „nicht gemessen" gelesen.
@@ -116,6 +122,7 @@ export class MetricsFetchService {
     private readonly config: ConfigService,
     private readonly instanceContract: InstanceContractService,
     @Inject(METRICS_FETCH) private readonly fetch: MetricsFetch,
+    private readonly manifest: ManifestService,
   ) {}
 
   /** Täglich um 4 Uhr — nach dem Statuszeitplan um 3. */
@@ -142,16 +149,7 @@ export class MetricsFetchService {
     userId: string | null;
   }): Promise<FetchResult> {
     const day = today();
-    const contract = this.instanceContract.contract();
-    // KEIN METRICS-PFAD DEKLARIERT = KEINE KENNZAHLEN. Der Endpunkt ist im
-    // Instanz-Vertrag optional; eine Software ohne ihn wird nicht gefragt, und
-    // das ist weder ein Fehlschlag noch ein Alarm: keine Zeile, kein Eintrag.
-    const metricsPath = contract.metricsPath;
-    if (metricsPath === null) {
-      this.logger.log('Kennzahlen-Abruf übersprungen: die Software deklariert keinen metrics-Pfad.');
-      return { day, fetched: 0, successful: 0, failed: 0 };
-    }
-    const instances = await this.prisma.instance.findMany({
+    const all = await this.prisma.instance.findMany({
       where: { status: 'active' },
       select: {
         id: true,
@@ -159,9 +157,24 @@ export class MetricsFetchService {
         metricsTokenEncrypted: true,
         // Nur der Name — daraus wird der Abdruck. Der Name selbst verlässt das
         // CRM nicht.
-        company: { select: { name: true } },
+        subscription: {
+          select: { company: { select: { name: true } }, app: { select: { slug: true } } },
+        },
       },
     });
+
+    // KEIN METRICS-PFAD DEKLARIERT = KEINE KENNZAHLEN. Der Endpunkt ist im
+    // Instanz-Vertrag optional; eine Software ohne ihn wird nicht gefragt, und
+    // das ist weder ein Fehlschlag noch ein Alarm: keine Zeile, kein Eintrag.
+    // Der Vertrag gilt je App — Pfad und Host kommen aus dem Manifest der App
+    // der Instanz, nie von einer anderen.
+    const instances = all.filter(
+      (i) => this.instanceContract.contract(i.subscription.app.slug).metricsPath !== null,
+    );
+    if (instances.length === 0) {
+      this.logger.log('Kennzahlen-Abruf übersprungen: keine App deklariert einen metrics-Pfad.');
+      return { day, fetched: 0, successful: 0, failed: 0 };
+    }
 
     let successful = 0;
     let failed = 0;
@@ -180,8 +193,12 @@ export class MetricsFetchService {
       // hatte für diesen Tag gar keine Zeile: kein Wert, kein Fehlschlag,
       // nichts. Genau die Stille, die dieses Modul melden soll.
       try {
-        const result = await this.questionFrom(instance, { ...contract, metricsPath });
-        await this.write(instance.id, day, result);
+        const contract = this.instanceContract.contract(instance.subscription.app.slug);
+        const result = await this.questionFrom(instance, {
+          ...contract,
+          metricsPath: contract.metricsPath as string,
+        });
+        await this.write(instance, day, result);
         if (result.ok) successful += 1;
         else failed += 1;
       } catch (exception) {
@@ -197,7 +214,7 @@ export class MetricsFetchService {
         // „nicht erreicht" und „kaputt" ginge verloren. Scheitert selbst das,
         // bleibt es beim Logeintrag; der Lauf läuft trotzdem weiter.
         try {
-          await this.write(instance.id, day, {
+          await this.write(instance, day, {
             ok: false,
             kind: 'unexpected_response',
           });
@@ -243,7 +260,7 @@ export class MetricsFetchService {
     instance: {
       subdomain: string;
       metricsTokenEncrypted: string | null;
-      company: { name: string };
+      subscription: { company: { name: string } };
     },
     contract: InstanceContract & { metricsPath: string },
   ): Promise<
@@ -265,7 +282,7 @@ export class MetricsFetchService {
       );
       return { ok: false, kind: 'no_token' };
     }
-    const fingerprint = nameAbdruck(instance.company.name);
+    const fingerprint = nameAbdruck(instance.subscription.company.name);
     const url =
       `https://${instanceHost(contract, instance.subdomain)}${contract.metricsPath}` +
       `?nameAbdruck=${fingerprint}`;
@@ -280,18 +297,22 @@ export class MetricsFetchService {
    * Lauf idempotent — dieselbe Eigenschaft, die der Zeitplan aus Etappe 2 hat.
    */
   private async write(
-    instanceId: string,
+    instance: { id: string; subdomain: string; subscription: { app: { slug: string } } },
     day: string,
     result:
       | { ok: true; values: MetricsResponse }
       | { ok: false; kind: ErrorKind },
   ): Promise<void> {
+    const instanceId = instance.id;
     const date = toDate(day);
     const data = result.ok
       ? {
           activePersons: result.values.aktivePersonen,
-          circles: result.values.kreise,
-          lastEntryAt: asDay(result.values.letzterEintragAm),
+          values: acceptValues(
+            this.manifest.app(instance.subscription.app.slug)?.app.metrics ?? [],
+            result.values.werte,
+            (message) => this.logger.warn(`Kennzahlen von ${instance.subdomain}: ${message}`),
+          ),
           lastLoginAt: asDay(result.values.letzteAnmeldungAm),
           appVersion: result.values.appVersion,
           fetchSuccessful: true,
@@ -301,8 +322,7 @@ export class MetricsFetchService {
         }
       : {
           activePersons: null,
-          circles: null,
-          lastEntryAt: null,
+          values: {},
           lastLoginAt: null,
           appVersion: null,
           fetchSuccessful: false,
@@ -357,26 +377,28 @@ export class MetricsFetchService {
    * `null`, wenn es keine AKTIVE Instanz gibt — dann gibt es nichts zu fragen.
    */
   async executeFromFor(
-    companyId: string,
+    subscriptionId: string,
     trigger: { actor: string; userId: string | null },
   ): Promise<{ successful: boolean; errorKind: ErrorKind | null } | null> {
     const instance = await this.prisma.instance.findFirst({
-      where: { companyId, status: 'active' },
+      where: { subscriptionId, status: 'active' },
       select: {
         id: true,
         subdomain: true,
         metricsTokenEncrypted: true,
-        company: { select: { name: true } },
+        subscription: {
+          select: { company: { select: { name: true } }, app: { select: { slug: true } } },
+        },
       },
     });
     if (instance === null) return null;
 
     const day = today();
-    const contract = this.instanceContract.contract();
+    const contract = this.instanceContract.contract(instance.subscription.app.slug);
     const metricsPath = contract.metricsPath;
     if (metricsPath === null) return null;
     const result = await this.questionFrom(instance, { ...contract, metricsPath });
-    await this.write(instance.id, day, result);
+    await this.write(instance, day, result);
     await this.audit.log({
       userId: trigger.userId,
       actor: trigger.actor,
@@ -396,10 +418,95 @@ export class MetricsFetchService {
   }
 }
 
+/** Obergrenze eines Textwerts in `values`; längere Werte werden verworfen, nicht gekürzt. */
+export const METRIC_TEXT_MAX = 200;
+
+/** Obergrenze für Zahlen vom Typ `number` (sicher als Zahl und als JSON darstellbar). */
+const NUMBER_MAX = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Übernimmt aus `werte` einer Instanz NUR Schlüssel, die die App im Manifest
+ * deklariert hat, und nur mit passendem Typ. Alles andere wird verworfen und
+ * mit Schlüsselnamen (nie Werten) gemeldet — die Antwort kommt über das Netz.
+ */
+export function acceptValues(
+  declared: readonly MetricManifest[],
+  werte: unknown,
+  warn: (message: string) => void,
+): Record<string, number | string> {
+  if (werte === undefined || werte === null) return {};
+  if (typeof werte !== 'object' || Array.isArray(werte)) {
+    warn('"werte" ist kein Objekt und wird verworfen.');
+    return {};
+  }
+  const raw = werte as Record<string, unknown>;
+  const known = new Set(declared.map((m) => m.key));
+  const unknown = Object.keys(raw).filter((key) => !known.has(key));
+  if (unknown.length > 0) {
+    warn(`${unknown.length} nicht deklarierte Schlüssel verworfen (z. B. ${JSON.stringify(unknown[0].slice(0, 40))}).`);
+  }
+  const accepted: Record<string, number | string> = {};
+  for (const metric of declared) {
+    if (!Object.prototype.hasOwnProperty.call(raw, metric.key)) continue;
+    const value = raw[metric.key];
+    if (value === null) continue;
+    if (!hasType(metric.type, value)) {
+      warn(`Wert von "${metric.key}" passt nicht zum Typ ${metric.type} und wird verworfen.`);
+      continue;
+    }
+    accepted[metric.key] = value as number | string;
+  }
+  return accepted;
+}
+
+function hasType(type: MetricManifest['type'], value: unknown): boolean {
+  switch (type) {
+    case 'count':
+      return isCountValue(value) && value !== null;
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= NUMBER_MAX;
+    case 'percent':
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
+    case 'date':
+      return typeof value === 'string' && asDay(value) !== null;
+    case 'text':
+      return typeof value === 'string' && value.length <= METRIC_TEXT_MAX;
+  }
+}
+
 /** `YYYY-MM-DD` aus der Antwort — alles andere wird verworfen. */
 function asDay(value: string | null): Date | null {
   if (value === null || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  return toDate(value);
+  try {
+    return toDate(value);
+  } catch {
+    // 2026-02-31 passt zum Muster, ist aber kein Tag.
+    return null;
+  }
+}
+
+/** Obergrenze der Antwort einer Instanz (Bytes); größere werden verworfen, bevor sie vollständig im Speicher liegen. */
+export const METRICS_RESPONSE_MAX_BYTES = 64 * 1024;
+
+/** Liest den Antworttext und bricht ab, sobald das Limit überschritten ist; `null` = zu groß. */
+async function readLimited(response: Response, limit: number): Promise<string | null> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > limit) return null;
+  if (response.body === null) return '';
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
 }
 
 /**
@@ -415,6 +522,8 @@ export const getViaHttp: MetricsFetch = async (url, token, timeoutMs) => {
   try {
     const response = await fetch(url, {
       signal: abort.signal,
+      // Der Lesetoken geht nur an die Instanz selbst, nie an ein Weiterleitungsziel.
+      redirect: 'error',
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     });
     if (response.status === 404) return { ok: false, kind: 'inactive' };
@@ -422,7 +531,14 @@ export const getViaHttp: MetricsFetch = async (url, token, timeoutMs) => {
       return { ok: false, kind: 'rejected' };
     }
     if (!response.ok) return { ok: false, kind: 'unexpected_response' };
-    const values = (await response.json()) as unknown;
+    const text = await readLimited(response, METRICS_RESPONSE_MAX_BYTES);
+    if (text === null) return { ok: false, kind: 'unexpected_response' };
+    let values: unknown;
+    try {
+      values = JSON.parse(text);
+    } catch {
+      return { ok: false, kind: 'unexpected_response' };
+    }
     if (!isMetricsResponse(values)) {
       return { ok: false, kind: 'unexpected_response' };
     }
@@ -451,8 +567,6 @@ export function isMetricsResponse(value: unknown): value is MetricsResponse {
   return (
     (w['datenbank'] === 'erreichbar' || w['datenbank'] === 'gestoert') &&
     isCountValue(w['aktivePersonen']) &&
-    isCountValue(w['kreise']) &&
-    isDayOrNull(w['letzterEintragAm']) &&
     isDayOrNull(w['letzteAnmeldungAm']) &&
     isVersion(w['appVersion']) &&
     isBooleanOrNull(w['organisationsnameStimmt'])

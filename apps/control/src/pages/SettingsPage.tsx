@@ -1,19 +1,28 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import {
+  Briefcase,
+  Building2,
   ChevronDown,
   Copy,
+  DatabaseBackup,
   Fingerprint,
   KeyRound,
+  LayoutGrid,
   Mail,
+  ShieldCheck,
   Smartphone,
+  Tag,
+  ToggleRight,
   Trash2,
+  UserRound,
+  Users,
+  type LucideIcon,
 } from 'lucide-react';
 import {
   Badge,
   Dialog,
-  Select,
   InputField,
   Card,
   Button,
@@ -32,7 +41,7 @@ import { TotpInput } from '../components/TotpInput';
 import { RecoveryCodeList } from '../components/RecoveryCodeList';
 import { UserManagement } from '../components/UserManagement';
 import { FeatureFlagManagement } from '../components/FeatureFlagManagement';
-import { PricesCard } from '../components/PricesCard';
+import { AppsList } from '../components/AppsList';
 import { IssuerProfileCard } from '../components/IssuerProfileCard';
 import { BackupSettingsCard } from '../components/BackupSettingsCard';
 import { SecurityLog } from '../components/SecurityLog';
@@ -72,7 +81,7 @@ import {
   newPasswordValid,
   passwordStrength,
 } from '../lib/password-strength';
-import { TEXT_BUTTON, TEXT_BUTTON_TOUCH } from '../lib/styles';
+import { LINK_BUTTON, TEXT_BUTTON_TOUCH } from '../lib/styles';
 import { formatDate } from '../utils/date';
 import { maskEmail } from '../utils/email-mask';
 import { passkeyEnrollment, passkeysPossible } from '../lib/webauthn';
@@ -128,6 +137,7 @@ type TabsValue =
   | 'security'
   | 'devices'
   | 'company'
+  | 'apps'
   | 'prices'
   | 'backup'
   | 'user'
@@ -136,31 +146,164 @@ type TabsValue =
 interface TabGroup {
   value: string;
   label: string;
-  tabs: readonly { value: TabsValue; label: string }[];
+  Icon: LucideIcon;
+  tabs: readonly { value: TabsValue; label: string; Icon: LucideIcon }[];
 }
 
 const TAB_GROUPS: readonly TabGroup[] = [
   {
     value: 'account',
     label: t('einstellungen.groupAccount'),
+    Icon: UserRound,
     tabs: [
-      { value: 'credentials', label: t('einstellungen.tabCredentials') },
-      { value: 'security', label: t('einstellungen.tabSecurity') },
-      { value: 'devices', label: t('einstellungen.tabDevices') },
+      { value: 'credentials', label: t('einstellungen.tabCredentials'), Icon: KeyRound },
+      { value: 'security', label: t('einstellungen.tabSecurity'), Icon: ShieldCheck },
+      { value: 'devices', label: t('einstellungen.tabDevices'), Icon: Smartphone },
     ],
   },
   {
     value: 'operation',
     label: t('einstellungen.groupOperation'),
+    Icon: Briefcase,
     tabs: [
-      { value: 'company', label: t('einstellungen.tabCompany') },
-      { value: 'prices', label: t('einstellungen.tabPrices') },
-      { value: 'backup', label: t('backup.settingsTitle') },
-      { value: 'user', label: t('einstellungen.tabUsers') },
-      { value: 'features', label: t('einstellungen.tabFeatures') },
+      { value: 'company', label: t('einstellungen.tabCompany'), Icon: Building2 },
+      { value: 'apps', label: t('apps.tab'), Icon: LayoutGrid },
+      { value: 'prices', label: t('einstellungen.tabPrices'), Icon: Tag },
+      { value: 'backup', label: t('backup.settingsTitle'), Icon: DatabaseBackup },
+      { value: 'user', label: t('einstellungen.tabUsers'), Icon: Users },
+      { value: 'features', label: t('einstellungen.tabFeatures'), Icon: ToggleRight },
     ],
   },
 ];
+
+function SectionGroupHead({ group }: { group: TabGroup }) {
+  return (
+    <p
+      id={`settings-group-${group.value}`}
+      className="flex items-center gap-2 border-b border-rahmen px-3 py-2.5 text-sm font-semibold text-text"
+    >
+      <group.Icon className="h-4 w-4 text-primaer" aria-hidden="true" />
+      {group.label}
+    </p>
+  );
+}
+
+function SectionItems({
+  group,
+  active,
+  devices,
+  onPick,
+}: {
+  group: TabGroup;
+  active: string;
+  devices: DeviceEntry[] | null;
+  onPick: (value: string) => void;
+}) {
+  return (
+    <ul className="flex flex-col gap-0.5 p-1.5">
+      {group.tabs.map((r) => {
+        const current = r.value === active;
+        return (
+          <li key={r.value}>
+            <button
+              type="button"
+              onClick={() => onPick(r.value)}
+              aria-current={current ? 'page' : undefined}
+              className={`flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors duration-150 lg:min-h-10 ${
+                current
+                  ? 'bg-primaer-soft font-semibold text-primaer-softtext'
+                  : 'font-medium text-text hover:bg-primaer-softer'
+              }`}
+            >
+              <r.Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="flex-1">{r.label}</span>
+              {r.value === 'devices' && devices !== null && (
+                <span className="ziffern-tabellarisch text-sm text-leise">{devices.length}</span>
+              )}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Telefon: ein Menüknopf mit dem aktuellen Bereich; er öffnet das Panel mit den Gruppenkarten. */
+function SectionMenu({
+  groups,
+  active,
+  devices,
+  onPick,
+}: {
+  groups: TabGroup[];
+  active: string;
+  devices: DeviceEntry[] | null;
+  onPick: (value: string) => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const current = groups.flatMap((g) => g.tabs).find((r) => r.value === active);
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+  return (
+    <div
+      className="relative mb-5"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && open) close();
+      }}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((o) => !o)}
+        className="flex min-h-14 w-full items-center gap-3 rounded-lg border border-rahmen-ui bg-flaeche px-3 py-2 text-left shadow-karte transition-colors hover:bg-primaer-softer"
+      >
+        {current && <current.Icon className="h-5 w-5 shrink-0 text-primaer" aria-hidden="true" />}
+        <span className="min-w-0 flex-1">
+          <span className="block text-xs text-leise">{t('einstellungen.sectionCaption')}</span>
+          <span className="block text-base font-semibold text-text">{current?.label}</span>
+        </span>
+        <ChevronDown
+          className={`h-5 w-5 shrink-0 text-leise transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+          aria-hidden="true"
+        />
+      </button>
+      {open && (
+        <nav
+          id={panelId}
+          aria-label={t('einstellungen.sectionCaption')}
+          className="absolute inset-x-0 top-full z-20 mt-1 flex max-h-[70vh] flex-col gap-3 overflow-y-auto rounded-lg border border-rahmen bg-flaeche-2 p-2 shadow-popover"
+        >
+          {groups.map((g) => (
+            <div
+              key={g.value}
+              role="group"
+              aria-labelledby={`settings-group-${g.value}`}
+              className="overflow-hidden rounded-lg border border-rahmen bg-flaeche"
+            >
+              <SectionGroupHead group={g} />
+              <SectionItems
+                group={g}
+                active={active}
+                devices={devices}
+                onPick={(v) => {
+                  onPick(v);
+                  close();
+                }}
+              />
+            </div>
+          ))}
+        </nav>
+      )}
+    </div>
+  );
+}
 
 export function SettingsPage() {
   const t = useT();
@@ -736,68 +879,22 @@ export function SettingsPage() {
       {tabsInline ? (
         <nav
           aria-label={t('einstellungen.sectionCaption')}
-          className="sticky top-20 flex flex-col gap-5"
+          className="sticky top-20 flex flex-col gap-3"
         >
           {visibleGroups.map((g) => (
-            <div key={g.value} role="group" aria-labelledby={`settings-group-${g.value}`}>
-              <p
-                id={`settings-group-${g.value}`}
-                className="mb-1 px-2.5 text-xs font-semibold uppercase tracking-wide text-leise"
-              >
-                {g.label}
-              </p>
-              <ul className="flex flex-col gap-0.5">
-                {g.tabs.map((r) => {
-                  const active = r.value === tabs;
-                  return (
-                    <li key={r.value}>
-                      <button
-                        type="button"
-                        onClick={() => setTabs(r.value)}
-                        aria-current={active ? 'page' : undefined}
-                        className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors duration-150 ${
-                          active
-                            ? 'bg-primaer-soft font-semibold text-primaer-softtext'
-                            : 'font-medium text-text hover:bg-primaer-softer'
-                        }`}
-                      >
-                        {r.label}
-                        {r.value === 'devices' && devices !== null && (
-                          <span className="ziffern-tabellarisch text-sm text-leise">
-                            {devices.length}
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+            <div
+              key={g.value}
+              role="group"
+              aria-labelledby={`settings-group-${g.value}`}
+              className="overflow-hidden rounded-lg border border-rahmen bg-flaeche shadow-karte"
+            >
+              <SectionGroupHead group={g} />
+              <SectionItems group={g} active={tabs} devices={devices} onPick={setTabs} />
             </div>
           ))}
         </nav>
       ) : (
-        <div className="mb-5">
-          <label htmlFor="settings-section" className="mb-1 block text-sm font-medium text-text">
-            {t('einstellungen.sectionCaption')}
-          </label>
-          <Select
-            id="settings-section"
-            value={tabs}
-            onChange={(e) => setTabs(e.target.value)}
-            className="[&_select]:min-h-11"
-          >
-            {visibleGroups.map((g) => (
-              <optgroup key={g.value} label={g.label}>
-                {g.tabs.map((r) => (
-                  <option key={r.value} value={r.value}>
-                    {r.label}
-                    {r.value === 'devices' && devices !== null ? ` (${devices.length})` : ''}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </Select>
-        </div>
+        <SectionMenu groups={visibleGroups} active={tabs} devices={devices} onPick={setTabs} />
       )}
 
       <div className="min-w-0">
@@ -876,7 +973,7 @@ export function SettingsPage() {
                     }
                     setRevocationFor(g);
                   }}
-                  className="grid h-11 w-11 shrink-0 sm:h-9 sm:w-9 place-items-center rounded-lg border border-rahmen text-leise transition-colors hover:bg-flaeche-3 hover:text-text"
+                  className="grid h-11 w-11 shrink-0 lg:h-9 lg:w-9 place-items-center rounded-lg border border-rahmen text-leise transition-colors hover:bg-flaeche-3 hover:text-text"
                 >
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -937,7 +1034,7 @@ export function SettingsPage() {
                     <>
                       {t('einstellungen.emailCodeActiveAt', { email: maskEmail(state?.loginCodeEmail ?? '') })}<button
                         type="button"
-                        className={TEXT_BUTTON_TOUCH}
+                        className={`${TEXT_BUTTON_TOUCH} ml-2`}
                         onClick={() => openEmailDialog('change')}
                       >{t('einstellungen.changeAddress')}</button>
                     </>
@@ -990,7 +1087,7 @@ export function SettingsPage() {
                           eine Zeile darüber. */}{t('einstellungen.setUp')}{' '}
                       <button
                         type="button"
-                        className={TEXT_BUTTON_TOUCH}
+                        className={`${TEXT_BUTTON_TOUCH} ml-2`}
                         onClick={openTotpDialog}
                       >{t('einstellungen.changeApp')}</button>
                     </>
@@ -1200,8 +1297,19 @@ export function SettingsPage() {
       {/* ============================================ Reiter „Firmendaten" */}
       {tabs === 'company' && <IssuerProfileCard totpPossible={state?.totpSetUp ?? false} />}
 
+      {/* ================================================= Reiter „Apps" */}
+      {tabs === 'apps' && <AppsList />}
+
       {/* ================================================ Reiter „Preise" */}
-      {tabs === 'prices' && <PricesCard totpPossible={state?.totpSetUp ?? false} />}
+      {tabs === 'prices' && (
+        <div>
+          <h2 className="mb-1 text-lg font-semibold text-text">{t('einstellungen.pricesHeading')}</h2>
+          <p className="mb-4 text-sm text-leise">{t('einstellungen.pricesMovedIntro')}</p>
+          <Button variant="secondaryGreen" onClick={() => setParameter({ tab: 'apps' })}>
+            {t('einstellungen.pricesMovedButton')}
+          </Button>
+        </div>
+      )}
 
       {/* =============================================== Reiter „Sicherung" */}
       {tabs === 'backup' && <BackupSettingsCard totpPossible={state?.totpSetUp ?? false} />}
@@ -1407,7 +1515,7 @@ export function SettingsPage() {
               type="button"
               aria-expanded={totpManualOpen}
               onClick={() => setTotpManualOpen((open) => !open)}
-              className={`mb-2 flex items-center gap-1 text-sm ${TEXT_BUTTON}`}
+              className={`mb-2 flex items-center gap-1 text-sm ${LINK_BUTTON}`}
             >
               <ChevronDown
                 className={`h-4 w-4 transition-transform duration-150 ${
@@ -1542,7 +1650,7 @@ export function SettingsPage() {
             {totpActive && (
               <button
                 type="button"
-                className={`text-sm ${TEXT_BUTTON}`}
+                className={`text-sm ${LINK_BUTTON}`}
                 onClick={() => {
                   setEvidenceKind('totp');
                   setEvidenceError(undefined);
@@ -1560,7 +1668,7 @@ export function SettingsPage() {
             />
             <button
               type="button"
-              className={`text-sm ${TEXT_BUTTON}`}
+              className={`text-sm ${LINK_BUTTON}`}
               onClick={() => {
                 setEvidenceKind('password');
                 setEvidenceError(undefined);

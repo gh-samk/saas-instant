@@ -167,7 +167,7 @@ SMTP_FROM=Mein Produkt <noreply@example.com>
 
 Ohne `CONTROL_COOLIFY_TOKEN` bleibt die Instanzverwaltung sichtbar aus (HTTP 503); alle anderen Bereiche laufen unverändert. Nötig sind:
 
-1. In Coolify ein **eigenes API-Token** für die Verwaltung. Es braucht lesende Rechte auf Anwendungen und Server sowie das Recht, Anwendungen anzulegen, **und Anwendungen zu löschen**: Seit 1.2.0 löscht die Verwaltung eine archivierte Instanz 90 Tage nach der Archivierung samt Volumes (Regel R1/R4, siehe [operations/security-model.md](operations/security-model.md)). **Bestandsinstallationen:** Das bisherige Token (ohne Löschrecht) um das Löschrecht erweitern, sonst schlägt die Löschung sichtbar fehl (Aufgabe „Löschung fehlgeschlagen“); es geht nichts verloren, die Instanz bleibt stehen.
+1. In Coolify ein **eigenes API-Token** für die Verwaltung. Es braucht lesende Rechte auf Anwendungen und Server sowie das Recht, Anwendungen anzulegen, **und Anwendungen zu löschen**: Seit 1.2.0 löscht die Verwaltung eine archivierte Instanz 14 Tage nach der Archivierung samt Volumes (Regel R1/R4, siehe [operations/security-model.md](operations/security-model.md)). **Bestandsinstallationen:** Das bisherige Token (ohne Löschrecht) um das Löschrecht erweitern, sonst schlägt die Löschung sichtbar fehl (Aufgabe „Löschung fehlgeschlagen“); es geht nichts verloren, die Instanz bleibt stehen.
 2. Die UUIDs von Projekt, Server und Deploy-Key aus Ihrer Coolify-Installation.
 3. Ein Git-Repository mit der Compose-Definition Ihrer Software (Vorlage: `docker-compose.coolify.yml`, die den [Instanz-Vertrag](instance-contract.md) zeigt) und der Deploy-Key mit Lesezugriff darauf.
 4. SMTP-Daten, die jede neue Instanz mitbekommt. Ohne Host und Absender wird **keine** Instanz angelegt.
@@ -180,17 +180,17 @@ Umgebungsvariablen, die der Code liest (`apps/control/src/coolify/coolify.config
 | `CONTROL_COOLIFY_TOKEN` | API-Token; ohne ihn ist die Anbindung aus |
 | `CONTROL_COOLIFY_API_URL` | Vorgabe `http://localhost:8000/api/v1`; muss mit `http` beginnen |
 | `CONTROL_COOLIFY_PROJECT_UUID`, `CONTROL_COOLIFY_SERVER_UUID`, `CONTROL_COOLIFY_DEPLOY_KEY_UUID` | gehören zu Ihrer Coolify-Installation, keine Vorgabe |
-| `CONTROL_COOLIFY_REPO`, `CONTROL_COOLIFY_BRANCH`, `CONTROL_COOLIFY_COMPOSE` | Repository, Branch (Vorgabe `main`), Pfad der Compose-Datei (Vorgabe `/docker-compose.coolify.yml`) |
+| `CONTROL_COOLIFY_BRANCH` | Branch der Instanz-Compose (Vorgabe `main`), gilt für alle Apps. Repository und Compose-Pfad stehen je App im Manifest (`provisioning.repository`, `provisioning.composePath`). |
 | `CONTROL_COOLIFY_UMGEBUNG` | Coolify-Umgebung (Vorgabe `production`) |
 | `CONTROL_COOLIFY_OWN_APPLICATIONS` | kommagetrennte eigene Anwendungen, die der Abgleich nicht als verwaist meldet |
-| `CONTROL_INSTANCE_BASE_DOMAIN`, `CONTROL_INSTANCE_PREFIX` | überschreiben `provisioning.instanceDomainBase` und `provisioning.instancePrefix` |
-| `CONTROL_INSTANCE_SETUP_PATH`, `CONTROL_INSTANCE_SETUP_STATUS_PATH`, `CONTROL_INSTANCE_METRICS_PATH` | überschreiben die Pfade des Instanz-Vertrags |
+| `CONTROL_INSTANCE_BASE_DOMAIN`, `CONTROL_INSTANCE_PREFIX` | überschreiben `provisioning.instanceDomainBase` und `provisioning.instancePrefix` **für alle Apps** (bei mehreren Apps besser im jeweiligen Manifest setzen) |
+| `CONTROL_INSTANCE_SETUP_PATH`, `CONTROL_INSTANCE_SETUP_STATUS_PATH`, `CONTROL_INSTANCE_METRICS_PATH` | überschreiben die Pfade des Instanz-Vertrags **für alle Apps** |
 | `CONTROL_INSTANCE_SMTP_HOST`, `_PORT`, `_USER`, `_PASS`, `_FROM` | Postausgang der Instanzen; `HOST` und `FROM` sind Pflicht |
 | `CONTROL_METRICS_FETCH_ENABLED`, `CONTROL_RECONCILIATION_ENABLED` | `nein` schaltet den nächtlichen Kennzahlenabruf (04:00) bzw. den Abgleich mit Coolify (04:30) ab |
 | `CONTROL_BACKUP_KEY` | Schlüssel, mit dem sich der Backup-Agent bei `GET /api/internal/backup-plan` und `POST /api/backups` ausweist; derselbe Wert wie `BACKUP_REPORT_KEY` des Agents, das mitgelieferte Compose setzt ihn daraus ([operations/backup-and-recovery.md](operations/backup-and-recovery.md)) |
 | `RECHNUNGSDIENST_URL` | Adresse des Rechnungsdienstes für PDF/A-3. Das Compose startet den Dienst `invoice-renderer` (Quelle `tools/invoice-renderer`, nur im Compose-Netz, ohne Port nach außen) und setzt `http://invoice-renderer:8080`; Vorgabe im Code ohne Compose `http://rechnungsdienst:8080`; ausdrücklich leer = PDF-Erzeugung aus |
 
-**Ehrlicher Stand:** Diese Anbindung ist nur gegen eine Attrappe getestet. Machen Sie die erste Inbetriebnahme mit einer Test-Instanz und beobachten Sie Coolify dabei. Die Verwaltung legt an, stoppt und löscht archivierte Instanzen nach 90 Tagen; wenn das Anlegen scheitert, steht die Anwendung unter Umständen in Coolify und muss dort von Hand aufgeräumt werden (die Verwaltung löscht nur archivierte Instanzen nach Ablauf der Frist).
+**Ehrlicher Stand:** Diese Anbindung ist nur gegen eine Attrappe getestet. Machen Sie die erste Inbetriebnahme mit einer Test-Instanz und beobachten Sie Coolify dabei. Die Verwaltung legt an, stoppt und löscht archivierte Instanzen nach 14 Tagen; wenn das Anlegen scheitert, steht die Anwendung unter Umständen in Coolify und muss dort von Hand aufgeräumt werden (die Verwaltung löscht nur archivierte Instanzen nach Ablauf der Frist).
 
 ## 8. Weitere Betriebsvariablen
 
@@ -200,9 +200,9 @@ Auswahl der im Code gelesenen Variablen, die nicht Teil der Pflichtwerte sind:
 |---|---|
 | `APP_TIMEZONE` | Zeitzone des Containers (Vorgabe `Europe/Berlin`); bestimmt, welcher Kalendertag „heute“ ist |
 | `CONTROL_SCHEDULE_ENABLED` | `nein` schaltet den täglichen Zeitplan (03:00) ab |
-| `CONTROL_PURGE_ENABLED` | `nein` schaltet die automatische Löschung archivierter Instanzen (03:15, 90 Tage nach der Archivierung) ab; Vorgabe `ja` |
+| `CONTROL_PURGE_ENABLED` | `nein` schaltet die automatische Löschung archivierter Instanzen (03:15, 14 Tage nach der Archivierung) ab; Vorgabe `ja` |
 | `CONTROL_OUTBOX_PROBE_ENABLED` | `nein` schaltet die stündliche Probe des Postausgangs ab (Beim Start läuft sie ebenfalls) |
-| `CONTROL_INQUIRY_KEY`, `CONTROL_INQUIRY_RECIPIENT` | Schlüssel des öffentlichen Anfrageweges und Empfängeradresse (alternativ `mail.inquiryTo`) |
+| `CONTROL_INQUIRY_KEY`, `CONTROL_INQUIRY_RECIPIENT` | Schlüssel des Newsletter-Weges (der Anfrageweg je App hat einen eigenen Schlüssel je App) und Empfängeradresse (alternativ `mail.inquiryTo`) |
 | `DEMO_URL`, `DEMO_LOGIN_USER`, `DEMO_LOGIN_PASS` | Zugangsdaten der öffentlichen Demo, die bei einer Demo-Anfrage an die anfragende Person gehen |
 | `CONTROL_MAIL_BASE_URL` | Basis-URL in Mails, falls abweichend von `CONTROL_APP_URL` |
 | `MAIL_DOMAIN`, `MAIL_SENDER_INVOICE`, `MAIL_SENDER_BROADCAST`, `MAIL_REPLY_TO`, `MAIL_RETURN_PATH`, `MAIL_UNSUBSCRIBE_MAILTO` | Absender-Feinsteuerung; die letzte Adresse ergänzt den Abmeldeverweis im Kopf der Rundmail |

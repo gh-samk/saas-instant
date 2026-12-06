@@ -4,8 +4,8 @@ import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import type { InquirySource } from '../common/inquiry-source';
 import { InstanceContractService, instanceHost } from './instance-contract.service';
 import { CryptoService } from '../crypto/crypto.service';
-import { SETUP_SUBJECT, MailService } from '../mail/mail.service';
-import { CompanyNotFoundError } from '../companies/company.errors';
+import { SETUP_SUBJECT, MailService, type SentMail } from '../mail/mail.service';
+import { SubscriptionNotFoundError } from '../subscriptions/subscription.errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { invitationLinkFrom, toMetrics } from './instance.response';
 import type { InstanceStatus } from './instance.types';
@@ -63,29 +63,31 @@ export class InvitationSendService {
   ) {}
 
   async send(
-    companyId: string,
+    subscriptionId: string,
     actor: { name: string; userId: string | null },
     source: InquirySource,
   ): Promise<InvitationLinkSend> {
-    const company = await this.prisma.company.findUnique({
-      where: { id: companyId },
+    const subscription = await this.prisma.subscription.findUnique({
+      where: { id: subscriptionId },
       select: {
-        name: true,
-        contactEmail: true,
+        companyId: true,
+        app: { select: { slug: true } },
+        company: { select: { name: true, contactEmail: true } },
         instance: {
           include: { metrics: { orderBy: { date: 'desc' }, take: 60 } },
         },
       },
     });
-    if (!company) throw new CompanyNotFoundError();
+    if (!subscription) throw new SubscriptionNotFoundError();
+    const { companyId, company } = subscription;
 
     const target = (company.contactEmail ?? '').trim();
     if (target === '') return { sent: false, email: '', reason: 'no_address' };
 
-    const instance = company.instance;
+    const instance = subscription.instance;
     if (instance === null) return { sent: false, email: target, reason: 'no_link' };
 
-    const contract = this.instanceContract.contract();
+    const contract = this.instanceContract.contract(subscription.app.slug);
     const status = instance.status as InstanceStatus;
     const link = invitationLinkFrom(
       status,
@@ -99,12 +101,14 @@ export class InvitationSendService {
     );
     if (link === null) return { sent: false, email: target, reason: 'no_link' };
 
+    let sentMail: SentMail | undefined;
     try {
-      await this.mail.sendSetupLink(
+      sentMail = await this.mail.sendSetupLink(
         target,
         company.name,
         link,
         `https://${instanceHost(contract, instance.subdomain)}`,
+        subscription.app.slug,
       );
     } catch (error) {
       this.logger.error(
@@ -122,8 +126,9 @@ export class InvitationSendService {
         companyId,
         recipientAddress: target,
         channel: 'transactional',
-        subject: SETUP_SUBJECT,
-        contentSnapshot: SETUP_SNAPSHOT,
+        subject: sentMail?.subject ?? SETUP_SUBJECT,
+        // Der gerenderte Text, der Link durch eine Marke ersetzt.
+        contentSnapshot: sentMail?.snapshot ?? SETUP_SNAPSHOT,
         sentAt: new Date(),
         deliveryStatus: 'sent',
       },

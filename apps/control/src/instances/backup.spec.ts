@@ -60,7 +60,7 @@ describe('BackupReportDto — kein Datum in der Zukunft ([K3])', () => {
 describe('BackupService — zweite Verteidigungslinie', () => {
   function build() {
     const prisma = {
-      instance: { findUnique: jest.fn().mockResolvedValue({ id: 'i1' }) },
+      instance: { findFirst: jest.fn().mockResolvedValue({ id: 'i1' }) },
       backup: { upsert: jest.fn().mockResolvedValue({}) },
     };
     const audit = { log: jest.fn().mockResolvedValue(undefined) };
@@ -158,7 +158,7 @@ describe('BackupReportDto — kind, objectKey, sha256 (abwärtskompatibel)', () 
 describe('BackupService — kind/objectKey/sha256', () => {
   function build() {
     const prisma = {
-      instance: { findUnique: jest.fn().mockResolvedValue({ id: 'i1' }) },
+      instance: { findFirst: jest.fn().mockResolvedValue({ id: 'i1' }) },
       backup: { upsert: jest.fn().mockResolvedValue({}) },
     };
     const audit = { log: jest.fn().mockResolvedValue(undefined) };
@@ -214,7 +214,7 @@ describe('BackupService — kind/objectKey/sha256', () => {
     const { service, prisma, audit } = build();
     const { subdomain: _s, ...ohne } = VALID;
     await service.report({ ...ohne, kind: 'control', objectKey: 'p/control/x.dump.age' }, '1.2.3.4');
-    expect(prisma.instance.findUnique).not.toHaveBeenCalled();
+    expect(prisma.instance.findFirst).not.toHaveBeenCalled();
     expect(prisma.backup.upsert).not.toHaveBeenCalled();
     expect(audit.log).toHaveBeenCalledWith(
       expect.objectContaining({

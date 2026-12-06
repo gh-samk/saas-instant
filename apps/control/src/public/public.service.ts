@@ -1,16 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { InquiryOutcome } from '.prisma/control-client';
-import { quotaParts, type QuotaParts } from './quota-key';
+import type { App, InquiryOutcome } from '.prisma/control-client';
+import { domainQuotaKey, quotaParts, type QuotaParts } from './quota-key';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
-import { companyContactEmailIndex } from '../crypto/field-crypto';
-import { today, mailBrand, toDate } from '@saas-instant/shared';
+import { blindIndex, companyContactEmailIndex } from '../crypto/field-crypto';
+import { mailBrand, today, toDate } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import type { InquirySource } from '../common/inquiry-source';
-import { companyUrl } from '../common/base-url';
+import { baseUrl, companyUrl } from '../common/base-url';
 import { dayReadable } from '../common/calendar';
 import { registeredMailDefaults } from '../mail/sender';
-import { DEMO_SUBJECT, MailService, PILOT_SUBJECT } from '../mail/mail.service';
+import { AppNotFoundError, DemoDisabledError } from '../subscriptions/subscription.errors';
+import { CONFIRM_VALID_DAYS, newConfirmation } from '../subscriptions/confirmation';
+import { CONFIRMATION_SUBJECT, DEMO_SUBJECT, MailService, type SentMail } from '../mail/mail.service';
 import { writeSystemNote } from '../notes/system-note';
 import { detail } from './foreign-text';
 import type { DbClient } from '../prisma/db-client';
@@ -32,21 +34,24 @@ export const DEMO_QUOTA = 1;
 export const DEMO_QUOTA_DAYS = 30;
 
 /**
- * Wie viele Eingangsbestätigungen einer Pilotanfrage eine Adresse bekommen
+ * Wie viele Bestätigungsmails einer Testphase- oder Buchungsanfrage eine Adresse je App bekommen
  * darf — DERSELBE Riegel wie bei der Demo und aus demselben Grund ([W2]).
  *
- * Zwei statt einer: Anders als der Demo-Zugang ist die Bestätigung an eine
- * fortlaufende Bearbeitung geknüpft, und eine Organisation, die ein halbes
- * Jahr später ein zweites Mal anfragt, soll nicht ins Schweigen laufen. Der
- * Verstärkereffekt, gegen den der Riegel sich richtet, braucht Dutzende
- * Zustellungen — nicht zwei.
+ * Zwei statt einer: Ein Link verfällt, und eine Organisation, die nach Ablauf erneut anfragt, soll
+ * nicht ins Schweigen laufen. Der Verstärkereffekt, gegen den der Riegel sich richtet, braucht
+ * Dutzende Zustellungen — nicht zwei.
  */
-export const PILOT_QUOTA = 2;
+export const TRIAL_QUOTA = 2;
 
-/** Ergebnisse, nach denen eine Art für die Organisation als erledigt gilt. */
-const FULFILLED: readonly InquiryOutcome[] = ['credentials_sent', 'confirmation_sent'];
+/** Ein noch ausstehender Tausch des Bestätigungslinks (siehe `registrationFor`). */
+interface TokenRotation {
+  id: string;
+  oldHash: string;
+  data: { confirmTokenHash: string; confirmTokenExpiresAt: Date };
+}
 
-
+/** Höchstens so viele Mails je App und E-Mail-Domain in 24 Stunden (Schutz vor Catch-all-Domains). */
+const DOMAIN_QUOTA = 3;
 @Injectable()
 export class PublicService {
   private readonly logger = new Logger(PublicService.name);
@@ -70,12 +75,15 @@ export class PublicService {
    *    Adresse einträgt und aus der Antwort abliest, ob sie schon Kundin ist,
    *    hätte ein Kundenverzeichnis auf Zuruf.
    * 2. KEINE DUBLETTE. Zu einer schon bekannten Adresse entsteht keine zweite
-   *    Organisation, sondern eine Notiz an der bestehenden.
+   *    Organisation, sondern eine Notiz an der bestehenden; bucht sie eine weitere
+   *    App, entsteht nur ein neues Abo. Gibt es das Abo dieser App schon, entsteht
+   *    kein zweites.
    * 3. DIE ANFRAGE GEHT NICHT VERLOREN. Erst wird gespeichert, dann verschickt.
    *    Scheitert der Versand, bleibt die Organisation stehen und der Fehler
    *    wird gemeldet (Log, Audit-Log, `GET /api/zugang/postausgang`).
    */
   async inquiry(
+    appSlug: string,
     dto: PublicInquiryDto,
     source: InquirySource,
   ): Promise<InquiryResponse> {
@@ -89,19 +97,25 @@ export class PublicService {
         action: AUDIT_ACTION.publicInquiryDiscarded,
         objectType: 'Inquiry',
         objectId: null,
-        afterValue: { reason: 'honeypot', inquiryKind: dto.inquiryKind },
+        afterValue: { reason: 'honeypot', inquiryKind: dto.inquiryKind, app: appSlug },
         ...source,
       });
       return RESPONSE;
     }
 
+    // Nur eine aktive App nimmt Anfragen an; der Schlüssel-Guard hat das schon sichergestellt.
+    const app = await this.prisma.app.findFirst({ where: { slug: appSlug, active: true } });
+    if (app === null) throw new AppNotFoundError(appSlug);
+    // Demo abgeschaltet: klare Ablehnung vor allem Weiteren — nichts angelegt, keine Zugangsmail.
+    if (dto.inquiryKind === 'demo' && !app.demoEnabled) throw new DemoDisabledError(app.slug);
+
     const email = dto.email.trim();
-    const result = await this.create(dto, email, source);
+    const result = await this.create(dto, email, source, app);
     // ERST AUSLÖSEN, DANN BENACHRICHTIGEN: Die Mail an die Betreiberin sagt,
     // was tatsächlich passiert ist – und das steht erst danach fest.
-    const outcome = await this.triggerFrom(dto, email, result);
+    const outcome = await this.triggerFrom(dto, email, result, app);
     await this.recordFixed(result.companyId, dto.inquiryKind, outcome);
-    await this.notify(dto, email, result, outcome);
+    await this.notify(dto, email, result, outcome, app);
     await this.carriesIfWanted(dto, email, result, source);
     return RESPONSE;
   }
@@ -179,7 +193,8 @@ export class PublicService {
     dto: PublicInquiryDto,
     email: string,
     source: InquirySource,
-  ): Promise<{ companyId: string; incoming: boolean }> {
+    app: App,
+  ): Promise<{ companyId: string; incoming: boolean; token: string | null; rotate: TokenRotation | null }> {
     const tag = today();
     const block = lockKeyFor(email);
 
@@ -207,6 +222,7 @@ export class PublicService {
           tag,
         );
         await writeForeignNote(tx, present.id, dto, email, tag);
+        const registration = await this.registrationFor(tx, present.id, app, dto);
         await this.audit.log(
           {
             userId: null,
@@ -214,12 +230,12 @@ export class PublicService {
             action: AUDIT_ACTION.publicInquiryDuplicate,
             objectType: 'Company',
             objectId: present.id,
-            afterValue: { inquiryKind: dto.inquiryKind, ...termsEvidence(dto) },
+            afterValue: { inquiryKind: dto.inquiryKind, app: app.slug, ...termsEvidence(dto) },
             ...source,
           },
           tx,
         );
-        return { companyId: present.id, incoming: false };
+        return { companyId: present.id, incoming: false, ...registration };
       }
 
       const created = await tx.company.create({
@@ -239,7 +255,6 @@ export class PublicService {
             dto.company?.trim() ||
             dto.name?.trim() ||
             `Anfrage von ${email}`,
-          status: 'inquiry',
           source: 'form',
           contactName: dto.name?.trim() || null,
           contactEmail: email,
@@ -258,7 +273,6 @@ export class PublicService {
           ...(dto.paymentInterval === undefined
             ? {}
             : {
-                paymentInterval: dto.paymentInterval,
                 ...(dto.paymentInterval === 'monthly'
                   ? { paymentMethod: 'direct_debit' as const }
                   : {}),
@@ -266,6 +280,7 @@ export class PublicService {
         },
         select: { id: true, name: true },
       });
+      const registration = await this.registrationFor(tx, created.id, app, dto);
       await writeSystemNote(
         tx,
         created.id,
@@ -286,56 +301,86 @@ export class PublicService {
             status: 'inquiry',
             source: 'form',
             inquiryKind: dto.inquiryKind,
+            app: app.slug,
             ...termsEvidence(dto),
           },
           ...source,
         },
         tx,
       );
-      return { companyId: created.id, incoming: true };
+      return { companyId: created.id, incoming: true, ...registration };
     });
   }
 
   /**
-   * =====================================================================
-   * JE ART GENAU EINMAL PRO ORGANISATION (15.09.2026)
-   * =====================================================================
+   * Das Abo dieser Organisation für diese App — angelegt, wenn es fehlt.
    *
-   * Wer Pilotphase UND Demo anfragt, bekommt beides – auch mit derselben
-   * Adresse, also an derselben Organisation. Vorher verschickte eine
-   * Demo-Anfrage zu einer bekannten Adresse gar nichts („Dublette"), selbst
-   * wenn davor nur eine Pilot-Anfrage kam. Gemeldet am 15.09.2026: Eine
-   * Organisation fragte erst die Pilotphase an, dann zweimal die Demo, und
-   * bekam nie Zugangsdaten.
+   * Demo: sofort Phase `demo`. Testphase und Buchung: Phase `inquiry` mit einem Bestätigungslink
+   * (Double-Opt-in); erst sein Einlösen führt zum Erfassungsbogen, vorher entsteht keine Instanz.
    *
-   * Die Regel steht jetzt an der ART, nicht an der Adresse: Ist dieselbe Art
-   * für diese Organisation schon ERFÜLLT (Mail hinausgegangen), geht nichts
-   * erneut hinaus. Ist sie gescheitert oder nie erfasst worden, wird erneut
-   * ausgelöst. Das Kontingent je Adresse ([W2]) bleibt als zweite Grenze
-   * gegen Missbrauch mit fremden Adressen.
+   * Existiert das Abo schon, entsteht kein zweites. Nur wenn es noch auf dieselbe Bestätigung wartet,
+   * bekommt es einen neuen Link (der alte war vielleicht abgelaufen oder die Mail ging verloren).
+   * `token` ist `null`, wenn kein Link hinausgehen soll — nach außen ist das nicht zu erkennen.
+   */
+  private async registrationFor(
+    tx: DbClient,
+    companyId: string,
+    app: App,
+    dto: PublicInquiryDto,
+  ): Promise<{ token: string | null; rotate: TokenRotation | null }> {
+    const kind = dto.inquiryKind;
+    const confirmation = kind === 'demo' ? null : newConfirmation();
+    const present = await tx.subscription.findUnique({
+      where: { companyId_appId: { companyId, appId: app.id } },
+      select: { id: true, registrationKind: true, confirmTokenHash: true },
+    });
+    if (present === null) {
+      await tx.subscription.create({
+        data: {
+          companyId,
+          appId: app.id,
+          phase: kind === 'demo' ? 'demo' : 'inquiry',
+          registrationKind: kind,
+          ...(confirmation?.data ?? {}),
+          ...(dto.paymentInterval === undefined ? {} : { paymentInterval: dto.paymentInterval }),
+        },
+      });
+      return { token: confirmation?.token ?? null, rotate: null };
+    }
+    if (confirmation !== null && present.confirmTokenHash !== null && present.registrationKind === kind) {
+      // Gedreht wird erst, wenn das Kontingent die Mail zulässt (`withQuota`): sonst könnte jede fremde Anfrage
+      // mit einer bekannten Adresse den Link der Inhaberin entwerten.
+      return {
+        token: confirmation.token,
+        rotate: { id: present.id, oldHash: present.confirmTokenHash, data: confirmation.data },
+      };
+    }
+    return { token: null, rotate: null };
+  }
+
+  /**
+   * Was auf eine Anfrage hin ausgelöst wird.
+   *
+   * Demo: die Zugangsmail, begrenzt durch das Kontingent der Adresse je App — daran scheitert auch die
+   * Wiederholung (ist die Mail schon hinausgegangen, geht keine zweite). Testphase und Buchung: der
+   * Bestätigungslink, aber nur, wenn dieser Anfrage ein Link gehört (neues oder noch unbestätigtes Abo);
+   * ein bereits bestätigtes oder laufendes Abo löst nichts erneut aus.
    */
   private async triggerFrom(
     dto: PublicInquiryDto,
     email: string,
-    result: { companyId: string },
+    result: { companyId: string; token: string | null; rotate: TokenRotation | null },
+    app: App,
   ): Promise<InquiryOutcome> {
-    const alreadyFulfilled = await this.prisma.inquiry.count({
-      where: {
-        companyId: result.companyId,
-        kind: dto.inquiryKind,
-        outcome: { in: [...FULFILLED] },
-      },
-    });
-    if (alreadyFulfilled > 0) {
+    if (dto.inquiryKind === 'demo') return this.demoAccess(email, result, app);
+    if (result.token === null) {
       this.logger.log(
-        `${dto.inquiryKind === 'demo' ? 'Demo' : 'Pilot'}-Anfrage zu Organisation ` +
-          `${result.companyId}: für diese Art schon erfüllt – nichts erneut.`,
+        `Anfrage (${dto.inquiryKind}) zu Organisation ${result.companyId} und App ${app.slug}: ` +
+          'das Abo gibt es schon – nichts erneut.',
       );
       return 'already_triggered';
     }
-    return dto.inquiryKind === 'demo'
-      ? this.demoAccess(email, result)
-      : this.pilotConfirmation(email, result);
+    return this.registrationConfirmation(email, result, result.token, dto.inquiryKind, app, result.rotate);
   }
 
   /**
@@ -376,6 +421,7 @@ export class PublicService {
     email: string,
     result: { companyId: string; incoming: boolean },
     outcome: InquiryOutcome,
+    app: App,
   ): Promise<void> {
     const { companyId } = result;
     // Ziel des Anfrageweges: Umgebung vor Manifest (`mail.inquiryTo`).
@@ -406,6 +452,7 @@ export class PublicService {
             companyId,
             companyUrl(this.config, companyId),
             outcome,
+            app.name,
           ),
         ),
       );
@@ -438,7 +485,7 @@ export class PublicService {
    *
    * NICHT AUF DIE ZEICHENKETTE GENAU ([A.14]): `opfer+1@`, `opfer+2@` waren
    * je eine eigene Adresse und holten sich je ein frisches Kontingent.
-   * Gezählt wird gegen den Kontingent-Schlüssel (kontingent-schluessel.ts).
+   * Gezählt wird gegen den Kontingent-Schlüssel (quota-key.ts).
    *
    * UND ZWAR IN DER DATENBANK ([Review A1]). Die erste Fassung wählte nach
    * Domäne vor (`take: 500`) und zählte in der Anwendung — ein füllbares
@@ -451,7 +498,7 @@ export class PublicService {
    * DER BETREFF IST DER ZÄHLKREIS. Demo-Zugang und Eingangsbestätigung
    * dürfen sich nicht gegenseitig verbrauchen; deshalb hat jede Mailart eine
    * eigene Betreffkonstante, und deshalb sind diese Konstanten unveränderlich
-   * (`DEMO_BETREFF`, `PILOT_BETREFF`). Wer einen Betreff umformuliert, setzt
+   * (`DEMO_BETREFF`, `TRIAL_BETREFF`). Wer einen Betreff umformuliert, setzt
    * den Zähler für alle bisherigen Zeilen auf null.
    *
    * Die Adresse steht in `MailVersand` so, wie sie eingegeben wurde. Die
@@ -466,46 +513,22 @@ export class PublicService {
    * ändert, muss es hier nachziehen — `kontingent.integration.spec.ts` hält
    * beide Seiten gegeneinander.
    */
-  private async countSend(
-    subject: string,
-    parts: QuotaParts,
-    since: Date,
-  ): Promise<number> {
-    // Betreff und Adresse sind verschluesselt; die Datenbank kann sie weder
-    // vergleichen noch zerlegen. Deshalb werden ALLE Zeilen des Zeitfensters
-    // (ohne Obergrenze, [Review A1]) geladen, entschluesselt und hier nach
-    // demselben Schluessel gezaehlt. Nur die beiden noetigen Spalten werden
-    // gelesen.
-    const rows = await this.prisma.mailDelivery.findMany({
-      where: { createdAt: { gte: since } },
-      select: { subject: true, recipientAddress: true },
-    });
-    let count = 0;
-    for (const row of rows) {
-      if (row.subject !== subject) continue;
-      const other = quotaParts(row.recipientAddress);
-      if (other === null) continue;
-      if (
-        other.domain === parts.domain &&
-        other.local === parts.local
-      ) {
-        count += 1;
-      }
-    }
-    return count;
+  private quotaKey(purpose: string, parts: QuotaParts, appId: string): string {
+    // JE APP: dieselbe Adresse darf für jede App einmal eine Demo bzw. zwei Bestätigungen bekommen.
+    return blindIndex(`${appId}|${purpose}|${parts.domain}|${parts.local}`, 'MailDelivery.quota');
   }
 
   private async demoAccess(
     email: string,
     result: { companyId: string },
+    app: App,
   ): Promise<InquiryOutcome> {
-    // Der frühere „zweite Riegel" (keine Zugangsdaten an eine bekannte
-    // Adresse) ist entfallen: Er verhinderte auch die ERSTE Demo-Mail, wenn
-    // vorher eine Pilot-Anfrage kam. Wiederholungen fängt jetzt `loeseAus`
-    // an der Art ab, fremde Adressen weiterhin das Kontingent.
+    // Wiederholungen fängt das Kontingent ab (je Adresse und App), nicht eine Dublettenregel: Eine
+    // gescheiterte erste Zustellung zählt nicht und darf erneut versucht werden.
     return this.withQuota({
       email,
       companyId: result.companyId,
+      appId: app.id,
       subject: DEMO_SUBJECT,
       quota: DEMO_QUOTA,
       purpose: 'demo_zugang',
@@ -517,34 +540,47 @@ export class PublicService {
         'Standardtext „Demo-Zugangsdaten" (Zugangsdaten aus der Umgebung, ' +
         'hier nicht gespeichert).',
       success: 'credentials_sent',
-      send: () => this.mail.sendDemoAccess(email),
+      send: () => this.mail.sendDemoAccess(email, app.slug),
     });
   }
 
   /**
-   * Eingangsbestätigung einer Pilotanfrage an die Anfragenden.
+   * Der Bestätigungslink einer Testphase- oder Buchungsanfrage (Double-Opt-in) an die Anfragenden.
    *
-   * KEIN `neu`-RIEGEL wie beim Demo-Zugang. Der ist dort die Antwort auf ein
-   * Passwort im Mailtext; hier steht nichts drin, was jemand haben will.
-   * Eine Organisation, die nach einem halben Jahr erneut anfragt, ins
-   * Schweigen laufen zu lassen, wäre der grössere Schaden. Der Riegel ist
-   * das Kontingent, und das zählt an der Adresse — nicht am Datensatz, den
-   * jemand zwischendurch gelöscht haben kann.
+   * KEIN `neu`-RIEGEL wie beim Demo-Zugang: Eine Organisation, die nach Ablauf des Links erneut anfragt,
+   * ins Schweigen laufen zu lassen, wäre der grössere Schaden. Der Riegel ist das Kontingent, und das
+   * zählt an der Adresse (je App) — nicht am Datensatz, den jemand zwischendurch gelöscht haben kann.
    */
-  private async pilotConfirmation(
+  private async registrationConfirmation(
     email: string,
     result: { companyId: string },
+    token: string,
+    kind: InquiryKind,
+    app: App,
+    rotate: TokenRotation | null,
   ): Promise<InquiryOutcome> {
+    const link = `${baseUrl(this.config)}/api/registration/confirm/${token}`;
     return this.withQuota({
       email,
       companyId: result.companyId,
-      subject: PILOT_SUBJECT,
-      quota: PILOT_QUOTA,
+      appId: app.id,
+      subject: CONFIRMATION_SUBJECT,
+      quota: TRIAL_QUOTA,
       purpose: 'anfrage_bestaetigung',
-      reason: 'pilot_kontingent',
-      snapshot: 'Standardtext „Eingangsbestätigung Pilotanfrage".',
+      reason: 'trial_kontingent',
+      // Der Link ist ein Einmal-Geheimnis und steht deshalb nicht im Nachweis.
+      snapshot: 'Standardtext „Bestätigung der Anfrage" (der Link trägt ein Einmal-Geheimnis und wird hier nicht gespeichert).',
       success: 'confirmation_sent',
-      send: () => this.mail.sendInquiryConfirmation(email),
+      // Der neue Link ersetzt den alten erst mit der Reservierung — im selben Schritt wie die Kontingentprüfung.
+      reserve: async (tx) => {
+        if (rotate === null) return true;
+        const { count } = await tx.subscription.updateMany({
+          where: { id: rotate.id, confirmTokenHash: rotate.oldHash },
+          data: rotate.data,
+        });
+        return count === 1;
+      },
+      send: () => this.mail.sendRegistrationConfirmation(email, link, CONFIRM_VALID_DAYS, kind, app.slug),
     });
   }
 
@@ -564,6 +600,7 @@ export class PublicService {
   private async withQuota(job: {
     email: string;
     companyId: string;
+    appId: string;
     subject: string;
     quota: number;
     purpose: string;
@@ -571,17 +608,68 @@ export class PublicService {
     snapshot: string;
     /** Was als Ergebnis gilt, wenn die Mail hinausging. */
     success: InquiryOutcome;
-    send: () => Promise<void>;
+    /** Läuft in der Reservierungstransaktion; `false` (der Link wurde inzwischen anders gedreht) bricht ab. */
+    reserve?: (tx: DbClient) => Promise<boolean>;
+    /** Gibt Betreff und gerenderten Text (ohne Link und Passwort) der tatsächlich versendeten Mail zurück; beides kommt in den Nachweis. */
+    send: () => Promise<SentMail | void>;
   }): Promise<InquiryOutcome> {
     const since = new Date(
       Date.now() - DEMO_QUOTA_DAYS * 24 * 60 * 60 * 1000,
     );
     const parts = quotaParts(job.email);
-    const alreadySent =
-      parts === null
-        ? 0
-        : await this.countSend(job.subject, parts, since);
-    if (alreadySent >= job.quota) {
+    const key = parts === null ? null : this.quotaKey(job.purpose, parts, job.appId);
+    // Je App und Domäne höchstens DOMAIN_QUOTA Mails am Tag — gegen eine Catch-all-Domain mit beliebig vielen
+    // Absendern. Große Anbieter sind ausgenommen (sonst sperrte ein Gmail-Nutzer die anderen).
+    const domainKey = parts === null ? null : domainQuotaKey(job.appId, parts.domain);
+
+    // Zählen und Reservieren unter einer Sperre je Kontingent-Schlüssel: zwei gleichzeitige Anfragen können
+    // sonst beide „noch frei" sehen und beide senden. Die Reservierung (`sending`) zählt sofort mit; ein
+    // gescheiterter Versand nimmt sie zurück (eine erste Zustellung darf erneut versucht werden).
+    const reservation = await this.prisma.$transaction(async (tx) => {
+      // Sperren immer in derselben Reihenfolge (Domäne, dann Adresse), damit sich nichts verklemmt.
+      if (domainKey !== null) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${domainKey}))`;
+        // Hat schon eine Adresse dieser Domäne die Anfrage für diese App bestätigt (`RegistrationService.confirm`
+        // markiert ihre Zeilen mit `ok:`), gilt nur die Grenze je Adresse: eine fremde Domäne lässt sich dann nicht
+        // durch Eintragen unbestätigter Adressen für 24 Stunden sperren.
+        // Nur eine Bestätigung der letzten 30 Tage gilt: wer eine Catch-all-Domain besitzt, hat die Grenze nicht für immer los.
+        const confirmed = await tx.mailDelivery.count({
+          where: { quotaDomainHash: `ok:${domainKey}`, createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } },
+        });
+        if (confirmed === 0) {
+          const today = await tx.mailDelivery.count({
+            where: { quotaDomainHash: domainKey, createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+          });
+          if (today >= DOMAIN_QUOTA) return null;
+        }
+      }
+      if (key !== null) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+        const alreadySent = await tx.mailDelivery.count({
+          where: { quotaKeyHash: key, createdAt: { gte: since } },
+        });
+        if (alreadySent >= job.quota) return null;
+      }
+      if (job.reserve !== undefined && !(await job.reserve(tx))) return 'raced' as const;
+      return tx.mailDelivery.create({
+        data: {
+          companyId: job.companyId,
+          appId: job.appId,
+          quotaKeyHash: key,
+          quotaDomainHash: domainKey,
+          recipientAddress: job.email,
+          channel: 'transactional',
+          subject: job.subject,
+          contentSnapshot: job.snapshot,
+          deliveryStatus: 'sending',
+          // Versandbeginn für `TrialReminderService.releaseHanging`.
+          lastAttemptAt: new Date(),
+        },
+        select: { id: true },
+      });
+    });
+    if (reservation === 'raced') return 'already_triggered';
+    if (reservation === null) {
       this.logger.warn(
         `Kontingent für „${job.purpose}" ausgeschöpft ` +
           `(${job.quota} in ${DEMO_QUOTA_DAYS} Tagen). ` +
@@ -599,24 +687,25 @@ export class PublicService {
     }
 
     let sent = false;
+    let sentMail = undefined as SentMail | undefined;
     await this.attempts(job.companyId, job.purpose, async () => {
-      await job.send();
+      sentMail = (await job.send()) ?? undefined;
       sent = true;
     });
-    if (!sent) return 'send_failed';
-
-    await this.prisma.mailDelivery.create({
-      data: {
-        companyId: job.companyId,
-        recipientAddress: job.email,
-        channel: 'transactional',
-        subject: job.subject,
-        contentSnapshot: job.snapshot,
-        sentAt: new Date(),
-        deliveryStatus: 'sent',
-      },
-    });
-    return job.success;
+    // Ohne Versand kein Nachweis: die Reservierung fällt wieder weg und verbraucht kein Kontingent.
+    if (sent) {
+      await this.prisma.mailDelivery.update({
+        where: { id: reservation.id },
+        data: {
+          deliveryStatus: 'sent',
+          sentAt: new Date(),
+          ...(sentMail ? { subject: sentMail.subject, contentSnapshot: sentMail.snapshot } : {}),
+        },
+      });
+    } else {
+      await this.prisma.mailDelivery.delete({ where: { id: reservation.id } });
+    }
+    return sent ? job.success : 'send_failed';
   }
 
   /** Führt einen Versand aus und meldet den Fehlschlag, ohne ihn zu werfen. */
@@ -706,7 +795,7 @@ export function subjectFor(
   const subject =
     kind === 'demo'
       ? 'Neue Demo-Anfrage'
-      : `Pilotphase-Anfrage – ${company ?? 'ohne Organisationsangabe'}`;
+      : `${kind === 'paid' ? 'Buchungsanfrage' : 'Testphase-Anfrage'} – ${company ?? 'ohne Organisationsangabe'}`;
   // Ging nichts hinaus, muss die Betreiberin handeln – das soll schon in der
   // Postfachliste stehen, nicht erst im Text.
   return outcome === 'quota_exhausted' || outcome === 'send_failed'
@@ -722,7 +811,11 @@ export function subjectFor(
  * Feldüberschrift. Ein Satz beantwortet die Frage, wegen der man die Mail
  * überhaupt öffnet.
  */
-function introductionFor(kind: InquiryKind, outcome: InquiryOutcome): string {
+function introductionFor(
+  kind: InquiryKind,
+  outcome: InquiryOutcome,
+  appName: string = mailBrand().name,
+): string {
   // DER SATZ SAGT, WAS WIRKLICH PASSIERT IST. Vorher stand bei jeder
   // Demo-Anfrage „Sie sind bereits automatisch hinausgegangen" – auch dann,
   // wenn nichts hinausging (gemeldet am 15.09.2026).
@@ -730,7 +823,7 @@ function introductionFor(kind: InquiryKind, outcome: InquiryOutcome): string {
     switch (outcome) {
       case 'credentials_sent':
         return (
-          `Eine Organisation interessiert sich für ${mailBrand().name} und hat die ` +
+          `Eine Organisation interessiert sich für ${appName} und hat die ` +
           'Zugangsdaten zur Demo angefordert. Sie sind automatisch ' +
           'hinausgegangen – hier stehen die Angaben aus dem Formular.'
         );
@@ -754,29 +847,30 @@ function introductionFor(kind: InquiryKind, outcome: InquiryOutcome): string {
         );
     }
   }
+  const what = kind === 'paid' ? `die Buchung von ${appName}` : `die Testphase von ${appName}`;
   switch (outcome) {
     case 'confirmation_sent':
       return (
-        `Eine Organisation interessiert sich für die Pilotphase von ${mailBrand().name} ` +
-        'und hat sich dazu gemeldet. Sie hat eine Eingangsbestätigung ' +
-        'bekommen; eine Antwort steht noch aus.'
+        `Eine Organisation interessiert sich für ${what} ` +
+        'und hat sich dazu gemeldet. Sie hat einen Bestätigungslink bekommen; ' +
+        'weiter geht es, sobald sie ihn benutzt hat.'
       );
     case 'already_triggered':
       return (
-        'Eine Organisation hat sich erneut zur Pilotphase gemeldet. Die ' +
-        'Eingangsbestätigung hatte sie schon bekommen; eine Antwort steht noch ' +
+        `Eine Organisation hat sich erneut zu ${what} gemeldet. Der ` +
+        'Bestätigungslink war schon hinausgegangen; eine Antwort steht noch ' +
         'aus.'
       );
     case 'quota_exhausted':
       return (
-        'Eine Organisation hat sich zur Pilotphase gemeldet. Die ' +
-        'Eingangsbestätigung ging NICHT hinaus (Schutzgrenze für diese Adresse ' +
+        `Eine Organisation hat sich zu ${what} gemeldet. Der ` +
+        'Bestätigungslink ging NICHT hinaus (Schutzgrenze für diese Adresse ' +
         'erreicht) – bitte selbst antworten.'
       );
     default:
       return (
-        'Eine Organisation hat sich zur Pilotphase gemeldet. Die ' +
-        'Eingangsbestätigung ist GESCHEITERT – bitte selbst antworten.'
+        `Eine Organisation hat sich zu ${what} gemeldet. Der ` +
+        'Bestätigungslink konnte NICHT verschickt werden – bitte selbst antworten.'
       );
   }
 }
@@ -800,9 +894,10 @@ export function notificationRows(
   outcome: InquiryOutcome = dto.inquiryKind === 'demo'
     ? 'credentials_sent'
     : 'confirmation_sent',
+  appName?: string,
 ): string[] {
   return [
-    introductionFor(dto.inquiryKind, outcome),
+    introductionFor(dto.inquiryKind, outcome, appName),
     '',
     dto.company ? `Organisation: ${dto.company}` : '',
     dto.kind ? `Art: ${dto.kind}` : '',
@@ -853,7 +948,8 @@ export function systemRow(
   again: boolean,
   termsAgreed = false,
 ): string {
-  const label = kind === 'demo' ? 'Demo-Anfrage' : 'Pilot-Anfrage';
+  const label =
+    kind === 'demo' ? 'Demo-Anfrage' : kind === 'paid' ? 'Buchungsanfrage' : 'Testphase-Anfrage';
   const row = again
     ? `Erneute ${label} über das Formular, ${dayReadable(tag)}`
     : `${label} über das Formular, ${dayReadable(tag)}`;

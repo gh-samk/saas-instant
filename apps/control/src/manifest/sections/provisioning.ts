@@ -148,6 +148,12 @@ export interface ProvisioningManifest {
   composePath: string;
   /** Optional: wo die Sicherung die Daten einer Instanz findet; null = kein Sicherungsplan. */
   backup: BackupManifest | null;
+  /**
+   * Instanz-Vertrag, optional: die App fordert die Angaben der Registrierung an. Dann bekommt die Instanz
+   * `SETUP_EMAIL` (E-Mail-Adresse der Ansprechperson) und `SETUP_NAME` (ihr Name, falls bekannt) als Umgebungsvariablen
+   * (nie in der URL), damit die Einrichtung sie vorbelegen kann. Vorgabe `false`.
+   */
+  passRegistrationData: boolean;
 }
 
 export const PROVISIONING_PRESET: ProvisioningManifest = {
@@ -163,6 +169,7 @@ export const PROVISIONING_PRESET: ProvisioningManifest = {
   repository: '',
   composePath: '/docker-compose.coolify.yml',
   backup: null,
+  passRegistrationData: false,
 };
 
 /** Platzhalter, die eine Umgebungsvorlage kennt. */
@@ -170,7 +177,7 @@ export const ENV_PLACEHOLDERS = ['subdomain', 'domain', 'setupToken', 'metricsTo
 export type EnvPlaceholder = (typeof ENV_PLACEHOLDERS)[number];
 
 /** Diese beiden Variablen setzt die Verwaltung selbst (Instanz-Vertrag). */
-export const RESERVED_ENV_NAMES = ['SETUP_TOKEN', 'METRICS_TOKEN'] as const;
+export const RESERVED_ENV_NAMES = ['SETUP_TOKEN', 'METRICS_TOKEN', 'SETUP_EMAIL', 'SETUP_NAME'] as const;
 
 /** Setzt die Platzhalter {subdomain}, {domain}, {setupToken}, {metricsToken} ein. */
 export function fillEnvTemplate(
@@ -223,6 +230,10 @@ export function checkProvisioning(raw: unknown, error: ErrorList): ProvisioningM
       error.push(`provisioning.subdomainPattern: unbekannter Platzhalter {${match[1]}} (erlaubt: {slug}, {base})`);
     }
   }
+  // Nur Hostzeichen und die Platzhalter: kein "@", "/", ":" oder Leerraum, die aus dem Muster ein anderes Ziel machten.
+  if (!/^[a-z0-9.-]*$/i.test(pattern.replace(/\{(?:slug|base)\}/g, ''))) {
+    error.push('provisioning.subdomainPattern: darf außer {slug} und {base} nur Buchstaben, Ziffern, "." und "-" enthalten');
+  }
   const metricsPath = optionalTextField(o, 'metricsPath', 'provisioning', error);
   if (metricsPath !== null && !metricsPath.startsWith('/')) {
     error.push('provisioning.metricsPath: muss mit "/" beginnen');
@@ -263,7 +274,18 @@ export function checkProvisioning(raw: unknown, error: ErrorList): ProvisioningM
       notEmpty: true,
     }),
     backup: checkBackup(o['backup'], error),
+    passRegistrationData: passRegistrationData(o, error),
   };
+}
+
+function passRegistrationData(o: Record<string, unknown>, error: ErrorList): boolean {
+  const value = o['passRegistrationData'];
+  if (value === undefined || value === null) return PROVISIONING_PRESET.passRegistrationData;
+  if (typeof value !== 'boolean') {
+    error.push('provisioning.passRegistrationData: muss true oder false sein');
+    return PROVISIONING_PRESET.passRegistrationData;
+  }
+  return value;
 }
 
 /** Abschnitt `provisioning` des Verwaltungs-Manifests: Angaben, die für alle Apps gelten. */

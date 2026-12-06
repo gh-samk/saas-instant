@@ -73,18 +73,18 @@ describe('trackerFor', () => {
     // Vier vertraute Stationen: vier Einträge übersprungen, übrig bleibt der
     // Client. Dieselbe Rechnung, die Express für `req.ip` anstellt.
     expect(
-      counterFor(inquiry('/api/public/inquiry', '10.0.0.6', CHAIN), 4),
+      counterFor(inquiry('/api/public/apps/demo-software/inquiry', '10.0.0.6', CHAIN), 4),
     ).toBe('203.0.113.9');
   });
 
   it('gibt zwei verschiedenen Clients zwei verschiedene Kontingente', () => {
     const a = counterFor(
-      inquiry('/api/public/inquiry', '10.0.0.6', CHAIN),
+      inquiry('/api/public/apps/demo-software/inquiry', '10.0.0.6', CHAIN),
       4,
     );
     const b = counterFor(
       inquiry(
-        '/api/public/inquiry',
+        '/api/public/apps/demo-software/inquiry',
         '10.0.0.6',
         '203.0.113.77, 198.51.100.1, 198.51.100.2, 10.0.0.5',
       ),
@@ -95,7 +95,7 @@ describe('trackerFor', () => {
 
   it('bleibt ohne eingerichtete Kettenlänge beim bisherigen Verhalten', () => {
     expect(
-      counterFor(inquiry('/api/public/inquiry', '10.0.0.6', CHAIN), null),
+      counterFor(inquiry('/api/public/apps/demo-software/inquiry', '10.0.0.6', CHAIN), null),
     ).toBe('10.0.0.6');
   });
 
@@ -104,7 +104,7 @@ describe('trackerFor', () => {
     // neuen Fantasiewert gäbe es ein frisches Kontingent.
     expect(
       counterFor(
-        inquiry('/api/public/inquiry', '10.0.0.6', '203.0.113.9'),
+        inquiry('/api/public/apps/demo-software/inquiry', '10.0.0.6', '203.0.113.9'),
         4,
       ),
     ).toBe('10.0.0.6');
@@ -112,7 +112,7 @@ describe('trackerFor', () => {
 
   it('fällt ohne Weiterleitungskopf auf req.ip zurück', () => {
     expect(
-      counterFor(inquiry('/api/public/inquiry', '10.0.0.6'), 4),
+      counterFor(inquiry('/api/public/apps/demo-software/inquiry', '10.0.0.6'), 4),
     ).toBe('10.0.0.6');
   });
 });
@@ -316,7 +316,7 @@ describe('[A.8] Ohne gueltigen Schluessel zaehlt die Peer-Adresse', () => {
   it('zaehlt den Anfrageweg ohne Schluessel gegen req.ip', () => {
     expect(
       trackerFor(
-        inquiryWithoutKey('/api/public/inquiry', '10.0.0.9', CHAIN),
+        inquiryWithoutKey('/api/public/apps/demo-software/inquiry', '10.0.0.9', CHAIN),
         4,
         KEY,
       ),
@@ -325,7 +325,7 @@ describe('[A.8] Ohne gueltigen Schluessel zaehlt die Peer-Adresse', () => {
 
   it('zaehlt bei falschem Schluessel gegen req.ip', () => {
     const req = {
-      originalUrl: '/api/public/inquiry',
+      originalUrl: '/api/public/apps/demo-software/inquiry',
       ip: '10.0.0.9',
       headers: { 'x-inquiry-key': 'wrong', 'x-forwarded-for': CHAIN },
     } as unknown as Request;
@@ -338,7 +338,7 @@ describe('[A.8] Ohne gueltigen Schluessel zaehlt die Peer-Adresse', () => {
       ['1.1.1.1', '2.2.2.2', '3.3.3.3'].map((invented) =>
         trackerFor(
           inquiryWithoutKey(
-            '/api/public/inquiry',
+            '/api/public/apps/demo-software/inquiry',
             '10.0.0.9',
             `${invented}, ${CHAIN}`,
           ),
@@ -353,16 +353,16 @@ describe('[A.8] Ohne gueltigen Schluessel zaehlt die Peer-Adresse', () => {
 
   it('mit gueltigem Schluessel gilt weiterhin die Weiterleitungskette', () => {
     expect(
-      trackerFor(inquiry('/api/public/inquiry', '10.0.0.9', CHAIN), 4, KEY),
+      trackerFor(inquiry('/api/public/apps/demo-software/inquiry', '10.0.0.9', CHAIN), 4, KEY),
     ).toBe('203.0.113.9');
   });
 
   it('faellt auf req.ip zurueck, wenn gar kein Schluessel eingerichtet ist', () => {
     expect(
-      trackerFor(inquiry('/api/public/inquiry', '10.0.0.9', CHAIN), 4, undefined),
+      trackerFor(inquiry('/api/public/apps/demo-software/inquiry', '10.0.0.9', CHAIN), 4, undefined),
     ).toBe('10.0.0.9');
     expect(
-      trackerFor(inquiry('/api/public/inquiry', '10.0.0.9', CHAIN), 4, '  '),
+      trackerFor(inquiry('/api/public/apps/demo-software/inquiry', '10.0.0.9', CHAIN), 4, '  '),
     ).toBe('10.0.0.9');
   });
 });
@@ -375,7 +375,7 @@ describe('[A.8] Ohne gueltigen Schluessel zaehlt die Peer-Adresse', () => {
  * control-web ist die Peer-Adresse (`req.ip`).
  */
 describe('Herkunft auf den öffentlichen Wegen', () => {
-  const PATH = '/api/public/inquiry';
+  const PATH = '/api/public/apps/demo-software/inquiry';
   const PROXY = '10.0.1.1';
   const REAL_CHAIN = '203.0.113.7, 10.0.2.5, 2.28.57.3, 10.0.1.9';
 
@@ -432,7 +432,7 @@ describe('Herkunft auf den öffentlichen Wegen', () => {
  * Adresse kommt deshalb in einer eigenen Kopfzeile, die Traefik durchreicht.
  */
 describe('Eigene Kopfzeile des Webseiten-nginx', () => {
-  const PATH = '/api/public/inquiry';
+  const PATH = '/api/public/apps/demo-software/inquiry';
   const PROXY = '10.0.3.5';
   const AS_IN_PRODUCTION = '10.0.1.1, 10.0.3.6';
 

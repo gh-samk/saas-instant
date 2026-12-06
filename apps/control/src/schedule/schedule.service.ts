@@ -1,21 +1,27 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import type { CompanyStatus } from '.prisma/control-client';
-import { datePlusDays, today, toDate } from '@saas-instant/shared';
+import type { Prisma, SubscriptionPhase } from '.prisma/control-client';
+import { today, toDate } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import type { InquirySource } from '../common/inquiry-source';
-import { TRIAL_DAYS } from '../companies/deadlines';
 import { performStatusChange } from '../companies/status-change';
 import { PrismaService } from '../prisma/prisma.service';
+import { PauseService } from '../subscriptions/pause.service';
+import { TrialReminderService } from '../subscriptions/trial-reminder.service';
 
 /** Ein fälliger Wechsel, bevor er vollzogen ist. */
 interface Due {
   companyId: string;
+  subscriptionId: string;
   name: string;
-  fromStatus: CompanyStatus;
-  afterStatus: CompanyStatus;
+  fromStatus: SubscriptionPhase;
+  afterStatus: SubscriptionPhase;
   reason: string;
+  /** Weitere Felder des Abos im selben Schreibvorgang (Vermerk „automatisch pausiert"). */
+  extraData?: { pausedAutomatically: true };
+  /** Prüft in der Schreib-Transaktion unter Sperre, ob der Grund noch besteht (Wettlauf mit einer Zahlung). */
+  guard?: (tx: Prisma.TransactionClient) => Promise<boolean>;
 }
 
 export interface ScheduleResult {
@@ -33,9 +39,13 @@ export interface ScheduleResult {
  * Ein Wechsel, OHNE GELDFOLGE — und das ist die Bedingung, unter der R5 ihn
  * überhaupt erlaubt:
  *
- * - `trial` → `paying`, 14 Tage nach `instanceStartDate`. Der Status sagt,
- *   dass die Testphase vorbei ist. Er stellt nichts in Rechnung: eine
+ * - `trial` → `paying` je ABO, wenn seine Testphase (`trialEndsAt`, Dauer aus
+ *   `App.trialDays`) vorbei ist. Die Phase sagt, dass die Testphase vorbei ist. Er stellt nichts in Rechnung: eine
  *   Rechnung entsteht ausschließlich durch eine Handlung.
+ *
+ * - `paying` → `paused`, wenn eine Rechnung der App seit 14 Tagen überfällig ist, und zurück auf `paying`, wenn
+ *   keine mehr überfällig ist (`PauseService`). Die Instanz wird dabei gestoppt beziehungsweise gestartet; die Daten
+ *   bleiben. Auch das hat keine Geldfolge.
  *
  * Alles mit Geldfolge wird VORGESCHLAGEN, nicht vollzogen — dafür ist das
  * Modul `tasks` da (R5).
@@ -64,6 +74,10 @@ export class ScheduleService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly config: ConfigService,
+    /** Pausiert und hebt Pausen auf; ohne ihn (Prüfläufe) entfällt dieser Teil des Laufs. */
+    @Optional() private readonly pause?: PauseService,
+    /** Erinnerungen vor dem Ende der Testphase; ohne ihn (Prüfläufe) entfallen sie. */
+    @Optional() private readonly reminders?: TrialReminderService,
   ) {}
 
   /** Täglich um 3 Uhr — außerhalb der Arbeitszeit der Betreiberin. */
@@ -96,6 +110,7 @@ export class ScheduleService {
     source?: InquirySource,
   ): Promise<ScheduleResult> {
     const day = today();
+    const actor = { userId: trigger.userId, name: trigger.actor };
     const due = await this.due(day);
     let changed = 0;
     let skipped = 0;
@@ -105,15 +120,21 @@ export class ScheduleService {
       try {
         const result = await performStatusChange(this.prisma, this.audit, {
           companyId: entry.companyId,
+          subscriptionId: entry.subscriptionId,
           fromStatus: entry.fromStatus,
           afterStatus: entry.afterStatus,
           action: AUDIT_ACTION.companyStatusAutomatic,
+          trigger: 'schedule',
           actor: trigger.actor,
           userId: trigger.userId,
           introduction: 'Status automatisch gewechselt',
           reason: entry.reason,
+          extraData: entry.extraData,
+          guard: entry.guard,
           source,
         });
+        if (result === 'changed') await this.pause?.syncInstance(entry.subscriptionId, actor);
+        if (result === 'changed' && entry.afterStatus === 'paused') await this.pause?.notifyPaused(entry.subscriptionId);
         if (result === 'changed') changed += 1;
         else skipped += 1;
       } catch (exception) {
@@ -124,11 +145,18 @@ export class ScheduleService {
         const reason =
           exception instanceof Error ? exception.message : String(exception);
         this.logger.error(
-          `Statuswechsel für Organisation ${entry.companyId} ` +
+          `Phasenwechsel für Abo ${entry.subscriptionId} der Organisation ${entry.companyId} ` +
             `(${entry.name}) fehlgeschlagen: ${reason}`,
         );
       }
     }
+
+    // Holt nach, was einen früheren Lauf nicht erreichte (Anbieter war nicht erreichbar).
+    await this.pause?.syncAll(actor);
+    // Ein Fehler beim Versand (z. B. Postausgang) darf den Lauf nicht entwerten: der Rest ist erledigt und protokolliert.
+    await this.reminders?.sendDue().catch((exception: unknown) =>
+      this.logger.error(`Erinnerungen zur Testphase fehlgeschlagen: ${exception instanceof Error ? exception.message : String(exception)}`),
+    );
 
     const result: ScheduleResult = {
       day,
@@ -169,38 +197,58 @@ export class ScheduleService {
   }
 
   /**
-   * Sammelt die fälligen Wechsel — HÖCHSTENS EINER JE ORGANISATION UND LAUF.
+   * Sammelt die fälligen Wechsel — HÖCHSTENS EINER JE ABO UND LAUF.
    *
    * OHNE PREISVEREINBARUNG KEIN WECHSEL AUF `paying` ([H1]).
    *
    * Der Wechsel ist heute folgenlos — das ist die Bedingung, unter der R5 ihn
    * erlaubt. Aber `paying` ist der Status, auf dem die Rechnungen aufsetzen.
    * Ohne Preisstufe und ohne abweichenden Betrag wäre er eine Behauptung ohne
-   * Grundlage. Solche Organisationen übergeht der Zeitplan;
+   * Grundlage. Solche Abos übergeht der Zeitplan;
    * `tasks/sources/price-missing` meldet sie stattdessen — vorgeschlagen
    * statt vollzogen, genau wie R5 es verlangt.
    */
   private async due(day: string): Promise<Due[]> {
-    const startLimit = datePlusDays(day, -TRIAL_DAYS);
-
-    const toPaying = await this.prisma.company.findMany({
+    const toPaying = await this.prisma.subscription.findMany({
       where: {
-        status: 'trial',
-        instanceStartDate: { not: null, lte: toDate(startLimit) },
+        phase: 'trial',
+        trialEndsAt: { not: null, lte: toDate(day) },
         OR: [
           { priceTier: { not: null }, NOT: { priceTier: '' } },
           { customAmount: { not: null } },
         ],
       },
-      select: { id: true, name: true, status: true },
+      select: {
+        id: true,
+        companyId: true,
+        phase: true,
+        appId: true,
+        priceTier: true,
+        customAmount: true,
+        app: { select: { slug: true, trialDays: true } },
+        company: { select: { name: true } },
+      },
     });
 
-    return toPaying.map((row) => ({
-      companyId: row.id,
-      name: row.name,
-      fromStatus: row.status,
+    // Die Stufe zählt nur, wenn sie aktiv ist und zur App des Abos gehört (sonst wie ohne Stufe: kein Wechsel, Aufgabe).
+    const keyed = toPaying.filter((r) => r.customAmount === null);
+    const active = keyed.length === 0
+      ? []
+      : await this.prisma.priceTier.findMany({
+          where: { archivedAt: null, OR: keyed.map((r) => ({ appId: r.appId, key: r.priceTier as string })) },
+          select: { appId: true, key: true },
+        });
+    const activeKeys = new Set(active.map((t) => `${t.appId}\u0000${t.key}`));
+    const ready = toPaying.filter((r) => r.customAmount !== null || activeKeys.has(`${r.appId}\u0000${r.priceTier}`));
+
+    const entries: Due[] = ready.map((row) => ({
+      companyId: row.companyId,
+      subscriptionId: row.id,
+      name: row.company.name,
+      fromStatus: row.phase,
       afterStatus: 'paying' as const,
-      reason: `${TRIAL_DAYS} Tage nach dem Instanzstart`,
+      reason: `${row.app.trialDays} Tage nach dem Instanzstart (App ${row.app.slug})`,
     }));
+    return [...entries, ...((await this.pause?.changes()) ?? [])];
   }
 }

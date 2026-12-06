@@ -1,6 +1,7 @@
 import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import { Prisma } from ".prisma/control-client";
+import type { SubscriptionPhase } from ".prisma/control-client";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { VaultService } from "../src/vault/vault.service";
@@ -12,8 +13,8 @@ import { VaultService } from "../src/vault/vault.service";
  * existieren nicht; Mailadressen liegen unter example.com, Subdomains unter
  * demo.example.com, Bankfelder bleiben leer.
  *
- * MARKIERUNG: Jeder Datensatz trägt eine feste ID mit Präfix `demo-`
- * (Rechnungsnummern: `DEMO-…`). Existieren die Demo-Organisationen schon, legt das Skript
+ * MARKIERUNG: Jeder Datensatz trägt eine feste UUID (v4-Form) mit dem Präfix `dec0000X-`
+ * (Rechnungsnummern: `DEMO-…`). Es müssen UUIDs sein, weil die Endpunkte Kennungen als UUID prüfen. Existieren die Demo-Organisationen schon, legt das Skript
  * nichts neu an und löscht nichts. Coolify und Instanzen werden nie
  * angesprochen (Regel R1).
  *
@@ -72,7 +73,7 @@ interface DemoCompany {
   role: string;
   mail: string;
   deputy?: { name: string; role: string; mail: string };
-  status: Prisma.CompanyCreateInput["status"];
+  status: SubscriptionPhase;
   interval?: "yearly" | "half_yearly";
   source: "form" | "phone" | "referral" | "event";
   ageDays: number;
@@ -145,10 +146,11 @@ const COMPANIES: DemoCompany[] = [
       role: "Kassenwartin",
       mail: "hanna.platzhalter@example.com",
     },
-    status: "exempt",
+    // Beitragsbefreiung setzt nur das Personal von Hand; auch der Seed setzt sie nie.
+    status: "trial",
     source: "phone",
     ageDays: 35,
-    notes: ["Beitragsfreie Nutzung als Förderprojekt vereinbart."],
+    notes: ["Förderprojekt: Beitragsbefreiung wird bei Vereinbarung von Hand gesetzt."],
   },
   {
     n: 5,
@@ -240,10 +242,13 @@ const COMPANIES: DemoCompany[] = [
   },
 ];
 
-const companyId = (n: number): string => `demo-company-${n}`;
-const instanceId = (n: number): string => `demo-instance-${n}`;
-const invoiceId = (n: number): string => `demo-invoice-${n}`;
-const noteId = (n: number, i: number): string => `demo-note-${n}-${i}`;
+const demoId = (kind: number, n: number): string =>
+  `dec0000${kind}-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const companyId = (n: number): string => demoId(1, n);
+const subscriptionId = (n: number): string => demoId(2, n);
+const instanceId = (n: number): string => demoId(3, n);
+const invoiceId = (n: number): string => demoId(4, n);
+const noteId = (n: number, i: number): string => demoId(5, n * 100 + i);
 const COMPANY_IDS = COMPANIES.map((c) => companyId(c.n));
 
 interface DemoInstance {
@@ -417,6 +422,13 @@ async function demoDataExists(prisma: PrismaService): Promise<boolean> {
 }
 
 async function createCompanies(prisma: PrismaService): Promise<void> {
+  // Jede Demo-Organisation hat ein Abo an der Standard-App (UI 2.0: App-Auswahl).
+  const app = await prisma.app.findFirst({ where: { active: true }, orderBy: { slug: "asc" } });
+  if (!app) {
+    throw new Error("Es ist keine aktive App gespiegelt (kein App-Manifest geladen). Abbruch, es wurde nichts geschrieben.");
+  }
+  // Zahlende Demo-Abos brauchen etwas Abrechenbares: die erste aktive Stufe der App, sonst ein abweichender Betrag.
+  const tier = await prisma.priceTier.findFirst({ where: { appId: app.id, archivedAt: null }, orderBy: { sortOrder: "asc" } });
   for (const c of COMPANIES) {
     const statusDay = day(-Math.max(1, Math.floor(c.ageDays / 2)));
     await prisma.company.create({
@@ -435,14 +447,22 @@ async function createCompanies(prisma: PrismaService): Promise<void> {
         deputyName: c.deputy?.name ?? null,
         deputyEmail: c.deputy?.mail ?? null,
         deputyRole: c.deputy?.role ?? null,
-        status: c.status,
-        lastStatusChangeAt: statusDay,
-        endedAt: c.endedDaysAgo ? day(-c.endedDaysAgo) : null,
-        paymentInterval: c.interval ?? null,
         // Überweisung braucht kein SEPA-Mandat; Bankfelder bleiben leer.
         paymentMethod: c.interval ? "bank_transfer" : null,
         source: c.source,
         createdAt: new Date(day(-c.ageDays).getTime() + 9 * 3600 * 1000),
+      },
+    });
+    await prisma.subscription.create({
+      data: {
+        id: subscriptionId(c.n),
+        companyId: companyId(c.n),
+        appId: app.id,
+        phase: c.status,
+        lastPhaseChangeAt: statusDay,
+        endedAt: c.endedDaysAgo ? day(-c.endedDaysAgo) : null,
+        paymentInterval: c.interval ?? null,
+        ...(c.status === "paying" ? (tier ? { priceTier: tier.key } : { customAmount: 10 }) : {}),
       },
     });
     for (const [i, text] of (c.notes ?? []).entries()) {
@@ -464,7 +484,7 @@ async function createInstances(prisma: PrismaService): Promise<void> {
     await prisma.instance.create({
       data: {
         id,
-        companyId: companyId(inst.companyN),
+        subscriptionId: subscriptionId(inst.companyN),
         subdomain: inst.subdomain,
         status: inst.status,
         createdAt: new Date(day(-inst.ageDays).getTime() + 10 * 3600 * 1000),
@@ -495,8 +515,10 @@ async function createInstances(prisma: PrismaService): Promise<void> {
           1,
           inst.basePersons + wave + growth - (weekend ? 4 : 0),
         ),
-        circles: 3 + (idx % 3) + Math.floor((29 - back) / 15),
-        lastEntryAt: day(-(back % 4 === 0 ? 1 : 0) - back),
+        values: {
+          circles: 3 + (idx % 3) + Math.floor((29 - back) / 15),
+          last_entry_at: day(-(back % 4 === 0 ? 1 : 0) - back).toISOString().slice(0, 10),
+        },
         lastLoginAt: day(-back),
         appVersion: "1.4.2",
         fetchSuccessful: true,
@@ -626,7 +648,7 @@ async function main(): Promise<void> {
         "",
         "Demo-Daten angelegt (alles erfunden, nur Entwicklung):",
         `  ${COMPANIES.length} Organisationen, ${INSTANCES.length} Instanzen, ` +
-          `${INVOICES.length} Rechnungen (ID-Präfix demo-, Nummern DEMO-…)`,
+          `${INVOICES.length} Rechnungen (UUID-Präfix dec0000, Nummern DEMO-…)`,
         "  Erneutes Ausführen legt nichts doppelt an (vorhandene Demo-Daten bleiben).",
         "",
       ].join("\n"),

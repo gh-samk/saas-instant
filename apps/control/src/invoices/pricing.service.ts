@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { datePlusDays, dateStringFromDate, today, toDate } from '@saas-instant/shared';
-import { TRIAL_DAYS } from '../companies/deadlines';
 import { CompanyNotFoundError } from '../companies/company.errors';
+import {
+  SubscriptionAmbiguousError,
+  SubscriptionNotFoundError,
+} from '../subscriptions/subscription.errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { PricingConfigService } from './pricing.config';
 import { averageActivePersons, tierFor } from './pricing.tier';
@@ -48,19 +51,27 @@ export class PricingService {
   async suggestion(
     companyId: string,
     cutoffDate: string = today(),
+    appSlug?: string,
   ): Promise<PriceSuggestion> {
-    const table = this.priceConfig.read();
-    const company = await this.prisma.company.findUnique({
-      where: { id: companyId },
+    const exists = await this.prisma.company.count({ where: { id: companyId } });
+    if (exists === 0) throw new CompanyNotFoundError();
+    // Der Vorschlag gilt für EIN Abo: die genannte App, sonst das einzige.
+    const subs = await this.prisma.subscription.findMany({
+      where: { companyId, ...(appSlug ? { app: { slug: appSlug } } : {}) },
       select: {
+        appId: true,
         customAmount: true,
         priceTier: true,
         paymentInterval: true,
-        instanceStartDate: true,
+        trialEndsAt: true,
         instance: { select: { id: true } },
       },
+      take: 2,
     });
-    if (!company) throw new CompanyNotFoundError();
+    if (subs.length === 0) throw new SubscriptionNotFoundError();
+    if (subs.length > 1) throw new SubscriptionAmbiguousError();
+    const company = subs[0]!;
+    const table = this.priceConfig.read(company.appId);
 
     // [N8f] Die Einrichtung wird EINMAL berechnet. Steht sie schon auf einer
     // festgeschriebenen, nicht stornierten Rechnung der Organisation, wird sie
@@ -72,6 +83,7 @@ export class PricingService {
       (await this.prisma.invoiceLine.count({
         where: {
           label: { startsWith: SETUP_LABEL_PREFIX, mode: 'insensitive' },
+          OR: [{ appId: company.appId }, { appId: null }],
           invoice: {
             companyId,
             finalizedAt: { not: null },
@@ -110,12 +122,9 @@ export class PricingService {
     }
 
     const subscriptionCalculableFrom =
-      company.instanceStartDate === null
+      company.trialEndsAt === null
         ? null
-        : datePlusDays(
-            dateStringFromDate(company.instanceStartDate),
-            TRIAL_DAYS,
-          );
+        : dateStringFromDate(company.trialEndsAt);
     // Die Einrichtung ist mit dem Aufsetzen der Instanz erbracht und sofort
     // berechenbar. Das Abo beginnt erst nach der Testphase.
     const subscriptionCalculable =
@@ -143,7 +152,8 @@ export class PricingService {
       // Vertrag darf eine ältere Stufe weiterführen.
       contract: {
         tierKey: company.priceTier,
-        tier: this.priceConfig.tier(company.priceTier),
+        tier: this.priceConfig.tier(company.priceTier, company.appId),
+        appId: company.appId,
         paymentInterval: company.paymentInterval,
       },
     };

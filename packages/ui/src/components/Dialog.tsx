@@ -185,7 +185,7 @@ export function Dialog({
             <button
               onClick={onClose}
               aria-label={uiT('dialog.close')}
-              className="absolute right-4 top-4 z-10 inline-flex size-11 items-center justify-center rounded-lg border border-rahmen bg-flaeche text-leise hover:bg-flaeche-3 sm:size-auto sm:p-1.5"
+              className="absolute right-4 top-4 z-10 inline-flex size-11 items-center justify-center rounded-lg border border-rahmen bg-flaeche text-leise hover:bg-flaeche-3 lg:size-auto lg:p-1.5"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -215,7 +215,7 @@ export function Dialog({
               <button
                 onClick={onClose}
                 aria-label={uiT('dialog.close')}
-                className="-mr-2 -mt-2 inline-flex size-11 shrink-0 items-center justify-center rounded-md text-leise hover:bg-flaeche-3 sm:mr-0 sm:mt-0 sm:size-auto sm:p-1"
+                className="-mr-2 -mt-2 inline-flex size-11 shrink-0 items-center justify-center rounded-md text-leise hover:bg-flaeche-3 lg:mr-0 lg:mt-0 lg:size-auto lg:p-1"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
@@ -231,7 +231,7 @@ export function Dialog({
             {children}
           </div>
           {footer && (
-            <div className="-mx-6 -mb-6 mt-6 flex shrink-0 flex-col-reverse gap-3 rounded-b-xl border-t border-rahmen bg-flaeche-2 px-6 py-4 max-sm:[&>*]:w-full sm:flex-row sm:justify-end">
+            <div className="-mx-6 -mb-6 mt-6 flex shrink-0 flex-col-reverse gap-3 rounded-b-xl border-t border-rahmen bg-flaeche-2 px-6 py-4 max-sm:[&>*]:w-full sm:flex-row sm:flex-wrap sm:justify-end">
               {footer}
             </div>
           )}

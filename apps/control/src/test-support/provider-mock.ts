@@ -39,8 +39,12 @@ export class ProviderMock implements CoolifyClient {
   readonly calls: string[] = [];
   /** Gesetzte Umgebungsvariablen je Anwendung. */
   readonly environment = new Map<string, Record<string, string>>();
+  /** Compose-Quelle je angelegter Anwendung (Prüfung: richtige App-Quelle). */
+  readonly sources = new Map<string, { repository: string; composePath: string }>();
   /** Gestoppte Anwendungen. */
   readonly stopped: string[] = [];
+  /** Wieder gestartete Anwendungen (nach einer Pause). */
+  readonly started: string[] = [];
   /** Gelöschte Anwendungen (UUID, mit oder ohne Volumes). */
   readonly deleted: { uuid: string; deleteVolumes: boolean }[] = [];
 
@@ -107,6 +111,7 @@ export class ProviderMock implements CoolifyClient {
       status: 'exited',
     });
     this.environment.set(uuid, { ...store.environment });
+    this.sources.set(uuid, { ...store.source });
     return { uuid };
   }
 
@@ -164,6 +169,13 @@ export class ProviderMock implements CoolifyClient {
     this.stopped.push(uuid);
     const application = this.applicationsList.find((a) => a.uuid === uuid);
     if (application !== undefined) application.status = 'exited';
+  }
+
+  async startApplication(uuid: string): Promise<void> {
+    this.book('startApplication');
+    this.started.push(uuid);
+    const application = this.applicationsList.find((a) => a.uuid === uuid);
+    if (application !== undefined) application.status = 'running:healthy';
   }
 
   async deleteApplication(uuid: string, deleteVolumes: boolean): Promise<void> {

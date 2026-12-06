@@ -46,6 +46,10 @@ export interface CheckedAccessToken {
   companyId: string;
   /** Nur der Name — mehr zeigt das Formular nicht an. Siehe `formular`. */
   companyName: string;
+  /** Das Abo, für dessen Registrierung der Zugang ausgestellt wurde; `null` bei einem Zugang des Personals. */
+  subscriptionId: string | null;
+  /** Gehört der Zugang zu einer zahlenden Buchung (AGB und AVV sind dann Pflicht)? */
+  paid: boolean;
 }
 
 @Injectable()
@@ -70,6 +74,7 @@ export class IntakeAccessService {
     userId: string | null,
     now: Date = new Date(),
     db?: DbClient,
+    subscriptionId?: string,
   ): Promise<GeneratedAccess> {
     const tx = db ?? this.prisma;
     const token = generateToken();
@@ -79,8 +84,11 @@ export class IntakeAccessService {
     // `revokedAt` ist ausdrücklich nicht `redeemedAt` — eine
     // Entscheidung des Systems, keine Handlung der Kundin.
     await tx.intakeAccess.updateMany({
+      // Nur Zugänge DESSELBEN Abos (bzw. die organisationsweiten ohne Abo): ein neuer Link für App B darf den
+      // offenen Link für App A nicht zurückziehen.
       where: {
         companyId,
+        subscriptionId: subscriptionId ?? null,
         redeemedAt: null,
         revokedAt: null,
       },
@@ -91,6 +99,7 @@ export class IntakeAccessService {
       data: {
         companyId,
         tokenHash: hashToken(token),
+        ...(subscriptionId === undefined ? {} : { subscriptionId }),
         createdAt: now,
         expiresAt,
       },
@@ -105,7 +114,11 @@ export class IntakeAccessService {
         objectType: 'IntakeAccess',
         objectId: entry.id,
         // NIEMALS der Token. Das Audit-Log hat keinen Löschweg.
-        afterValue: { companyId, expiresAt: expiresAt.toISOString() },
+        afterValue: {
+          companyId,
+          expiresAt: expiresAt.toISOString(),
+          ...(subscriptionId === undefined ? {} : { subscriptionId }),
+        },
       },
       db,
     );
@@ -132,7 +145,9 @@ export class IntakeAccessService {
         expiresAt: true,
         redeemedAt: true,
         revokedAt: true,
+        subscriptionId: true,
         company: { select: { name: true } },
+        subscription: { select: { registrationKind: true } },
       },
     });
     if (!row) return null;
@@ -144,6 +159,8 @@ export class IntakeAccessService {
       accessId: row.id,
       companyId: row.companyId,
       companyName: row.company.name,
+      subscriptionId: row.subscriptionId,
+      paid: row.subscription?.registrationKind === 'paid',
     };
   }
 

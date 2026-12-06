@@ -25,6 +25,8 @@ export interface AdoptionLines {
   unit: 'C62' | 'MON' | 'ANN';
   /** Stufe, aus der der Posten stammt; das Etikett setzt der Server aus der Preisliste. */
   priceTierKey: string;
+  /** App des Vertrags, aus dessen Preisliste die Stufe stammt. */
+  appId?: string;
 }
 
 /**
@@ -45,6 +47,17 @@ export interface AdoptionLines {
  * und der vereinbarte Betrag gehört von Hand in den Posten.
  */
 export function contractLines(
+  suggestion: PriceSuggestion,
+): { lines: AdoptionLines[]; interval: PaymentInterval | null } {
+  const result = contractLinesOfTier(suggestion);
+  const appId = suggestion.contract?.appId;
+  // Jeder Vertragsposten trägt die App seines Abos: Die Stufe gehört zu deren Preisliste.
+  return appId === undefined
+    ? result
+    : { ...result, lines: result.lines.map((l) => ({ ...l, appId })) };
+}
+
+function contractLinesOfTier(
   suggestion: PriceSuggestion,
 ): { lines: AdoptionLines[]; interval: PaymentInterval | null } {
   const contract = suggestion.contract;

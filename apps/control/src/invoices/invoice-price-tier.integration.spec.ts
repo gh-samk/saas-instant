@@ -1,15 +1,18 @@
 import type { ConfigService } from '@nestjs/config';
 import { datePlusDays, today } from '@saas-instant/shared';
 import { AuditService } from '../audit/audit.service';
-import { CompanyService } from '../companies/company.service';
+import type { AppsService } from '../apps/apps.service';
+import { SubscriptionService } from '../subscriptions/subscription.service';
 import {
   cleanUp,
+  clearApps,
   createCompany,
   disconnect,
   ensureApp,
   newPrefix,
   prisma,
   sendDouble,
+  TEST_APP,
 } from '../test-support/company-provisioning';
 import { IssuerConfigService } from './document/issuer.config';
 import { PriceTierUnknownError } from './invoice.errors';
@@ -37,21 +40,24 @@ const invoices = new InvoiceService(
   new IssuerConfigService(emptyEnvironment),
   emptyEnvironment,
 );
-const companies = new CompanyService(prisma, audit, sendDouble(), prices);
+const subscriptions = new SubscriptionService(
+  prisma,
+  audit,
+  sendDouble(),
+  { ready: async () => undefined } as unknown as AppsService,
+  undefined,
+  prices,
+);
 
 beforeAll(async () => {
-  await prisma.priceTier.deleteMany();
-  await prisma.priceList.deleteMany();
-  await prisma.app.deleteMany();
-  await ensureApp('preisstufe-app');
+  await clearApps();
+  await ensureApp(TEST_APP);
   await prices.onModuleInit();
 });
 
 afterAll(async () => {
   await cleanUp(PREFIX);
-  await prisma.priceTier.deleteMany();
-  await prisma.priceList.deleteMany();
-  await prisma.app.deleteMany();
+  await clearApps();
   await disconnect();
 });
 
@@ -95,28 +101,28 @@ describe('Posten mit Stufenbezug', () => {
   });
 });
 
-describe('Company.priceTier gegen aktive Stufen', () => {
+describe('Subscription.priceTier gegen aktive Stufen', () => {
   it('nimmt eine aktive Stufe an, lehnt eine unbekannte beim Setzen ab', async () => {
     const company = await createCompany(PREFIX);
     const key = prices.read().tiers[0]!.key;
-    const ok = await companies.update(company.id, { priceTier: key }, actor, SOURCE);
+    const ok = await subscriptions.update(company.subscriptionId, { priceTier: key }, actor, SOURCE);
     expect(ok.priceTier).toBe(key);
     await expect(
-      companies.update(company.id, { priceTier: 'frei-erfunden' }, actor, SOURCE),
+      subscriptions.update(company.subscriptionId, { priceTier: 'frei-erfunden' }, actor, SOURCE),
     ).rejects.toBeInstanceOf(PriceTierUnknownError);
   });
 
   it('toleriert Altwerte: ein unveränderter freier Wert bleibt, auch bei anderen Änderungen', async () => {
     const company = await createCompany(PREFIX, { priceTier: 'Standard' });
-    const result = await companies.update(
-      company.id,
-      { priceTier: 'Standard', city: 'Erfurt' },
+    const result = await subscriptions.update(
+      company.subscriptionId,
+      { priceTier: 'Standard', paymentInterval: 'yearly' },
       actor,
       SOURCE,
     );
     expect(result.priceTier).toBe('Standard');
     // Leeren ist immer erlaubt.
-    const cleared = await companies.update(company.id, { priceTier: '' }, actor, SOURCE);
+    const cleared = await subscriptions.update(company.subscriptionId, { priceTier: '' }, actor, SOURCE);
     expect(cleared.priceTier).toBeNull();
   });
 });

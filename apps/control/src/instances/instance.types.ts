@@ -1,6 +1,6 @@
 /** Datenvertrag der Instanzverwaltung (Etappe 3, Abschnitt 8 der Spezifikation). */
 
-export type InstanceStatus = 'provisioning' | 'active' | 'stopped' | 'archived';
+export type InstanceStatus = 'provisioning' | 'active' | 'stopped' | 'paused' | 'archived';
 
 export interface InstanceMetricsPoint {
   current: number;
@@ -8,11 +8,21 @@ export interface InstanceMetricsPoint {
   beforeThreeWeeks: number | null;
 }
 
+export interface InstanceMetricDeclaration {
+  key: string;
+  title: string;
+  type: 'count' | 'number' | 'percent' | 'date' | 'text';
+}
+
 export interface InstanceMetrics {
   activePersons: InstanceMetricsPoint;
-  circles: InstanceMetricsPoint;
-  lastEntryAt: string | null;
   lastLoginAt: string | null;
+  /** Deklaration der App-Kennzahlen (`app.metrics` im Manifest) — Titel und Typ für die Anzeige. */
+  declaration: InstanceMetricDeclaration[];
+  /** Werte der letzten erfolgreichen Abfrage, nur deklarierte Schlüssel; Daten als `YYYY-MM-DD`. */
+  values: Record<string, number | string>;
+  /** Zahlenwerte der Vergleichszeile von vor drei Wochen; leer, solange es keine gibt. */
+  valuesBeforeThreeWeeks: Record<string, number>;
   /**
    * Der Tag der letzten ERFOLGREICHEN Abfrage — abgeleitet aus der
    * `Kennzahl`-Historie, nicht aus `Instanz.lastMetricsFetchAt` (das ist
@@ -33,12 +43,14 @@ export interface InstanceBackup {
 
 export interface InstanceDetail {
   id: string;
-  companyId: string;
+  subscriptionId: string;
   subdomain: string;
   status: InstanceStatus;
   appVersion: string | null;
   createdAt: string;
   archivedAt: string | null;
+  /** Tag der endgültigen Löschung (`YYYY-MM-DD`); gesetzt = „Gelöscht", die Zeile ist nur noch ein Eckdatensatz. */
+  deletedAt: string | null;
   /** Transienter Zwischenstand während `wird_erstellt`/`gestoppt`. */
   message: string | null;
   /** `null`, solange `status !== 'aktiv'`. */
@@ -88,7 +100,13 @@ export interface InstanceListenEntry {
   status: InstanceStatus;
   /** Technischer Zeitstempel (ISO). */
   createdAt: string;
+  /** Tag der Archivierung (`YYYY-MM-DD`); `null`, solange nicht archiviert. */
+  archivedAt: string | null;
+  /** Tag der Löschung (`YYYY-MM-DD`); gesetzt = „Gelöscht" (nur mit dem Filter `deleted` zu sehen). */
+  deletedAt: string | null;
   company: { id: string; name: string };
+  /** App des Abos dieser Instanz. */
+  appSlug: string;
   /** Zuletzt gemeldete Version; `null`, solange keine bekannt ist. */
   appVersion: string | null;
   /**

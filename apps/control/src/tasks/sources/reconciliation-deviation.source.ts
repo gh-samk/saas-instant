@@ -1,4 +1,6 @@
 import { dateStringFromDate } from '@saas-instant/shared';
+import { COMPANY_REF_SELECT } from '../company-ref';
+import { derivedStatus } from '../../subscriptions/subscription.status';
 import { urgencyFrom } from '../urgency';
 import type {
   Task,
@@ -47,7 +49,7 @@ export const reconciliationDeviation: TaskSource = {
 
     const companies = await context.prisma.company.findMany({
       where: { id: { in: deviations.map((a) => a.companyId) } },
-      select: { id: true, name: true, status: true },
+      select: COMPANY_REF_SELECT,
     });
     const afterId = new Map(companies.map((o) => [o.id, o]));
 
@@ -84,7 +86,7 @@ export const reconciliationDeviation: TaskSource = {
           company: {
             id: company.id,
             name: company.name,
-            status: company.status,
+            status: derivedStatus(company.subscriptions),
           },
         };
       })

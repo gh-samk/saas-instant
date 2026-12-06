@@ -1,7 +1,6 @@
 # Compose-Vorlage einer INSTANZ — das, was die Verwaltung (apps/control) je
 # Kunde in Coolify anlegt, erreichbar unter <subdomain>.<instanceDomainBase>.
-# Quelle und Pfad stehen im Manifest (provisioning.repository / composePath)
-# oder in CONTROL_COOLIFY_REPO / CONTROL_COOLIFY_COMPOSE.
+# Quelle und Pfad stehen im Manifest der App (provisioning.repository / composePath).
 #
 # Diese Datei beschreibt den VERTRAG zwischen Verwaltung und Instanz. Die
 # Image-Quellen (build.dockerfile unten) sind auf die Instanz-Anwendung des

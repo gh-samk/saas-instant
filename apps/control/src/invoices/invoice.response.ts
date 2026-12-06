@@ -39,6 +39,8 @@ export interface InvoiceLineResponse {
   /** Preisstufe, aus der der Posten stammt (nur wenn aus dem Vorschlag übernommen). */
   priceTierKey: string | null;
   priceTierLabel: string | null;
+  /** App des Abos, das der Posten berechnet; `null` bei freien Posten. */
+  appId: string | null;
 }
 
 /**
@@ -345,6 +347,7 @@ export function toInvoiceResponse(
       taxExemptionReason: p.taxExemptionReason,
       priceTierKey: p.priceTierKey ?? null,
       priceTierLabel: p.priceTierLabel ?? null,
+      appId: p.appId ?? null,
     })),
   };
 }

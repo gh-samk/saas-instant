@@ -4,6 +4,8 @@ import {
   type DocumentFindings,
 } from '../../invoices/integrity.service';
 import { findNumberGaps, type NumberGap } from '../../invoices/integrity';
+import { derivedStatus } from '../../subscriptions/subscription.status';
+import { COMPANY_REF_SELECT } from '../company-ref';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { SourceResult, Task, TasksContext, TaskSource } from '../tasks.types';
 
@@ -74,10 +76,15 @@ export const documentTampered: TaskSource = {
             where: { id: { in: invoiceIds } },
             select: {
               id: true,
-              company: { select: { id: true, name: true, status: true } },
+              company: { select: COMPANY_REF_SELECT },
             },
           });
-    const companyOf = new Map(companies.map((c) => [c.id, c.company]));
+    const companyOf = new Map(
+      companies.map((c) => [
+        c.id,
+        { id: c.company.id, name: c.company.name, status: derivedStatus(c.company.subscriptions) },
+      ]),
+    );
 
     const tasks: Task[] = documents.findings.map((finding) => {
       const company = companyOf.get(finding.id);

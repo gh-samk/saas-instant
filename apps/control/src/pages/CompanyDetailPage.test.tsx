@@ -60,6 +60,27 @@ const COMPANY = {
   status: 'paying',
   lastStatusChangeAt: '2026-05-01',
   priceTier: 'Standard',
+  subscriptions: [
+    {
+      id: 's1',
+      companyId: 'o1',
+      appId: 'a1',
+      appSlug: 'app',
+      appName: 'App',
+      phase: 'paying',
+      startedAt: null,
+      trialEndsAt: null,
+      priceTier: 'Standard',
+      paymentInterval: 'yearly',
+      customAmountSet: false,
+      lastPhaseChangeAt: '2026-05-01',
+      endedAt: null,
+      awaitingApproval: false,
+      instanceStatus: null,
+      createdAt: '2026-04-02T09:12:00.000Z',
+      updatedAt: '2026-05-01T10:00:00.000Z',
+    },
+  ],
   buyerType: 'business',
   vatId: null,
   buyerReference: null,
@@ -97,7 +118,7 @@ const HISTORY = [
 
 const INSTANCE_DETAIL = {
   id: 'i1',
-  companyId: IDENTIFIER,
+  subscriptionId: 's1',
   subdomain: 'solawi-rheintal',
   status: 'active',
   appVersion: '0.5.2',
@@ -184,6 +205,9 @@ function setFetchReady(options: Options = {}) {
         }),
         { status: 200 },
       );
+    }
+    if (path.endsWith('/subscriptions')) {
+      return new Response(JSON.stringify(COMPANY.subscriptions), { status: 200 });
     }
     if (path.includes('/payment-details')) {
       if ((options.paymentDetailsStatus ?? 200) !== 200) {
@@ -703,6 +727,16 @@ describe('Organisations-Detailseite — Kopf und leere Felder', () => {
     expect(within(menu).getByRole('menuitem', { name: 'Status ändern' })).toBeInTheDocument();
   });
 
+  it('führt „Status ändern" bei mehreren Abos in den Reiter Apps, statt das erste Abo zu ändern', async () => {
+    setFetchReady({
+      company: { status: 'inquiry', subscriptions: [{ id: 's1' }, { id: 's2' }] },
+    });
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Status ändern' }));
+    expect(window.location.search).toContain('tab=apps');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it.each(['inquiry'])(
     'zeigt bei Status %s „Status ändern" als Hauptaktion statt „Instanz anlegen"',
     async (status) => {
@@ -794,8 +828,8 @@ describe('Organisations-Detailseite — Kopf und leere Felder', () => {
   });
 });
 
-describe('Organisations-Detailseite — die sechs Reiter', () => {
-  it('zeigt genau sechs Reiter und startet auf „Überblick"', async () => {
+describe('Organisations-Detailseite — die Reiter', () => {
+  it('zeigt genau sieben Reiter und startet auf „Überblick"', async () => {
     setFetchReady();
     open();
 
@@ -804,6 +838,7 @@ describe('Organisations-Detailseite — die sechs Reiter', () => {
     );
     expect(bar.getAllByRole('button').map((k) => k.textContent)).toEqual([
       'Überblick',
+      'Apps',
       'Instanz',
       'Rechnungen',
       'Kontakt & Vertrag',

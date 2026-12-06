@@ -7,8 +7,14 @@ const { Server, utils } = ssh2;
 // Fake-SSH-Server: bietet nur den Handshake mit eigenem Host-Key; der SFTP-Teil
 // fehlt bewusst (der Host-Key wird vor der Anmeldung geprueft).
 function startServer(): Promise<{ port: number; fp: string; close: () => void }> {
-  const kp = utils.generateKeyPairSync('ed25519');
-  const pub = utils.parseKey(kp.public) as ssh2.ParsedKey;
+  // ssh2 erzeugt etwa jeden 250. ed25519-Schluessel in einer Form, die es selbst nicht parsen kann ("Malformed OpenSSH
+  // public key"): so lange neu erzeugen, bis Schluessel und Server ihn lesen koennen.
+  let kp = utils.generateKeyPairSync('ed25519');
+  let pub = utils.parseKey(kp.public);
+  while (pub instanceof Error || Array.isArray(pub) || utils.parseKey(kp.private) instanceof Error) {
+    kp = utils.generateKeyPairSync('ed25519');
+    pub = utils.parseKey(kp.public);
+  }
   const fp = hostKeyFingerprint(pub.getPublicSSH());
   const server = new Server({ hostKeys: [kp.private] }, (client) => {
     client.on('authentication', (ctx) => ctx.accept());

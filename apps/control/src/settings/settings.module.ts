@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { InvoiceModule } from '../invoices/invoice.module';
+import { AppMailTemplateService } from './app-mail-template.service';
+import { AppSettingsController } from './app-settings.controller';
+import { AppSettingsService } from './app-settings.service';
 import { PriceSettingsService } from './price-settings.service';
 import { PricesController } from './prices.controller';
 import { IssuerSettingsController, PublicLogoController } from './issuer.controller';
@@ -11,7 +14,7 @@ import { IssuerSettingsController, PublicLogoController } from './issuer.control
  */
 @Module({
   imports: [AuthModule, InvoiceModule],
-  controllers: [PricesController, IssuerSettingsController, PublicLogoController],
-  providers: [PriceSettingsService],
+  controllers: [PricesController, AppSettingsController, IssuerSettingsController, PublicLogoController],
+  providers: [PriceSettingsService, AppSettingsService, AppMailTemplateService],
 })
 export class SettingsModule {}

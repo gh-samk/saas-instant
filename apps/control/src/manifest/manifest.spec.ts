@@ -39,7 +39,10 @@ describe('Manifestverzeichnis laden', () => {
     expect(app.manifest.billing.tiers).toHaveLength(2);
     expect(app.manifest.provisioning.instanceEnv['INSTANCE_MODE']).toBe('production');
     expect(app.manifest.app).toMatchObject({ demoEnabled: false, trialDays: 14 });
-    expect(app.manifest.app.metrics).toEqual([{ key: 'active_users', title: 'Aktive Personen', type: 'number' }]);
+    expect(app.manifest.app.metrics).toEqual([
+      { key: 'circles', title: 'Kreise', type: 'count' },
+      { key: 'last_entry_at', title: 'Letzter Eintrag', type: 'date' },
+    ]);
     expect(app.text).toContain('slug: beispiel-app');
   });
 

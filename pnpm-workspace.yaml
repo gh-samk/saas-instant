@@ -39,3 +39,9 @@ overrides:
   # sind erst ab 2.3.0 behoben. Gleiche Hauptfassung, nur neuer. Faellt weg,
   # sobald platform-express selbst >= 2.3.0 verlangt.
   multer: "^2.3.0"
+  # argon2 > cross-env > cross-spawn 7.0.6: drei Befunde (u. a. critical, Befehlseinschleusung unter Windows),
+  # behoben ab 7.1.1. Gleiche Hauptfassung.
+  "cross-spawn@<7.1.1": "^7.1.2"
+  # dockerode (Backup-Agent) pinnt uuid 10: Pufferpruefung fehlt in v3/v5/v6, behoben ab 11.1.1. uuid 11 hat dieselbe
+  # API fuer v4 und die benannten Exporte; faellt weg, sobald dockerode selbst >= 11.1.1 verlangt.
+  "uuid@<11.1.1": "^11.1.1"

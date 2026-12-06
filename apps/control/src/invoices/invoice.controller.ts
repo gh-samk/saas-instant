@@ -20,6 +20,7 @@ import { LoggedInUser } from '../common/decorators/logged-in-user.decorator';
 import { SessionGuard } from '../common/guards/session.guard';
 import { InvoiceDocumentService, type DocumentFormat } from './document.service';
 import { PricingService } from './pricing.service';
+import { BillingRunService, type BillingRunResult } from './billing-run.service';
 import { IntegrityService } from './integrity.service';
 import type { IntegrityResult } from './integrity';
 import { InvoiceHistoryService, type HistoryEntry } from './invoice-history.service';
@@ -32,6 +33,7 @@ import {
 } from './invoice.service';
 import type { InvoiceResponse } from './invoice.response';
 import {
+  BillingRunDto,
   PriceSuggestionQueryDto,
   InvoiceDraftUpdateDto,
   InvoiceDraftDto,
@@ -80,6 +82,7 @@ export class InvoiceController {
     private readonly documents: InvoiceDocumentService,
     private readonly integrity: IntegrityService,
     private readonly history: InvoiceHistoryService,
+    private readonly billing: BillingRunService,
   ) {}
 
   // ------------------------------------------------------------ Preislogik
@@ -95,7 +98,7 @@ export class InvoiceController {
     @Param('id') id: string,
     @Query() query: PriceSuggestionQueryDto,
   ): Promise<PriceSuggestion> {
-    return this.prices.suggestion(id, query.cutoffDate);
+    return this.prices.suggestion(id, query.cutoffDate, query.appSlug);
   }
 
   // -------------------------------------------------------------- Entwürfe
@@ -120,6 +123,19 @@ export class InvoiceController {
       asActor(user),
       sourceFrom(req),
     );
+  }
+
+  /** Rechnungslauf: EIN Entwurf mit je einem Posten je zahlendem Abo der Organisation. */
+  @Post('companies/:id/invoices/billing-run')
+  @HttpCode(201)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async billingRun(
+    @LoggedInUser() user: SessionUser,
+    @Param('id') id: string,
+    @Body() dto: BillingRunDto,
+    @Req() req: Request,
+  ): Promise<BillingRunResult> {
+    return this.billing.run(id, dto, asActor(user), sourceFrom(req));
   }
 
   // ------------------------------------------------- Globale Rechnungsliste

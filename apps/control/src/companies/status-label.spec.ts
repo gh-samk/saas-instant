@@ -4,7 +4,7 @@ describe('statusLabelOf', () => {
   it('kennt die fünf aktuellen Status', () => {
     expect(
       ['inquiry', 'trial', 'paying', 'exempt', 'ended'].map(statusLabelOf),
-    ).toEqual(['Anfrage', 'Testphase', 'Zahlend', 'Beitragsbefreit', 'Beendet']);
+    ).toEqual(['Anfrage', 'Testphase', 'Zahlend', 'Beitragsbefreit', 'Archiviert']);
   });
 
   it('liest die Altwerte aus alten Audit-Einträgen mit ihren damaligen Namen', () => {

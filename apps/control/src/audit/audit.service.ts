@@ -97,6 +97,10 @@ export const AUDIT_ACTION = {
    */
   companyStatusAutomatic: 'company.status.automatic',
   companyContactPersonChanged: 'company.contact_person.changed',
+  /** Abo (Organisation x App) angelegt; Phasenwechsel stehen unter `companyStatus*`. */
+  subscriptionCreated: 'subscription.created',
+  /** Preisstufe, Zahlungsrhythmus, Beginn oder Ende der Testphase eines Abos geändert. */
+  subscriptionUpdated: 'subscription.updated',
   /**
    * Zahlungsdaten ANGESEHEN. Ja, auch das Lesen — bei einer Bankverbindung ist
    * der Zugriff selbst die Aktion, die im Nachweis stehen muss ([W4]).
@@ -152,7 +156,17 @@ export const AUDIT_ACTION = {
   publicInquiryMailError: 'public.inquiry.mail_failed',
   /** Falscher oder fehlender Schlüssel im Header der öffentlichen Route. */
   publicInquiryRefused: 'public.inquiry.refused',
-  // --- Das Aufnahmeformular der Pilotphase (A.35) ---
+  /** Anfrage-Schlüssel einer App neu erzeugt/rotiert (nie mit dem Schlüssel selbst). */
+  appInquiryKeyRotated: 'app.inquiry_key.rotated',
+  /** Kunde hat die Adresse einer Registrierung bestätigt (Double-Opt-in). */
+  registrationConfirmed: 'registration.confirmed',
+  /** Das Personal hat die Bestätigungsmail für ein Abo ausgelöst. */
+  registrationConfirmationRequested: 'registration.confirmation_requested',
+  /** Erfassungsbogen einer zahlenden Buchung abgeschickt; wartet auf die Freigabe. */
+  registrationAwaitingApproval: 'registration.awaiting_approval',
+  registrationApproved: 'registration.approved',
+  registrationRejected: 'registration.rejected',
+  // --- Das Aufnahmeformular der Testphase (A.35) ---
   /**
    * Ein Einmal-Link zum Aufnahmeformular wurde erzeugt. OHNE den Token: Das
    * Audit-Log hat keinen Loeschweg, und ein Token darin waere ein Zugang, den
@@ -193,6 +207,14 @@ export const AUDIT_ACTION = {
   instanceProvisioningError: 'instance.provisioning.failure',
   /** Zweiter und letzter erlaubter Schreibvorgang. NIEMALS ein Loeschen. */
   instanceArchived: 'instance.archived',
+  /** Abo `paused`: die Instanz wurde angehalten, die Daten bleiben. */
+  instancePaused: 'instance.paused',
+  /** Pause aufgehoben: die Instanz läuft wieder. */
+  instanceResumed: 'instance.resumed',
+  /** Pause und Wiederaufnahme sind gescheitert (Anbieter nicht erreichbar); der Zeitplan versucht es erneut. */
+  instancePauseFailed: 'instance.pause.failure',
+  /** Erinnerung zum Ende der Testphase an die Organisation verschickt. */
+  trialReminderSent: 'subscription.trial_reminder_sent',
   /**
    * Eine GESCHEITERTE Erstellung wurde verworfen ([W4]).
    *
@@ -221,11 +243,11 @@ export const AUDIT_ACTION = {
   /** Taeglicher Abgleich Coolify <-> CRM. Er meldet, er korrigiert nicht. */
   providerReconciliation: 'provider.reconciliation',
   /**
-   * Löschung 90 Tage nach der Archivierung (`PurgeService`). Die Einträge nennen
+   * Löschung 14 Tage nach der Archivierung (`PurgeService`). Die Einträge nennen
    * nur Kennungen und Subdomain, nie Namen oder Kontaktdaten.
    */
-  instancePurgeWarned14: 'instance.purge.warned_14',
-  instancePurgeWarned3: 'instance.purge.warned_3',
+  instancePurgeWarned7: 'instance.purge.warned_7',
+  instancePurgeWarned1: 'instance.purge.warned_1',
   /** Coolify hat die Anwendung samt Volumes gelöscht (oder sie gab es nicht mehr). */
   instanceProviderDeleted: 'instance.purge.provider_deleted',
   /** Der Sicherungs-Agent hat `instances/<subdomain>/` im Ziel gelöscht und es gemeldet. */
@@ -365,6 +387,15 @@ export const AUDIT_ACTION = {
 
   /** Preisliste (Stufen, Steuersatz, Zahlungsziel) von der Betreiberin geändert. */
   priceUpdated: 'price.updated',
+  /** Demo-Schalter oder Dauer der Testphase einer App geändert. */
+  appSettingsUpdated: 'app.settings.updated',
+  /** Angepasster Kundenmail-Text einer App gespeichert beziehungsweise auf den Standard zurückgesetzt. */
+  appMailSaved: 'app.mail_template.saved',
+  appMailReset: 'app.mail_template.reset',
+  /** Testphase eines Abos von Hand verlängert (alt/neu und Begründung). */
+  trialExtended: 'subscription.trial_extended',
+  /** Ergebnis der Kundenmail bei der Verlängerung (gesendet oder Grund, warum nicht). */
+  trialExtensionMail: 'subscription.trial_extension_mail',
 
   /**
    * Firmendaten (Rechnungsaussteller), Akzentfarbe oder Logo geändert. Im
@@ -437,6 +468,8 @@ const FORBIDDEN_FIELD_NAMES = [
   'code',
   // (2) Zahlungsdaten und Freitext ([W3])
   'iban',
+  'bic',
+  'accountholder',
   'sepamandate',
   'notes',
   // (3) Personenbezogene Angaben ([W4]). Die Liste deckt alle Felder ab, die

@@ -10,7 +10,7 @@ import { AppsService } from '../apps/apps.service';
 import type { ManifestService } from '../manifest/manifest.service';
 import { PRICE_PRESETS, PricingConfigService } from '../invoices/pricing.config';
 import { tierFor } from '../invoices/pricing.tier';
-import { prisma, disconnect, ensureApp } from '../test-support/company-provisioning';
+import { clearApps, prisma, disconnect, ensureApp } from '../test-support/company-provisioning';
 import { appManifestText, manifestDir, manifestServiceFor } from '../test-support/manifest-dir';
 import { truncateAuditLog } from '../test-support/gobd-cleanup';
 import type { PricesUpdateDto } from './dto/prices.dto';
@@ -43,9 +43,7 @@ function build(manifest: ManifestService) {
 }
 
 async function clear(): Promise<void> {
-  await prisma.priceTier.deleteMany();
-  await prisma.priceList.deleteMany();
-  await prisma.app.deleteMany();
+  await clearApps();
   await truncateAuditLog(prisma);
 }
 
@@ -112,13 +110,18 @@ describe('Preise als Admin (Integration)', () => {
     expect(own.read().taxRate).toBe(19);
   });
 
-  it('fällt ohne Manifest auf die Vorgaben zurück und seedet damit', async () => {
-    await ensureApp('ohne-manifest');
+  it('übernimmt für eine App ohne Stufen im Manifest KEINE Vorgabestufen: keine Preisliste, GET zeigt eine leere Liste, Rechnen bleibt gesperrt', async () => {
+    const app = await ensureApp('ohne-manifest');
+    // `ensureApp` legt Prüfstufen an; diese App soll sein wie eine neue App ohne Manifest-Stufen.
+    await prisma.priceTier.deleteMany({ where: { appId: app.id } });
+    await prisma.priceList.deleteMany({ where: { appId: app.id } });
     const bare = new PricingConfigService(undefined, prisma);
     await bare.onModuleInit();
-    expect(bare.read().tiers.map((t) => t.key)).toEqual(
-      PRICE_PRESETS.tiers.map((t) => t.key),
-    );
+    expect(await prisma.priceList.count({ where: { appId: app.id } })).toBe(0);
+    expect(() => bare.read(app.id)).toThrow(expect.objectContaining({ errorCode: 'price_list_missing' }));
+    const shown = await new PriceSettingsService(prisma, new AuditService(prisma), bare).get('ohne-manifest');
+    expect(shown.tiers).toEqual([]);
+    expect(await prisma.priceList.count({ where: { appId: app.id } })).toBe(0);
   });
 
   it('lässt der DB den Vorrang: ein Neustart überschreibt nichts', async () => {
@@ -180,6 +183,25 @@ describe('Preise als Admin (Integration)', () => {
     expect(config.isActive('klein')).toBe(false);
     expect(config.tier('klein')?.label).toBe('Klein');
     expect(await prisma.priceTier.count({ where: { key: 'klein' } })).toBe(1);
+  });
+
+  it('die letzte aktive Stufe lässt sich archivieren; Neuladen und Start der Konfiguration bleiben gültig', async () => {
+    await config.onModuleInit();
+    await service.update(update(), Actor, Source);
+    const allArchived = update({ tiers: update().tiers.map((t) => ({ ...t, archived: true })) });
+    await service.update(allArchived, Actor, Source);
+    expect(config.isActive('klein')).toBe(false);
+    expect(config.tier('klein')?.label).toBe('Klein');
+    expect(config.read().tiers).toEqual([]);
+    // Start der Konfiguration (alle Apps neu laden) wirft bei 0 aktiven Stufen nicht.
+    await expect(config.onModuleInit()).resolves.toBeUndefined();
+    expect(config.read().tiers).toEqual([]);
+  });
+
+  it('auch mit allen Stufen archiviert werden Steuersatz und Fristen geprüft', async () => {
+    await config.onModuleInit();
+    const bad = update({ taxRatePercent: -1, tiers: update().tiers.map((t) => ({ ...t, archived: true })) });
+    await expect(service.update(bad, Actor, Source)).rejects.toBeInstanceOf(PricesInvalidError);
   });
 
   it('weist eine unstimmige Liste ab: nichts gespeichert, kein Nachweis', async () => {
@@ -266,13 +288,29 @@ describe('Preise als Admin (Integration)', () => {
     await expect(none.service.get()).rejects.toMatchObject({ errorCode: 'no_app' });
   });
 
-  it('GET befüllt eine fehlende Preisliste einmalig nach', async () => {
+  it('GET zeigt eine fehlende Preisliste mit den Startwerten, legt aber nichts an', async () => {
     await config.onModuleInit();
     await prisma.priceTier.deleteMany();
     await prisma.priceList.deleteMany();
     const list = await service.get();
     expect(list.tiers.length).toBeGreaterThan(0);
     expect(list.tiers.every((s) => s.archived === false)).toBe(true);
+    expect(await prisma.priceList.count()).toBe(0);
+    expect(await prisma.priceTier.count()).toBe(0);
+  });
+
+  it('GET für eine inaktive oder unbekannte App gibt 404 und legt keine Preisliste an', async () => {
+    const slug = `${Identifier}-inaktiv`;
+    const app = await prisma.app.create({
+      data: { slug, name: slug, manifestText: '', manifestHash: '', demoEnabled: false, trialDays: 14, active: false },
+    });
+    try {
+      await expect(service.get(slug)).rejects.toMatchObject({ errorCode: 'app_not_found', status: 404 });
+      await expect(service.get('gibt-es-nicht')).rejects.toMatchObject({ status: 404 });
+      expect(await prisma.priceList.count({ where: { appId: app.id } })).toBe(0);
+    } finally {
+      await prisma.app.delete({ where: { id: app.id } });
+    }
   });
 
   it('Controller: speichern über die Route; Schreiben hängt am zweiten Faktor, Lesen nicht', async () => {

@@ -2,7 +2,7 @@
  * DIE SCHNITTSTELLE ZUR BEREITSTELLUNG VON INSTANZEN (Provisioner).
  *
  * Die Verwaltung weiss nicht, WIE eine Instanz entsteht — nur, dass es einen
- * Anbieter gibt, der vier Dinge kann: anlegen, Auskunft geben, stoppen, löschen.
+ * Anbieter gibt, der fünf Dinge kann: anlegen, Auskunft geben, stoppen, wieder starten, löschen.
  * Welcher Anbieter eine Instanz betreibt, steht an der Instanz (`provider`);
  * die `ProvisionerRegistry` liefert den passenden. Ein weiterer Anbieter hinge
  * an derselben Schnittstelle.
@@ -40,6 +40,8 @@ export interface ProvisionRequest {
   host: string;
   /** Vollständige Umgebung der Instanz; Werte sind Geheimnisse. */
   environment: Record<string, string>;
+  /** Compose-Quelle der App der Instanz (Git-Adresse und Pfad der Compose-Datei). */
+  source: { repository: string; composePath: string };
 }
 
 /** Rückmeldungen während des (minutenlangen) Anlegens. */
@@ -71,6 +73,9 @@ export interface Provisioner {
 
   /** Instanz stoppen. Die Daten bleiben bestehen (R1). */
   stop(ref: string): Promise<void>;
+
+  /** Eine gestoppte Instanz wieder starten (nach einer Pause); Daten und Konfiguration bleiben unberührt. */
+  start(ref: string): Promise<void>;
 
   /**
    * Instanz samt Volumes löschen — unwiderruflich. Einziger Aufrufer ist

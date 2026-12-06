@@ -26,10 +26,15 @@ export function Tabs({
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
 
   function onKey(e: React.KeyboardEvent) {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    if (['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
       const direction = e.key === 'ArrowRight' ? 1 : -1;
-      const next = (active + direction + entries.length) % entries.length;
+      const next =
+        e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+            ? entries.length - 1
+            : (active + direction + entries.length) % entries.length;
       setActive(next);
       refs.current[next]?.focus();
     }
@@ -37,31 +42,40 @@ export function Tabs({
 
   return (
     <div>
-      <div role="tablist" className="flex gap-1 border-b border-rahmen" onKeyDown={onKey}>
-        {entries.map((e, i) => {
-          const selected = i === active;
-          return (
-            <button
-              key={e.key}
-              ref={(el) => {
-                refs.current[i] = el;
-              }}
-              role="tab"
-              id={`${basisId}-tab-${i}`}
-              aria-selected={selected}
-              aria-controls={`${basisId}-panel-${i}`}
-              tabIndex={selected ? 0 : -1}
-              onClick={() => setActive(i)}
-              className={`-mb-px min-h-11 border-b-2 px-4 py-2 text-sm sm:min-h-0 font-medium ${
-                selected
-                  ? 'border-primaer text-primaer'
-                  : 'border-transparent text-leise hover:text-text'
-              }`}
-            >
-              {e.title}
-            </button>
-          );
-        })}
+      {/* Unter 640 px eine Zeile zum Wischen; der Verlauf rechts zeigt, dass es weitergeht. */}
+      <div className="-mx-2 -my-1 scroll-px-2 overflow-x-auto px-2 py-1 max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-20px),transparent)]">
+        <div
+          role="tablist"
+          className="inline-flex gap-1 rounded-[10px] border border-rahmen bg-flaeche-3 p-[3px] max-sm:w-max max-sm:flex-nowrap max-sm:pr-5"
+          onKeyDown={onKey}
+        >
+          {entries.map((e, i) => {
+            const selected = i === active;
+            return (
+              <button
+                key={e.key}
+                ref={(el) => {
+                  refs.current[i] = el;
+                }}
+                role="tab"
+                id={`${basisId}-tab-${i}`}
+                aria-selected={selected}
+                aria-controls={`${basisId}-panel-${i}`}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => setActive(i)}
+                // Der Scroll-Container (Telefon) folgt jedem Fokus; jsdom kennt scrollIntoView nicht.
+                onFocus={(ev) => ev.currentTarget.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })}
+                className={`min-h-11 shrink-0 whitespace-nowrap rounded-lg px-4 py-1.5 text-sm font-semibold transition-colors lg:min-h-9 ${
+                  selected
+                    ? 'bg-flaeche text-text shadow-segment'
+                    : 'text-leise hover:text-text'
+                }`}
+              >
+                {e.title}
+              </button>
+            );
+          })}
+        </div>
       </div>
       {entries.map((e, i) => (
         <div

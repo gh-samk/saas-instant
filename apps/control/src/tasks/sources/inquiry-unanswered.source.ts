@@ -1,4 +1,5 @@
 import { datePlusDays, dateStringFromDate } from '@saas-instant/shared';
+import { derivedStatus } from '../../subscriptions/subscription.status';
 import { urgencyFrom } from '../urgency';
 import type {
   Task,
@@ -30,16 +31,18 @@ export const inquiryUnanswered: TaskSource = {
       context.now.getTime() - REACTION_DEADLINE_HOURS * 60 * 60 * 1000,
     );
     const where = {
-      status: 'inquiry' as const,
+      // Abgeleiteter Status `inquiry` und noch nie ein Phasenwechsel.
+      subscriptions: {
+        none: { OR: [{ phase: { not: 'inquiry' as const } }, { lastPhaseChangeAt: { not: null } }] },
+      },
       createdAt: { lt: cutoffDate },
-      lastStatusChangeAt: null,
       noteEntries: { none: { bySystem: false } },
     };
 
     const [rows, total] = await Promise.all([
       context.prisma.company.findMany({
         where,
-        select: { id: true, name: true, status: true, createdAt: true },
+        select: { id: true, name: true, subscriptions: { select: { phase: true } }, createdAt: true },
         orderBy: { createdAt: 'asc' },
         take: context.limit,
       }),
@@ -62,7 +65,7 @@ export const inquiryUnanswered: TaskSource = {
           label: 'Anfrage bearbeiten',
           target: `/companies/${row.id}`,
         },
-        company: { id: row.id, name: row.name, status: row.status },
+        company: { id: row.id, name: row.name, status: derivedStatus(row.subscriptions) },
       };
     });
     return { tasks, total };

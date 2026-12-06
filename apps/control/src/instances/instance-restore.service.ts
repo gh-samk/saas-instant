@@ -122,8 +122,9 @@ export class InstanceRestoreService {
   ) {}
 
   async list(instanceId: string): Promise<RestoreView[]> {
-    const exists = await this.prisma.instance.findUnique({
-      where: { id: instanceId },
+    // Eine gelöschte Instanz (Eckdatensatz) hat nichts mehr, woraus sich etwas wiederherstellen ließe.
+    const exists = await this.prisma.instance.findFirst({
+      where: { id: instanceId, deletedAt: null },
       select: { id: true },
     });
     if (exists === null) throw new InstanceNotFoundError();
@@ -142,8 +143,8 @@ export class InstanceRestoreService {
     actor: Actor,
     source: InquirySource,
   ): Promise<RestoreView> {
-    const instance = await this.prisma.instance.findUnique({
-      where: { id: instanceId },
+    const instance = await this.prisma.instance.findFirst({
+      where: { id: instanceId, deletedAt: null },
       select: {
         id: true,
         subdomain: true,
@@ -151,9 +152,12 @@ export class InstanceRestoreService {
         status: true,
         metricsTokenEncrypted: true,
         setupTokenEncrypted: true,
+        subscriptionId: true,
+        subscription: { select: { app: { select: { slug: true } } } },
       },
     });
     if (instance === null) throw new InstanceNotFoundError();
+    const appSlug = instance.subscription.app.slug;
     if (instance.status === 'provisioning') {
       throw new InstanceStatusMismatchError(instance.status, 'active|stopped|archived');
     }
@@ -179,14 +183,14 @@ export class InstanceRestoreService {
       throw new BackupNotRestorableError();
     }
 
-    const declaration = this.manifest.provisioning.backup;
+    const declaration = this.manifest.app(appSlug)?.provisioning.backup ?? null;
     if (declaration === null) throw new BackupNotDeclaredError();
 
     const newSubdomain = normalizeSubdomain(dto.newSubdomain);
     const reason = subdomainError(newSubdomain);
     if (reason !== null) throw new SubdomainInvalidError(reason);
     // CRM UND Anbieter (im Zweifel „vergeben"), plus bereits geplante Wiederherstellungen.
-    const free = await this.instances.checkSubdomain(newSubdomain);
+    const free = await this.instances.checkSubdomain(newSubdomain, instance.subscriptionId);
     const planned = await this.prisma.instanceRestore.findUnique({
       where: { newSubdomain },
       select: { id: true },
@@ -247,7 +251,7 @@ export class InstanceRestoreService {
 
     const objectKey = backup.objectKey;
     const sha256 = backup.sha256;
-    void this.carryOut(row.id, newSubdomain, objectKey, sha256, backup.uploadsSha256, dto.ageIdentity, secrets, instance.provider).catch(
+    void this.carryOut(row.id, newSubdomain, objectKey, sha256, backup.uploadsSha256, dto.ageIdentity, secrets, instance.provider, appSlug).catch(
       (exception: unknown) => {
         const text = exception instanceof Error ? exception.message : String(exception);
         this.logger.error(`Wiederherstellung ${row.id} abgebrochen: ${scrub(text, [dto.ageIdentity])}`);
@@ -276,7 +280,10 @@ export class InstanceRestoreService {
         'Nur eine Wiederherstellung im Zustand „bereit" lässt sich übernehmen.',
       );
     }
-    const old = await this.prisma.instance.findUnique({ where: { id: instanceId } });
+    const old = await this.prisma.instance.findFirst({
+      where: { id: instanceId, deletedAt: null },
+      include: { subscription: { select: { companyId: true } } },
+    });
     if (old === null) throw new InstanceNotFoundError();
     if (old.status === 'provisioning') {
       throw new InstanceStatusMismatchError(old.status, 'active|stopped|archived');
@@ -361,7 +368,7 @@ export class InstanceRestoreService {
         );
         await writeSystemNote(
           tx,
-          old.companyId,
+          old.subscription.companyId,
           `Wiederhergestellte Instanz übernommen: ${old.subdomain} → ${restore.newSubdomain}. ` +
             'Die alte Anwendung wurde gestoppt, NICHT gelöscht; sie steht weiterhin beim Anbieter.',
         );
@@ -408,10 +415,11 @@ export class InstanceRestoreService {
     ageIdentity: string,
     secrets: { metricsToken: string; setupToken: string },
     provider: string,
+    appSlug: string,
   ): Promise<void> {
-    const contract = this.instanceContract.contract();
+    const contract = this.instanceContract.contract(appSlug);
     const host = instanceHost(contract, newSubdomain);
-    const declaration = this.manifest.provisioning.backup;
+    const declaration = this.manifest.app(appSlug)?.provisioning.backup ?? null;
     try {
       if (declaration === null) throw new BackupNotDeclaredError();
       const environment = buildInstanceEnvironment({
@@ -419,7 +427,7 @@ export class InstanceRestoreService {
         subdomain: newSubdomain,
         smtp: this.instanceContract.instanceSmtp(),
         secrets,
-        templates: this.instanceContract.instanceEnvTemplates(),
+        templates: this.instanceContract.instanceEnvTemplates(appSlug),
       });
 
       // Die Umgebung der neuen Anwendung liegt verschlüsselt an der Wiederherstellung
@@ -431,7 +439,12 @@ export class InstanceRestoreService {
 
       // NUR `create` — keine neue Instanz-Zeile, kein Löschen, kein Überschreiben.
       const created = await this.provisioners.get(provider).create(
-        { name: `${contract.instancePrefix}-${newSubdomain}`, host, environment },
+        {
+          name: `${contract.instancePrefix}-${newSubdomain}`,
+          host,
+          environment,
+          source: this.instanceContract.source(appSlug),
+        },
         {
           onProgress: (text) => this.setMessage(restoreId, text),
           onCreated: async (ref) => {

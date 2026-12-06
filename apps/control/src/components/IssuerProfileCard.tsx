@@ -505,7 +505,7 @@ function Progress({
             <Button
               variant="secondary"
               size="sm"
-              className={`min-h-11 sm:min-h-8 ${stuck ? 'ml-auto sm:ml-0' : ''}`}
+              className={`min-h-11 lg:min-h-8 ${stuck ? 'ml-auto sm:ml-0' : ''}`}
               onClick={() => onJump(firstOpen)}
             >
               {t('firma.progressJump')}
@@ -521,7 +521,7 @@ function Progress({
         </p>
         {!complete && !stuck && (
           <details className="mt-2">
-            <summary className="min-h-11 cursor-pointer py-3 underline underline-offset-2 sm:min-h-0 sm:py-0">
+            <summary className="min-h-11 cursor-pointer py-3 underline underline-offset-2 lg:min-h-0 lg:py-0">
               {t('firma.progressList')}
             </summary>
             <p className="mb-2 mt-1">{t('firma.incompleteHint')}</p>

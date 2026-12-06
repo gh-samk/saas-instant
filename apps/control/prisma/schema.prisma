@@ -67,12 +67,19 @@ enum EmergencyKind {
   password
 }
 
-/// Anfrage, Testphase (14 Tage), Zahlend, Beitragsbefreit (laeuft ohne
-/// Rechnungs- und Stufenaufgaben), Beendet.
-enum CompanyStatus {
+/// Phase eines Abos (Organisation x App): Anfrage, Demo, Testphase (Dauer aus
+/// `App.trialDays`), Zahlend, Pausiert (eine Rechnung ist 14 Tage ueberfaellig:
+/// Instanz gestoppt, Daten bleiben; nach der Zahlung automatisch wieder
+/// `paying`), Beitragsbefreit (laeuft ohne Rechnungs- und Stufenaufgaben, nie
+/// eine Rechnungsposition), Beendet (sichtbar „Archiviert"). Der Status einer
+/// Organisation wird daraus nur abgeleitet (Rangfolge paying > paused > exempt >
+/// trial > demo > inquiry > ended), er ist keine Spalte.
+enum SubscriptionPhase {
   inquiry
+  demo
   trial
   paying
+  paused
   exempt
   ended
 }
@@ -113,6 +120,8 @@ enum InstanceStatus {
   provisioning
   active
   stopped
+  /// Wegen einer unbezahlten Rechnung angehalten (Abo `paused`); die Daten bleiben, die Zahlung startet sie wieder.
+  paused
   archived
 }
 
@@ -265,17 +274,17 @@ model User {
 
   /// SSO (Modus `portal`): stabile Konto-ID des Portals (`sub`), eindeutig.
   /// NULL = lokales Konto ohne Portal-Verknüpfung.
-  ssoSubject            String?   @unique
+  ssoSubject String?    @unique
   /// Aussteller (`iss`), bei dem `ssoSubject` gilt. Ein anderer Aussteller
   /// trifft dieses Konto nie.
-  ssoIssuer             String?
+  ssoIssuer  String?
   /// Rolle für die Rechteprüfung (admin/staff). Im Modus `portal` wird sie bei
   /// jeder Anmeldung aus `roles[client_id]` des ID-Tokens übernommen; Altbestand
   /// und der Modus `single` bleiben `admin`.
-  accessRole            AccessRole @default(admin)
+  accessRole AccessRole @default(admin)
   /// Notzugang: nur diese Konten dürfen sich im Modus `portal` lokal anmelden.
   /// Gesetzt von den Notfallkommandos (`bin/saas-instant emergency`).
-  emergency             Boolean   @default(false)
+  emergency  Boolean    @default(false)
 
   ssoSessions          SsoSession[]
   passkeys             PasskeyCredential[]
@@ -405,29 +414,20 @@ model Company {
 
   // Hauptansprechpartnerin als feste Felder (bewusst keine eigene Tabelle:
   // genau eine Person je Rolle, kein Verwaltungsaufwand für Etappe 2).
-  contactName  String?
-  contactEmail String?
+  contactName     String?
+  contactEmail    String?
   /// BLIND-INDEX (HMAC-SHA256) der normalisierten Kontaktadresse. `contactEmail`
   /// ist verschluesselt und nicht mehr abfragbar; Dublettenpruefung und exakte
   /// Treffer laufen ueber diese Spalte. Wird von der Prisma-Erweiterung gesetzt.
   contactEmailIdx String?
-  contactPhone String?
-  contactRole  String?
+  contactPhone    String?
+  contactRole     String?
 
   // Stellvertretung, dieselben Felder, durchgehend optional
   deputyName  String?
   deputyEmail String?
   deputyPhone String?
   deputyRole  String?
-
-  status             CompanyStatus @default(inquiry)
-  lastStatusChangeAt DateTime?     @db.Date
-  /// Seit wann die Organisation `ended` ist; bei jedem Wechsel weg von `ended` null. Die Löschung wartet 90 Tage darauf.
-  endedAt            DateTime?     @db.Date
-
-  priceTier       String?
-  customAmount    Decimal?         @db.Decimal(10, 2)
-  paymentInterval PaymentInterval?
 
   /// Lastschrift oder Ueberweisung. Bei `monthly` ist nur `direct_debit`
   /// zulaessig -- geprueft im Dienst, nicht nur im Formular.
@@ -472,7 +472,7 @@ model Company {
   intakeCompletedAt DateTime? @db.Date
 
   /// DER RIEGEL FUER DEN EINMALIGEN AUTOMATIKVERSAND. Gesetzt im SELBEN
-  /// bedingten UPDATE wie der Statuswechsel auf `trial`;
+  /// bedingten UPDATE wie der Phasenwechsel eines Abos auf `trial`;
   /// ausgeloest wird der Versand nur, wenn er vorher leer war.
   ///
   /// WARUM NICHT AM STATUS: Es gibt keine Vorwaerts-Regel. Jeder Status
@@ -487,7 +487,6 @@ model Company {
   reviewDueDate     DateTime? @db.Date
   /// Frueher die Quittung der Ueberpruefung; seit 1.2.0 ungenutzt.
   reviewDoneAt      DateTime? @db.Date
-  instanceStartDate DateTime? @db.Date
 
   newsletterConsentStatus ConsentStatus?
   source                  Source?
@@ -503,26 +502,74 @@ model Company {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  instance         Instance?
-  instancePreviews InstancePreview[]
-  intakeAccesses   IntakeAccess[]
-  noteEntries      Note[]
-  invoices         Invoice[]
-  mailDeliveries   MailDelivery[]
-  consents         Consent[]
-  inquiries        Inquiry[]
+  subscriptions  Subscription[]
+  intakeAccesses IntakeAccess[]
+  noteEntries    Note[]
+  invoices       Invoice[]
+  mailDeliveries MailDelivery[]
+  consents       Consent[]
+  inquiries      Inquiry[]
 
-  @@index([status])
   @@index([contactEmailIdx])
 }
 
-model Instance {
+/// Abo: eine Organisation nutzt eine App. Phase, Preis und Zahlrhythmus stehen
+/// hier, nicht an der Organisation. Je Organisation und App genau ein Abo.
+model Subscription {
   id        String  @id @default(uuid())
-  // Höchstens EINE Instanz je Organisation — als unique erzwungen.
-  companyId String  @unique
+  companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  appId     String
+  app       App     @relation(fields: [appId], references: [id], onDelete: Restrict)
 
-  subdomain             String  @unique
+  phase             SubscriptionPhase @default(inquiry)
+  /// Instanzstart (Tagesdatum); Beginn der Testphase.
+  startedAt         DateTime?         @db.Date
+  /// Ende der Testphase (`startedAt` + `App.trialDays`); danach wechselt der Zeitplan auf `paying`.
+  trialEndsAt       DateTime?         @db.Date
+  /// Schluessel der Preisstufe in der Preisliste DIESER App.
+  priceTier         String?
+  customAmount      Decimal?          @db.Decimal(10, 2)
+  paymentInterval   PaymentInterval?
+  lastPhaseChangeAt DateTime?         @db.Date
+  /// Seit wann das Abo `ended` ist; bei jedem Wechsel weg von `ended` null. Die Löschung wartet 14 Tage darauf.
+  endedAt           DateTime?         @db.Date
+  /// `paused` wurde vom Zeitplan wegen einer 14 Tage überfälligen Rechnung gesetzt (nur dann hebt eine Zahlung die
+  /// Pause automatisch auf). Pausieren und Aufheben gibt es nur automatisch; von Hand ist aus der Pause nur `ended`
+  /// oder `exempt` möglich. Jeder Phasenwechsel setzt das Feld zurück.
+  pausedAutomatically Boolean         @default(false)
+  /// Gebuchte Registrierung über den öffentlichen Anfrageweg wartet auf die Freigabe durch das Personal.
+  awaitingApproval  Boolean           @default(false)
+  /// Was der Kunde über den öffentlichen Anfrageweg (oder die Bestätigungsmail des Personals) angefragt hat;
+  /// null bei einem allein vom Personal geführten Abo. Nur mit Wert legt die Instanzanlage die Einladung selbst nach.
+  registrationKind  InquiryKind?
+  /// NUR der Hash des Bestätigungslinks (Double-Opt-in). Gesetzt = „wartet auf Bestätigung"; die Bestätigung
+  /// leert ihn, damit der Link nur einmal gilt.
+  confirmTokenHash      String?   @unique
+  confirmTokenExpiresAt DateTime?
+  /// Wann der Kunde seine Adresse bestätigt hat; vor jeder Instanzanlage Pflicht.
+  confirmedAt           DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  instance         Instance?
+  instancePreviews InstancePreview[]
+  intakeAccesses   IntakeAccess[]
+
+  @@unique([companyId, appId])
+  @@index([phase])
+}
+
+model Instance {
+  id             String       @id @default(uuid())
+  // Höchstens EINE Instanz je Abo — als unique erzwungen; die Organisation und die App ergeben sich aus dem Abo.
+  subscriptionId String       @unique
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+
+  /// Je Subdomain höchstens EINE nicht gelöschte Instanz: der Index dafür (`Instance_subdomain_live_key`) ist ein
+  /// partieller Unique-Index (`WHERE "deletedAt" IS NULL`) und steht von Hand im Baseline-SQL, weil Prisma ihn nicht
+  /// ausdrücken kann. So blockiert eine gelöschte Instanz die Subdomain nicht dauerhaft.
+  subdomain             String
   /// Anbieter, bei dem die Instanz läuft (Name im `ProvisionerRegistry`).
   provider              String  @default("coolify")
   /// Kennung der Instanz beim Anbieter; `null`, solange dort nichts entstand.
@@ -552,6 +599,9 @@ model Instance {
   status             InstanceStatus @default(provisioning)
   createdAt          DateTime       @default(now())
   archivedAt         DateTime?      @db.Date
+  /// Tag der endgültigen Löschung (`PurgeService`). Gesetzt = „Gelöscht": die Zeile bleibt als Eckdatensatz (App,
+  /// Organisation, Subdomain, angelegt, archiviert, gelöscht), alle Geheimnisse und Anbieterverweise sind geleert.
+  deletedAt          DateTime?      @db.Date
   appVersion         String?
   /// ZEITPUNKT DES LETZTEN VERSUCHS, nicht der letzten erfolgreichen Abfrage.
   ///
@@ -595,6 +645,8 @@ model Instance {
   metrics  Metric[]
   backups  Backup[]
   restores InstanceRestore[]
+
+  @@index([subdomain])
 }
 
 /// EINE gelungene Sicherung einer Kundeninstanz — Zeitpunkt und Groesse.
@@ -619,14 +671,14 @@ model Backup {
   sizeBytes BigInt
   createdAt DateTime @default(now())
 
-  kind       BackupKind @default(instance)
+  kind          BackupKind @default(instance)
   /// Schluessel des Objekts im Sicherungsziel (nie ein Geheimnis).
-  objectKey  String?
-  sha256     String?
+  objectKey     String?
+  sha256        String?
   /// SHA-256 des verschluesselten Uploads-Archivs (null: Altbestand oder Sicherung ohne Uploads).
   uploadsSha256 String?
-  status     String     @default("ok")
-  verifiedAt DateTime?
+  status        String     @default("ok")
+  verifiedAt    DateTime?
 
   restores InstanceRestore[]
 
@@ -651,9 +703,9 @@ model Backup {
 /// zugleich die Schranke gegen den Doppelklick und gegen zwei gleichzeitige
 /// Anfragen.
 model InstancePreview {
-  id        String  @id @default(uuid())
-  companyId String
-  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  id             String       @id @default(uuid())
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
 
   subdomain  String
   createdAt  DateTime  @default(now())
@@ -662,7 +714,7 @@ model InstancePreview {
   validUntil DateTime
   usedAt     DateTime?
 
-  @@index([companyId, subdomain])
+  @@index([subscriptionId, subdomain])
 }
 
 /// Ergebnis eines taeglichen Abgleichs zwischen Anbieter und dem CRM-Register.
@@ -702,8 +754,10 @@ model Metric {
   /// an dieser Stelle waere eine Falschaussage und loeste die Aufgabe
   /// „seit 45 Tagen kein Eintrag" aus, obwohl niemand etwas darueber weiss.
   activePersons      Int?
-  circles            Int?
-  lastEntryAt        DateTime? @db.Date
+  /// App-spezifische Kennzahlen: Schluessel (aus `app.metrics` des Manifests) -> Zahl oder Text.
+  /// Nur deklarierte Schluessel mit passendem Typ werden uebernommen (siehe `acceptValues`);
+  /// Daten stehen als `YYYY-MM-DD`. Fehlgeschlagene Abfrage: `{}`.
+  values             Json      @default("{}")
   lastLoginAt        DateTime? @db.Date
   appVersion         String?
   fetchSuccessful    Boolean   @default(true)
@@ -758,6 +812,10 @@ model IntakeAccess {
   /// Erzeugen -- und steht nirgends in der Datenbank.
   tokenHash String @unique
 
+  /// Das Abo, für dessen Registrierung der Zugang ausgestellt wurde (öffentlicher Anfrageweg); sonst null.
+  subscriptionId String?
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
   createdAt DateTime @default(now())
 
   /// 14 Tage. Begruendung wie bei `EINLADUNG_GUELTIG_MS`: Der Link wird
@@ -781,6 +839,7 @@ model IntakeAccess {
   sendCount  Int       @default(0)
 
   @@index([companyId])
+  @@index([subscriptionId])
 }
 
 model Note {
@@ -1035,6 +1094,10 @@ model InvoiceLine {
   taxAmount    Decimal   @db.Decimal(10, 2)
   grossAmount  Decimal   @db.Decimal(10, 2)
 
+  /// Die App, deren Abo diese Position berechnet; `null` bei freien Positionen.
+  appId String?
+  app   App?    @relation(fields: [appId], references: [id], onDelete: Restrict)
+
   priceTierKey       String?
   priceTierLabel     String?
   /// Steuerkategorie nach UNTDID 5305 (S = Regelsatz).
@@ -1154,8 +1217,25 @@ model MailDelivery {
   /// Fruehester Zeitpunkt des naechsten Versuchs (Wiederholung mit Abstand).
   nextAttemptFrom DateTime?
 
+  /// Für welche App die Anfrage-Mail ging; zählt das Kontingent der öffentlichen Anfrage je App. Ohne Relation:
+  /// der Nachweis bleibt auch dann lesbar, wenn die App einmal nicht mehr geführt wird.
+  appId String?
+
+  /// BLIND-INDEX des Kontingent-Schlüssels der öffentlichen Anfrage (App, Betreff, normalisierte Adresse). Die
+  /// Datenbank zählt damit selbst; sonst müssten alle Zeilen des Zeitfensters entschlüsselt werden.
+  quotaKeyHash String?
+  /// Blind-Index aus App und E-Mail-Domain: begrenzt, wie viele Adressen EINER Domäne je App und Tag Mails
+  /// auslösen (Schutz vor einer Catch-all-Domain mit beliebig vielen Absendern).
+  quotaDomainHash String?
+
+  /// Schluessel einer Mail, die je Anlass genau einmal hinausgehen darf (z. B. Erinnerung zum Ende der Testphase:
+  /// Abo, Enddatum, Vorlauf). Die Datenbank erzwingt es; ein Fehlschlag gibt den Schluessel wieder frei.
+  dedupeKey String? @unique
+
   @@index([companyId])
   @@index([deliveryStatus])
+  @@index([quotaKeyHash, createdAt])
+  @@index([quotaDomainHash, createdAt])
   @@index([consentId])
   @@index([templateId])
   @@index([recipientAddress, createdAt])
@@ -1284,14 +1364,16 @@ model AuditLog {
 /// Welche Art von Anfrage über das Formular der Webseite kam.
 enum InquiryKind {
   demo
-  pilot
+  trial
+  /// Zahlende Buchung: nach Bestätigung und Erfassungsbogen entscheidet das Personal (Freigabe).
+  paid
 }
 
 /// Was auf eine Anfrage hin tatsächlich passierte.
 enum InquiryOutcome {
   /// Demo: Die Zugangsdaten gingen hinaus.
   credentials_sent
-  /// Pilot: Die Eingangsbestätigung ging hinaus.
+  /// Testphase: Die Eingangsbestätigung ging hinaus.
   confirmation_sent
   /// Dieselbe Art war für diese Organisation schon erfüllt – nichts erneut.
   already_triggered
@@ -1309,7 +1391,7 @@ enum InquiryOutcome {
 /// wirklich etwas hinausging, ließ sich nicht abfragen – und genau daran hängt
 /// die Regel „je Art genau einmal pro Organisation". Vorher verschickte eine
 /// Demo-Anfrage zu einer schon bekannten Adresse GAR NICHTS, auch wenn die
-/// erste Anfrage eine Pilot-Anfrage gewesen war.
+/// erste Anfrage eine Testphase-Anfrage gewesen war.
 ///
 /// `onDelete: Cascade`, anders als Notiz und Versand: Die Zeile enthält weder
 /// eine Person noch einen Nachweis, nur Art, Zeitpunkt und Ergebnis. Ohne die
@@ -1363,20 +1445,54 @@ model Installation {
 /// false`, nie gelöscht. `demoEnabled` und `trialDays` kommen nur beim ersten
 /// Anlegen aus dem Manifest, danach gehören sie der Verwaltung.
 model App {
-  id            String      @id @default(uuid())
-  slug          String      @unique
+  id            String         @id @default(uuid())
+  slug          String         @unique
   name          String
   /// Dateitext des App-Manifests beim letzten Start.
   manifestText  String
   /// SHA-256 des Manifesttextes (Hex); zeigt, ob sich das Manifest geändert hat.
   manifestHash  String
-  active        Boolean     @default(true)
+  active        Boolean        @default(true)
   demoEnabled   Boolean
   trialDays     Int
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
+  /// SHA-256 (Hex) des Anfrage-Schlüssels dieser App für den öffentlichen Anfrageweg; null = Weg nicht eingerichtet.
+  /// Der Klartext steht nirgends (nicht im Manifest, nicht hier); er erscheint einmal bei Erzeugung/Rotation.
+  inquiryKeyHash      String?
+  inquiryKeyRotatedAt DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
   priceList     PriceList?
   priceTiers    PriceTier[]
+  subscriptions Subscription[]
+  invoiceLines  InvoiceLine[]
+  mailTemplates AppMailTemplate[]
+}
+
+/// Kundenmail-Arten, deren Text je App angepasst werden kann (`MailTemplate` ist dagegen die Rundmail-Vorlage).
+enum AppMailKind {
+  confirmation
+  demo
+  intake
+  setup
+  trial_reminder
+  paused
+  rejection
+  trial_extended
+}
+
+/// Angepasster Text einer Kundenmail je App. Ohne Zeile gilt der eingebaute Standardtext; Zurücksetzen löscht nur diese
+/// Zeile (kein Beleg). Platzhalter und Pflichtangaben je Art stehen in `mail/app-mail-templates.ts`.
+model AppMailTemplate {
+  id        String      @id @default(uuid())
+  appId     String
+  app       App         @relation(fields: [appId], references: [id])
+  kind      AppMailKind
+  subject   String
+  text      String
+  updatedAt DateTime    @updatedAt
+  updatedBy String?
+
+  @@unique([appId, kind])
 }
 
 /// Preisliste einer App (Kopf: Steuer, Zahlungsziel, Durchschnittstage).
@@ -1477,24 +1593,23 @@ model IssuerProfile {
 /// verpackt. Umpacken aendert nur diese Zeilen, nie den DEK (festgeschriebene
 /// Rechnungen koennten nicht neu verschluesselt werden).
 model Vault {
-  id        String   @id @default(uuid())
-  kind      String
-  label     String
-  userId    String?
-  kdf       String   @default("argon2id")
+  id             String   @id @default(uuid())
+  kind           String
+  label          String
+  userId         String?
+  kdf            String   @default("argon2id")
   /// argon2id-Parameter, mit denen DIESER Eintrag erzeugt wurde.
   kdfMemoryKib   Int
   kdfTimeCost    Int
   kdfParallelism Int
-  salt       Bytes
-  iv         Bytes
-  tag        Bytes
-  wrappedDek Bytes
-  createdAt  DateTime @default(now())
+  salt           Bytes
+  iv             Bytes
+  tag            Bytes
+  wrappedDek     Bytes
+  createdAt      DateTime @default(now())
 
   @@index([kind])
 }
-
 
 /// Eine über das Portal angemeldete Sitzung der Verwaltung (Modus `portal`).
 ///
@@ -1525,10 +1640,10 @@ model SsoSession {
 /// die Zeile atomar. Ein zweiter Callback mit demselben Cookie scheitert damit,
 /// auch wenn der Code zufällig noch gültig wäre.
 model SsoAttempt {
-  id            String    @id @default(uuid())
+  id         String    @id @default(uuid())
   /// SHA-256 des `state`; der Klartext steht nur im Cookie und in der Adresse.
-  stateHash     String    @unique
+  stateHash  String    @unique
   /// Beginn des Durchlaufs. Step-up gilt nur, wenn `auth_time` nicht davor liegt.
-  startedAt     DateTime  @default(now())
-  consumedAt    DateTime?
+  startedAt  DateTime  @default(now())
+  consumedAt DateTime?
 }

@@ -26,6 +26,10 @@
  *    `a.b@` und `ab@` dasselbe Postfach.
  */
 
+import { domainToASCII } from 'node:url';
+import { getDomain } from 'tldts';
+import { blindIndex } from '../crypto/field-crypto';
+
 /** Anbieter, bei denen Punkte im lokalen Teil bedeutungslos sind. */
 export const POINTS_IRRELEVANT = new Set(['gmail.com']);
 
@@ -82,6 +86,34 @@ export function quotaParts(raw: string): QuotaParts | null {
   );
 
   return { local, domain, domainsSpellings: spellings, pointsIrrelevant };
+}
+
+/**
+ * Die Domäne, auf der das Domänenkontingent zählt: Punycode (`domainToASCII`), klein, ohne Schlusspunkt, gekürzt
+ * auf die registrierbare Domain nach der Public-Suffix-Liste (`tldts`, nur der ICANN-Teil — private Suffixe wie
+ * `github.io` gelten nicht als Endung). Sonst umginge man die Grenze mit Subdomains (`a.x.de`, `b.x.de`) oder
+ * Schreibvarianten (`X.DE.`, `bücher.de` und `xn--…`), und unter `co.at` oder `com.mx` teilten sich alle
+ * Organisationen ein Limit. Kennt `tldts` die Eingabe nicht, gilt der volle Hostname.
+ */
+export function registrableDomain(raw: string): string {
+  const ascii = (domainToASCII(raw.trim().toLowerCase()) || raw.trim().toLowerCase()).replace(/\.$/, '');
+  return getDomain(ascii, { allowPrivateDomains: false }) ?? ascii;
+}
+
+/** Anbieter mit sehr vielen unabhängigen Postfächern: für sie gilt nur das Kontingent je Adresse. */
+const SHARED_MAIL_DOMAINS = new Set([
+  'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'web.de', 'gmx.de', 'gmx.net',
+  't-online.de', 'icloud.com', 'yahoo.com', 'yahoo.de', 'posteo.de', 'mailbox.org', 'proton.me', 'protonmail.com',
+]);
+
+/**
+ * Der Schlüssel des Domänenkontingents je App (Blind-Index über App und registrierbare Domain); `null` für große
+ * Anbieter, für die nur das Kontingent je Adresse gilt. Eine Stelle für Zählen (`PublicService`) und Markieren
+ * (`RegistrationService.confirm`), damit beide dieselbe Domäne meinen.
+ */
+export function domainQuotaKey(appId: string, domain: string): string | null {
+  const registrable = registrableDomain(domain);
+  return SHARED_MAIL_DOMAINS.has(registrable) ? null : blindIndex(`${appId}|${registrable}`, 'MailDelivery.quotaDomain');
 }
 
 export function quotaKey(raw: string): string {

@@ -178,7 +178,7 @@ export function Menu({
   }
 
   const itemClass = (tone: MenuItem['tone']) =>
-    `flex min-h-11 w-full flex-col items-start justify-center gap-0.5 px-3 py-2 text-left sm:min-h-0 sm:justify-start text-sm outline-none hover:bg-flaeche-3 focus-visible:bg-flaeche-3 ${
+    `flex min-h-11 w-full flex-col items-start justify-center gap-0.5 px-3 py-2 text-left lg:min-h-0 lg:justify-start text-sm outline-none hover:bg-flaeche-3 focus-visible:bg-flaeche-3 ${
       tone === 'danger' ? 'text-gefahr' : 'text-text'
     }`;
 
@@ -197,7 +197,7 @@ export function Menu({
           setOpen((v) => !v);
         }}
         onKeyDown={onTriggerKeyDown}
-        className={`inline-flex min-h-11 items-center sm:min-h-10 justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors duration-150 ${TRIGGER_STYLES[variant]}`}
+        className={`inline-flex min-h-11 items-center lg:min-h-10 justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors duration-150 ${TRIGGER_STYLES[variant]}`}
       >
         {icon}
         {label}

@@ -70,12 +70,12 @@ export const auditRetention: TaskSource = {
           title: `${count} Audit-Einträge sind älter als drei Jahre`,
           reason:
             `Die Aufbewahrungsfrist beträgt ${AUDIT_RETENTION_MONTHS} ` +
-            'Monate. Automatisch wird davon nichts gelöscht (R4) — der ' +
-            'Handgriff läuft im Container und ist zu verantworten: ' +
-            'docker compose exec control-db psql -U <DB-Benutzer> ' +
-            '-d <DB-Name> -c \'DELETE FROM "AuditLog" WHERE ' +
-            `"zeitpunkt" < now() - interval '${AUDIT_RETENTION_MONTHS} ` +
-            "months'\". Vorher ein Backup ziehen.",
+            'Monate. Automatisch wird davon nichts gelöscht (R4), und das ' +
+            'Audit-Log ist per Datenbank-Trigger append-only: Ein gewöhnliches ' +
+            'DELETE scheitert. Aufbewahrungsfrist prüfen; eine Löschung nur ' +
+            'bewusst und durch den Datenbank-Administrator nach ' +
+            'docs/operations/gobd.md (Abschnitt 4, Trigger und Ausnahmen), ' +
+            'vorher ein Backup ziehen.',
           action: {
             kind: 'retention_check',
             label: 'Aufbewahrung prüfen',

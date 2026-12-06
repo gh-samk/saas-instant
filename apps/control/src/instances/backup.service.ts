@@ -86,8 +86,8 @@ export class BackupService {
       return { ok: true };
     }
 
-    const instance = await this.prisma.instance.findUnique({
-      where: { subdomain: dto.subdomain ?? '' },
+    const instance = await this.prisma.instance.findFirst({
+      where: { subdomain: dto.subdomain ?? '', deletedAt: null },
       select: { id: true },
     });
     if (instance === null) {
