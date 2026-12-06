@@ -267,7 +267,7 @@ export class IssuerConfigService {
   read(): Issuer {
     const preset = ISSUER_PRESETS;
     const m = this.manifest
-      ? issuerFromManifest(this.manifest.billing.issuer)
+      ? issuerFromManifest(this.manifest.admin.billing.issuer)
       : {};
     // Vorgaben, die das Manifest überlagert: Umgebung > Manifest > neutral.
     const v: Issuer = {
@@ -415,6 +415,6 @@ export class IssuerConfigService {
    * Vorgabe 8). Die Dauer klärt der Betreiber mit der Steuerberatung.
    */
   retentionYears(): number {
-    return this.manifest?.billing.retentionYears ?? DEFAULT_RETENTION_YEARS;
+    return this.manifest?.admin.billing.retentionYears ?? DEFAULT_RETENTION_YEARS;
   }
 }

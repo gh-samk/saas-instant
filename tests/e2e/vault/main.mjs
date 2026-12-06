@@ -45,10 +45,8 @@ const SUITE_LABELS = ['--label', 'e2e=true', '--label', `e2e.suite=${SUITE}`];
 const GMBH = FORMS.find((f) => f.key === 'gmbh');
 const PREFIX = 'enc:v1:';
 
-const MANIFEST = `product:
-  name: Demo Software
-  slug: demo-software
-mail:
+// Verwaltungs-Manifest (Mail, Aufbewahrung) und App-Manifest (Name, Slug).
+const ADMIN_MANIFEST = `mail:
   senderName: Demo Software
   senderAddress: noreply@example.com
   domain: example.com
@@ -60,6 +58,15 @@ mail:
 billing:
   retentionYears: 8
 `;
+const APP_MANIFEST = `product:
+  name: Demo Software
+  slug: demo-software
+`;
+function writeManifests(out) {
+  mkdirSync(join(out, 'manifests', 'apps'), { recursive: true });
+  writeFileSync(join(out, 'manifests', 'admin.yaml'), ADMIN_MANIFEST);
+  writeFileSync(join(out, 'manifests', 'apps', 'demo-software.yaml'), APP_MANIFEST);
+}
 
 // ---- Zustand ----------------------------------------------------------------------------------
 let ctl; let db; let mp;
@@ -238,11 +245,11 @@ try {
 
   // ======================================================================= (1) Start und Einrichtung
   await s.step('(1a) frische Datenbank: Control startet, Tresor "uninitialized" (health, vault/status)', async () => {
-    writeFileSync(join(OUT, 'manifest.e2e.yaml'), MANIFEST);
+    writeManifests(OUT);
     ctl = await startControl({
       port: PORT_CONTROL, dbName: DB, suite: SUITE, vault: false,
       env: {
-        MANIFEST_PATH: join(OUT, 'manifest.e2e.yaml'),
+        MANIFEST_DIR: join(OUT, 'manifests'),
         RECHNUNGSDIENST_URL: `http://127.0.0.1:${PORT_RENDERER}`,
         SMTP_HOST: '127.0.0.1', SMTP_PORT: String(PORT_SMTP), SMTP_TLS_ERZWINGEN: '0',
         SMTP_FROM: 'Demo Software <noreply@example.com>',

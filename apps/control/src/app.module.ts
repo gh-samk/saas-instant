@@ -41,6 +41,7 @@ import { SettingsModule } from './settings/settings.module';
 import { IssuerProfileModule } from './settings/issuer-profile.module';
 import { BackupSettingsModule } from './backup-settings/backup-settings.module';
 import { ManifestModule } from './manifest/manifest.module';
+import { AppsModule } from './apps/apps.module';
 import { InstallationModule } from './installation/installation.module';
 import { VaultModule } from './vault/vault.module';
 import { VaultLockGuard } from './vault/vault-lock.guard';
@@ -48,12 +49,14 @@ import { VaultLockGuard } from './vault/vault-lock.guard';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
-    // Produkt-Manifest (global): Name, Mail, Abrechnung, Provisionierung, UI;
+    // Manifeste (global): Verwaltungs-Manifest und je App ein App-Manifest;
     // liefert außerdem GET /api/public-config.
     ManifestModule,
     // Firmenprofil (global): Rechnungsaussteller, Logo, Akzentfarbe.
     IssuerProfileModule,
-    // Bindung an genau eine Software (Slug in der DB, Abweichung = Startabbruch).
+    // Die Apps (Tabelle `App`, gespiegelt aus den App-Manifesten).
+    AppsModule,
+    // Identität der Verwaltung (kein Slug, keine Bindung an eine App).
     InstallationModule,
     // Globales Basis-Rate-Limit. Die Anmelderouten haben zusätzlich ein
     // strengeres Limit von 5 Versuchen je Minute (@Throttle an der Route).

@@ -4,7 +4,7 @@
 // Aufruf: tests/e2e/run.sh backup   (Artefakte/Logs: ${E2E_OUT}/backup/)
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -180,8 +180,9 @@ try {
       port: MOCK_PORT,
       seed: [{ uuid: 'mock-demo1-uuid', name: 'instance-demo1', status: 'running', domains: ['demo1.e2e.example.com'] }],
     });
-    const manifestPath = join(OUT, 'manifest.yaml');
-    writeFileSync(manifestPath, [
+    const manifestDir = join(OUT, 'manifests');
+    mkdirSync(join(manifestDir, 'apps'), { recursive: true });
+    writeFileSync(join(manifestDir, 'admin.yaml'), [
       'billing:',
       '  issuer:',
       '    legalForm: sole_proprietor',
@@ -199,6 +200,12 @@ try {
       '    bic: COBADEFFXXX',
       '    bankName: Testbank',
       '    bankDetails: Testbank IBAN DE89 3704 0044 0532 0130 00 BIC COBADEFFXXX',
+      '',
+    ].join('\n'));
+    writeFileSync(join(manifestDir, 'apps', 'e2e-app.yaml'), [
+      'product:',
+      '  name: E2E App',
+      '  slug: e2e-app',
       'provisioning:',
       '  instanceDomainBase: e2e.example.com',
       '  subdomainPattern: "{slug}.{base}"',
@@ -219,7 +226,7 @@ try {
       dbName: DB_NAME,
       suite: 'backup',
       env: {
-        MANIFEST_PATH: manifestPath,
+        MANIFEST_DIR: manifestDir,
         BACKUP_AGENT_URL: `http://127.0.0.1:${AGENT_PORT}`,
         BACKUP_AGENT_SECRET: SECRETS.agentSecret,
         BACKUP_REPORT_KEY: SECRETS.reportKey,

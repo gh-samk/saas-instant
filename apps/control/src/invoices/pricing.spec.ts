@@ -1,19 +1,14 @@
-import { ConfigService } from '@nestjs/config';
 import {
-  PRICE_TABLE_VARIABLE,
   PRICE_PRESETS,
   PricingConfigService,
   issues,
 } from './pricing.config';
 import { averageActivePersons, tierFor } from './pricing.tier';
-import { PriceConfigurationInvalidError } from './invoice.errors';
+import { PriceConfigurationInvalidError, PriceListMissingError } from './invoice.errors';
 import type { PriceTable } from './pricing.types';
 
-function configWith(value?: string): PricingConfigService {
-  const config = {
-    get: (name: string) => (name === PRICE_TABLE_VARIABLE ? value : undefined),
-  } as unknown as ConfigService;
-  return new PricingConfigService(config);
+function configWith(): PricingConfigService {
+  return new PricingConfigService();
 }
 
 function tableWith(change: Partial<PriceTable>): PriceTable {
@@ -126,76 +121,23 @@ describe('beanstandungen', () => {
 });
 
 describe('PricingConfigService', () => {
-  it('nimmt ohne Umgebungsvariable die Vorgaben', () => {
-    expect(configWith(undefined).read()).toBe(PRICE_PRESETS);
-  });
-
-  it('übernimmt eine gültige Tafel aus der Umgebung', () => {
-    const own = configWith(
-      JSON.stringify({
-        tiers: [
-          {
-            key: 'pauschal',
-            label: 'Pauschal',
-            maxPersons: null,
-            monthlyCent: 1000,
-            halfYearlyCent: 5_500,
-            yearlyCent: 11_000,
-            setupCent: 0,
-          },
-        ],
-      }),
-    ).read();
-    expect(own.tiers).toHaveLength(1);
-    // Nicht genannte Felder behalten die Vorgabe.
-    expect(own.taxRate).toBe(19);
-    expect(own.averageDays).toBe(90);
-  });
-
-  /**
-   * EINE KAPUTTE PREISTAFEL DARF NICHT STILL AUF DIE VORGABEN ZURÜCKFALLEN.
-   *
-   * Das ist der Unterschied zum `CoolifyConfigService`, der bei fehlendem
-   * Token warnt und weiterläuft: Dort ist die Folge eine sichtbar
-   * unbenutzbare Instanzverwaltung. Hier wäre die Folge eine Rechnung mit
-   * einem anderen Betrag als vereinbart — und die fällt erst auf, wenn die
-   * Kundin anruft.
-   */
-  it('wirft bei fehlerhaftem JSON statt still zurückzufallen', () => {
-    expect(() => configWith('{kein json').read()).toThrow(
-      PriceConfigurationInvalidError,
-    );
-  });
-
-  it('wirft bei einer inhaltlich unbrauchbaren Tafel', () => {
-    const broken = JSON.stringify({
-      tiers: [
-        {
-          key: 'a',
-          label: 'A',
-          maxPersons: 10,
-          monthlyCent: 100,
-          yearlyCent: 1100,
-          setupCent: 0,
-        },
-      ],
-    });
-    // Keine nach oben offene Stufe: 11 Personen hätten keine Zuordnung.
-    expect(() => configWith(broken).read()).toThrow(
-      PriceConfigurationInvalidError,
-    );
-  });
-
-  it('bricht beim Start ab, wenn die Tafel unbrauchbar ist', () => {
-    expect(() => configWith('[]').onModuleInit()).toThrow(
-      PriceConfigurationInvalidError,
-    );
+  it('nimmt ohne Manifest die Vorgaben', () => {
+    expect(configWith().read()).toBe(PRICE_PRESETS);
   });
 
   it('findet eine Stufe über ihren Schlüssel', () => {
-    expect(configWith(undefined).tier('stufe2')?.monthlyCent).toBe(2_000);
-    expect(configWith(undefined).tier('gibtsnicht')).toBeNull();
-    expect(configWith(undefined).tier(null)).toBeNull();
+    expect(configWith().tier('stufe2')?.monthlyCent).toBe(2_000);
+    expect(configWith().tier('gibtsnicht')).toBeNull();
+    expect(configWith().tier(null)).toBeNull();
+  });
+
+  it('liest keine Umgebungsvariable: Preise kommen aus dem App-Manifest', () => {
+    process.env['CONTROL_PRICE_TABLE'] = JSON.stringify({ tiers: [] });
+    try {
+      expect(configWith().read()).toBe(PRICE_PRESETS);
+    } finally {
+      delete process.env['CONTROL_PRICE_TABLE'];
+    }
   });
 });
 
@@ -275,7 +217,7 @@ describe('PricingConfigService mit Datenbank (Vorrang, ohne echte DB)', () => {
     const prisma = {
       priceList: {
         findUnique: async () => ({
-          id: 'singleton',
+          appId: 'app-1',
           taxRatePercent: 7,
           paymentTermDays: 30,
           averageDays: 45,
@@ -285,27 +227,23 @@ describe('PricingConfigService mit Datenbank (Vorrang, ohne echte DB)', () => {
       },
       priceTier: { findMany: async () => rows },
     };
-    const service = new PricingConfigService(
-      { get: () => JSON.stringify(PRICE_PRESETS) } as never,
-      undefined,
-      prisma as never,
-    );
-    await service.reload();
+    const service = new PricingConfigService(undefined, prisma as never);
+    await service.reload('app-1');
 
-    const table = service.read();
+    const table = service.read('app-1');
     expect(table.tiers.map((s) => s.key)).toEqual(['x', 'y']);
     expect(table.taxRate).toBe(7);
     expect(table.paymentDueDays).toBe(30);
     expect(table.averageDays).toBe(45);
-    expect(service.isActive('alt')).toBe(false);
-    expect(service.tier('alt')?.label).toBe('Alt');
+    expect(service.isActive('alt', 'app-1')).toBe(false);
+    expect(service.tier('alt', 'app-1')?.label).toBe('Alt');
   });
 
   it('weigert sich, eine unstimmige DB-Tafel zu übernehmen', async () => {
     const prisma = {
       priceList: {
         findUnique: async () => ({
-          id: 'singleton', taxRatePercent: 19, paymentTermDays: 14, averageDays: 90,
+          appId: 'app-1', taxRatePercent: 19, paymentTermDays: 14, averageDays: 90,
           currency: 'EUR', updatedAt: new Date(),
         }),
       },
@@ -315,7 +253,24 @@ describe('PricingConfigService mit Datenbank (Vorrang, ohne echte DB)', () => {
         ],
       },
     };
-    const service = new PricingConfigService({ get: () => undefined } as never, undefined, prisma as never);
-    await expect(service.reload()).rejects.toBeInstanceOf(PriceConfigurationInvalidError);
+    const service = new PricingConfigService(undefined, prisma as never);
+    await expect(service.reload('app-1')).rejects.toBeInstanceOf(PriceConfigurationInvalidError);
+  });
+});
+
+describe('PricingConfigService mit Datenbank: kein stiller Rückfall auf Vorgaben', () => {
+  const prisma = { priceList: {}, priceTier: {} } as never;
+
+  it('wirft bei einer unbekannten oder inaktiven App-Id', () => {
+    const service = new PricingConfigService(undefined, prisma);
+    expect(() => service.read('unbekannt')).toThrow(PriceListMissingError);
+    expect(() => service.tier('stufe1', 'unbekannt')).toThrow(PriceListMissingError);
+    expect(() => service.isActive('stufe1', 'unbekannt')).toThrow(PriceListMissingError);
+  });
+
+  it('wirft ohne aktive App, statt mit Vorgabepreisen zu rechnen', () => {
+    const service = new PricingConfigService(undefined, prisma);
+    expect(() => service.read()).toThrow(PriceListMissingError);
+    expect(() => service.read()).toThrow(/keine aktive App/);
   });
 });

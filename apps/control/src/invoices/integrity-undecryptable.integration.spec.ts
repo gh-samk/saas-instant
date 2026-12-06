@@ -75,7 +75,7 @@ const issuer = new IssuerConfigService(env(ISSUER_ENV));
 const invoices = new InvoiceService(
   prisma,
   audit,
-  new PricingConfigService(env({})),
+  new PricingConfigService(),
   issuer,
   env(ISSUER_ENV),
 );

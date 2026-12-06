@@ -1,17 +1,17 @@
 import 'reflect-metadata';
 import { join } from 'node:path';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
-import type { ConfigService } from '@nestjs/config';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import { WITHOUT_SECOND_FACTOR } from '../common/decorators/without-second-factor.decorator';
 import { SecondFactorGuard } from '../common/guards/second-factor.guard';
 import { RoleGuard } from '../common/guards/role.guard';
 import { SessionGuard } from '../common/guards/session.guard';
-import { loadManifest } from '../manifest/manifest.loader';
+import { AppsService } from '../apps/apps.service';
 import type { ManifestService } from '../manifest/manifest.service';
 import { PRICE_PRESETS, PricingConfigService } from '../invoices/pricing.config';
 import { tierFor } from '../invoices/pricing.tier';
-import { prisma, disconnect } from '../test-support/company-provisioning';
+import { prisma, disconnect, ensureApp } from '../test-support/company-provisioning';
+import { appManifestText, manifestDir, manifestServiceFor } from '../test-support/manifest-dir';
 import { truncateAuditLog } from '../test-support/gobd-cleanup';
 import type { PricesUpdateDto } from './dto/prices.dto';
 import { PriceSettingsService, PricesInvalidError } from './price-settings.service';
@@ -24,25 +24,28 @@ import { PricesController } from './prices.controller';
 
 jest.setTimeout(60_000);
 
-const EXAMPLE = join(
-  __dirname,
-  '..', '..', '..', '..',
-  'saas-instant.manifest.example.yaml',
-);
-const emptyEnvironment = { get: () => undefined } as unknown as ConfigService;
+const EXAMPLE = join(__dirname, '..', '..', '..', '..', 'manifest.example');
 const Source = { ip: '203.0.113.7', userAgent: 'Jest-Integration' };
 const Identifier = `preise-test-${Date.now()}`;
 let Actor = { id: '', username: Identifier };
 
 function manifestService(): ManifestService {
-  return {
-    billing: loadManifest(EXAMPLE).manifest.billing,
-  } as unknown as ManifestService;
+  return manifestServiceFor(EXAMPLE);
+}
+
+function exampleBilling() {
+  return manifestService().apps[0]!.billing;
+}
+
+function build(manifest: ManifestService) {
+  const config = new PricingConfigService(manifest, prisma, new AppsService(prisma, manifest));
+  return { config, service: new PriceSettingsService(prisma, new AuditService(prisma), config) };
 }
 
 async function clear(): Promise<void> {
   await prisma.priceTier.deleteMany();
   await prisma.priceList.deleteMany();
+  await prisma.app.deleteMany();
   await truncateAuditLog(prisma);
 }
 
@@ -72,8 +75,7 @@ describe('Preise als Admin (Integration)', () => {
 
   beforeEach(async () => {
     await clear();
-    config = new PricingConfigService(emptyEnvironment, manifestService(), prisma);
-    service = new PriceSettingsService(prisma, new AuditService(prisma), config);
+    ({ config, service } = build(manifestService()));
   });
 
   afterAll(async () => {
@@ -84,7 +86,7 @@ describe('Preise als Admin (Integration)', () => {
 
   it('befüllt eine leere Datenbank einmalig aus dem Manifest', async () => {
     await config.onModuleInit();
-    const billing = manifestService().billing;
+    const billing = exampleBilling();
 
     const rows = await prisma.priceTier.findMany({ orderBy: { sortOrder: 'asc' } });
     expect(rows.map((r) => r.key)).toEqual(billing.tiers.map((t) => t.key));
@@ -97,8 +99,22 @@ describe('Preise als Admin (Integration)', () => {
     expect(await prisma.priceList.count()).toBe(1);
   });
 
+  it('nimmt als Standard-App die erste nach product.slug (crm vor crm-pro, obwohl crm-pro.yaml zuerst sortiert)', async () => {
+    const tiers = (price: number) => `billing:\n  taxRatePercent: ${price}\n  tiers:\n    - key: a\n      label: A\n      priceCents: 1000\n`;
+    const dir = manifestDir({
+      'apps/crm-pro.yaml': appManifestText('crm-pro', tiers(7)),
+      'apps/crm.yaml': appManifestText('crm', tiers(19)),
+    });
+    const manifest = manifestServiceFor(dir);
+    const { config: own } = build(manifest);
+    await own.onModuleInit();
+    expect(manifest.defaultApp?.product.slug).toBe('crm');
+    expect(own.read().taxRate).toBe(19);
+  });
+
   it('fällt ohne Manifest auf die Vorgaben zurück und seedet damit', async () => {
-    const bare = new PricingConfigService(emptyEnvironment, undefined, prisma);
+    await ensureApp('ohne-manifest');
+    const bare = new PricingConfigService(undefined, prisma);
     await bare.onModuleInit();
     expect(bare.read().tiers.map((t) => t.key)).toEqual(
       PRICE_PRESETS.tiers.map((t) => t.key),
@@ -110,7 +126,7 @@ describe('Preise als Admin (Integration)', () => {
     await service.update(update(), Actor, Source);
 
     // „Neustart" mit anderem Manifest: die DB gilt weiter.
-    const restarted = new PricingConfigService(emptyEnvironment, manifestService(), prisma);
+    const restarted = build(manifestService()).config;
     await restarted.onModuleInit();
     expect(restarted.read().tiers.map((t) => t.key)).toEqual(['klein', 'gross']);
     expect(restarted.read().paymentDueDays).toBe(21);
@@ -134,7 +150,7 @@ describe('Preise als Admin (Integration)', () => {
     expect(e).toMatchObject({ objectType: 'PriceList', ip: Source.ip, userId: Actor.id });
     const before = e.beforeValue as { tiers: { key: string }[]; paymentTermDays: number };
     const after = e.afterValue as { tiers: { key: string }[]; paymentTermDays: number };
-    expect(before.tiers.length).toBe(manifestService().billing.tiers.length);
+    expect(before.tiers.length).toBe(exampleBilling().tiers.length);
     expect(after.tiers.map((s) => s.key)).toEqual(['klein', 'gross', ...before.tiers.map((s) => s.key).filter((k) => k !== 'klein' && k !== 'gross')]);
     expect(after.paymentTermDays).toBe(21);
     // Keine Zugangsdaten im Nachweis.
@@ -192,13 +208,75 @@ describe('Preise als Admin (Integration)', () => {
     ).toBe(0);
   });
 
-  it('GET liefert auch ohne Start-Seed die Liste (einmalig befüllt)', async () => {
+  it('führt je App eine eigene Preisliste: derselbe Schlüssel in zwei Apps ist erlaubt', async () => {
+    const tiers = (price: number) =>
+      `billing:\n  taxRatePercent: 7\n  tiers:\n    - key: basic\n      label: Basic\n      priceCents: ${price}\n`;
+    const two = build(
+      manifestServiceFor(
+        manifestDir({
+          'apps/alpha.yaml': appManifestText('alpha', tiers(1000)),
+          'apps/beta.yaml': appManifestText('beta', tiers(2000)),
+        }),
+      ),
+    );
+    await two.config.onModuleInit();
+
+    const apps = await prisma.app.findMany({ orderBy: { slug: 'asc' } });
+    expect(apps.map((a) => a.slug)).toEqual(['alpha', 'beta']);
+    expect(await prisma.priceTier.count({ where: { key: 'basic' } })).toBe(2);
+    expect(await prisma.priceList.count()).toBe(2);
+    expect(two.config.read(apps[0]!.id).tiers[0]!.monthlyCent).toBe(1000);
+    expect(two.config.read(apps[1]!.id).tiers[0]!.monthlyCent).toBe(2000);
+    expect(two.config.read(apps[1]!.id).taxRate).toBe(7);
+    // Ohne App-Angabe gilt die Standard-App (erste nach Slug).
+    expect(two.config.read().tiers[0]!.monthlyCent).toBe(1000);
+
+    // Der Schlüssel ist je App eindeutig, nicht übergreifend.
+    await expect(
+      prisma.priceTier.create({
+        data: { appId: apps[0]!.id, key: 'basic', label: 'doppelt', monthlyCent: 1, halfYearlyCent: 1, yearlyCent: 1, setupCent: 0, sortOrder: 5 },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('speichert nur die Preisliste der Standard-App; die andere bleibt unverändert', async () => {
+    const tiers = (price: number) =>
+      `billing:\n  tiers:\n    - key: basic\n      label: Basic\n      priceCents: ${price}\n`;
+    const two = build(
+      manifestServiceFor(
+        manifestDir({
+          'apps/alpha.yaml': appManifestText('alpha', tiers(1000)),
+          'apps/beta.yaml': appManifestText('beta', tiers(2000)),
+        }),
+      ),
+    );
+    await two.config.onModuleInit();
+    const beta = await prisma.app.findUniqueOrThrow({ where: { slug: 'beta' } });
+
+    await two.service.update(update(), Actor, Source);
+
+    expect(two.config.read(beta.id).tiers.map((t) => t.key)).toEqual(['basic']);
+    expect(two.config.read(beta.id).tiers[0]!.monthlyCent).toBe(2000);
+    expect(two.config.read().tiers.map((t) => t.key)).toEqual(['klein', 'gross']);
+  });
+
+  it('ohne App meldet GET einen fachlichen Fehler statt zu raten', async () => {
+    const none = build(manifestServiceFor('/nicht/da'));
+    await none.config.onModuleInit();
+    await expect(none.service.get()).rejects.toMatchObject({ errorCode: 'no_app' });
+  });
+
+  it('GET befüllt eine fehlende Preisliste einmalig nach', async () => {
+    await config.onModuleInit();
+    await prisma.priceTier.deleteMany();
+    await prisma.priceList.deleteMany();
     const list = await service.get();
     expect(list.tiers.length).toBeGreaterThan(0);
     expect(list.tiers.every((s) => s.archived === false)).toBe(true);
   });
 
   it('Controller: speichern über die Route; Schreiben hängt am zweiten Faktor, Lesen nicht', async () => {
+    await config.onModuleInit();
     const controller = new PricesController(service);
     await controller.get();
     const result = await controller.update(

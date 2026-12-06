@@ -157,7 +157,7 @@ export class InstanceContractService {
    */
   ownApplications(): readonly string[] {
     const raw = this.config.get<string>('CONTROL_COOLIFY_OWN_APPLICATIONS');
-    if (raw === undefined) return this.manifest?.ownApplications ?? [];
+    if (raw === undefined) return this.manifestService?.admin.provisioning.ownApplications ?? [];
     return raw
       .split(',')
       .map((name) => name.trim())

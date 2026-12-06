@@ -1,0 +1,66 @@
+# App-Manifest (Beispiel, fiktive App). Liegt als apps/<slug>.yaml im Verzeichnis
+# MANIFEST_DIR; der Dateiname muss zu product.slug passen. Je App eine Datei.
+
+# Pflicht: Name (Anzeige in Mails, Rechnungen, Oberfläche) und Slug (a-z, 0-9, Bindestrich).
+product:
+  name: Beispiel-App
+  slug: beispiel-app
+
+mail:
+  senderName: Beispiel-App            # optional; Vorgabe: product.name
+
+# Startwerte für den Ablauf. demo.enabled und trial.days gelten NUR beim ersten Anlegen
+# der App in der Datenbank; danach gehören sie der Verwaltung (wie die Preise).
+app:
+  demo:
+    enabled: false                    # Vorgabe: false
+  trial:
+    days: 14                          # Vorgabe: 14
+  # Optional, wird bisher nur geprüft: Kennzahlen, die die App liefert.
+  # type: number | percent | text
+  metrics:
+    - key: active_users
+      title: Aktive Personen
+      type: number
+
+billing:
+  # Optional: taxRatePercent (19), paymentTermDays (14), averageDays (90)
+  # Die Preise gelten NUR beim ersten Start dieser App; danach pflegt die Verwaltung sie in der Oberfläche.
+  tiers:
+    # maxPersons = obere Schwelle aktiver Personen; die letzte Stufe lässt sie weg (offen).
+    # Optional je Stufe: monthlyCents, halfYearlyCents, yearlyCents, setupCents
+    # (Vorgaben: Monat = priceCents, Halbjahr = 5,5 Monate, Jahr = 11 Monate, Einrichtung 0).
+    # Der Schlüssel muss nur innerhalb dieser App eindeutig sein.
+    - key: basic
+      label: Basic
+      priceCents: 1900
+      maxPersons: 10
+    - key: pro
+      label: Pro
+      priceCents: 4900
+
+provisioning:
+  instanceDomainBase: example.com
+  subdomainPattern: "{slug}.{base}"   # {slug} ist Pflicht
+  composeSource: https://git.example.com/example/instance-compose.git
+  instanceEnv:
+    INSTANCE_MODE: production
+  # Instanz-Vertrag: Pfade, die jede Instanz dieser App bereitstellt. Geschützt durch die
+  # Umgebungsvariablen SETUP_TOKEN (Erst-Setup) und METRICS_TOKEN (Kennzahlen),
+  # die die Verwaltung je Instanz erzeugt und der Instanz mitgibt.
+  healthPath: /api/health                # Vorgabe /api/health
+  metricsPath: /api/intern/kennzahlen    # optional; ohne Angabe werden keine Kennzahlen abgerufen
+  setupPath: /api/setup/start            # Einladungslink: <Pfad>?token=<SETUP_TOKEN>
+  setupStatusPath: /api/setup/status     # optional; ohne Angabe wird der Setup-Status nicht abgerufen
+  instancePrefix: instanz                # Coolify-Anwendung heißt <Präfix>-<slug>
+  repository: git@git.example.com:example/instance-compose.git
+  composePath: /docker-compose.coolify.yml
+  # OPTIONAL: Sicherung/Wiederherstellung der Instanzen. Sagt dem Sicherungs-Agent,
+  # wo er die Daten einer Instanz findet. Ohne den Abschnitt gibt es keinen Plan.
+  backup:
+    dbServiceName: db                    # Compose-Dienst der Datenbank (Standard: db)
+    dbName: app
+    dbUser: app
+    uploadsService: app                  # optional, zusammen mit uploadsPath
+    uploadsPath: /app/uploads
+    composeProjectPattern: "{subdomain}" # Compose-Projektname; {subdomain}, {applicationId}

@@ -207,7 +207,7 @@ export class CoolifyHttpClient implements CoolifyClient {
         // damit in der Oberfläche. Ein mehrere Kilobyte langer HTML-Fehler
         // von einem Reverse-Proxy machte die Karte unlesbar.
         // Die Anfrage trug Geheimnisse (Umgebung): Coolify könnte sie im Fehlertext zurückgeben.
-        const reason = summary(scrub(text, stringValues(body)));
+        const reason = summary(scrubBody(text, stringValues(body)));
         this.logger.error(
           `Coolify ${method} ${path} antwortete ${response.status}: ${reason}`,
         );
@@ -319,6 +319,34 @@ export function domainsFrom(field: unknown): string[] {
 }
 
 /** Alle Zeichenketten-Werte eines Anfrage-Rumpfs (rekursiv): die Geheimnisse, die nicht zurückgespiegelt werden dürfen. */
+/**
+ * Säubert einen Fehlerrumpf von den Geheimnissen der Anfrage, VOR und NACH dem
+ * JSON-Dekodieren: JSON schreibt `"` als `\"` und oft `/` als `\/`, der rohe Text
+ * enthält das Geheimnis dann in anderer Form als die Anfrage.
+ */
+export function scrubBody(text: string, secrets: readonly string[]): string {
+  const forms = secrets.flatMap((secret) => {
+    const escaped = JSON.stringify(secret).slice(1, -1);
+    return [secret, escaped, escaped.replace(/\//g, '\\/')];
+  });
+  let out = scrub(text, forms);
+  try {
+    out = scrub(JSON.stringify(redact(JSON.parse(out) as unknown, secrets)), forms);
+  } catch {
+    // Kein JSON: der rohe Text ist schon gesäubert.
+  }
+  return out;
+}
+
+function redact(value: unknown, secrets: readonly string[]): unknown {
+  if (typeof value === 'string') return scrub(value, secrets);
+  if (Array.isArray(value)) return value.map((item) => redact(item, secrets));
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redact(item, secrets)]));
+  }
+  return value;
+}
+
 export function stringValues(value: unknown): string[] {
   if (typeof value === 'string') return [value];
   if (Array.isArray(value)) return value.flatMap(stringValues);

@@ -319,7 +319,7 @@ und verschlüsselte, asymmetrisch gesicherte Backups.
 
 ## 5. Trennung
 
-- **Eine Verwaltung je Software.** Im Modus `portal` hat jede Verwaltung eigene
+- **Eine Verwaltung je Installation.** Im Modus `portal` hat jede Verwaltung eigene
   Datenbank, eigenes Volume und eigenes Netz; die Anmeldung läuft zentral über den
   Anmeldedienst `portal-auth` (Abschnitt 2a). Das Portal enthält keine Kundendaten,
   nur Konten, Rollen und die Liste der Verwaltungen. Der Modus ist nach der

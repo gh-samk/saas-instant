@@ -146,11 +146,6 @@ export interface ProvisioningManifest {
   repository: string;
   /** Pfad der Compose-Datei im Repository. */
   composePath: string;
-  /**
-   * Eigene Coolify-Anwendungen des Betriebs (nicht Kundeninstanzen), die der
-   * Abgleich nicht als verwaist melden soll; null = nichts ausschließen.
-   */
-  ownApplications: string[];
   /** Optional: wo die Sicherung die Daten einer Instanz findet; null = kein Sicherungsplan. */
   backup: BackupManifest | null;
 }
@@ -167,7 +162,6 @@ export const PROVISIONING_PRESET: ProvisioningManifest = {
   setupStatusPath: null,
   repository: '',
   composePath: '/docker-compose.coolify.yml',
-  ownApplications: [],
   backup: null,
 };
 
@@ -188,6 +182,9 @@ export function fillEnvTemplate(
   );
 }
 
+// TOKEN/SECRET/PASSWORD/PASSWD auch als Teilstring (APITOKEN); PASS und KEY nur als Wort, damit KEYCLOAK_URL, MONKEY und PASSKEY_RP_ID frei bleiben.
+const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|(^|_)(API|PRIVATE)?KEY(_|$)|(^|_)PASS(_|$)/i;
+
 function checkEnvTemplates(env: Record<string, string>, error: ErrorList): void {
   for (const [name, template] of Object.entries(env)) {
     const where = `provisioning.instanceEnv.${name}`;
@@ -196,6 +193,11 @@ function checkEnvTemplates(env: Record<string, string>, error: ErrorList): void 
     }
     if ((RESERVED_ENV_NAMES as readonly string[]).includes(name)) {
       error.push(`${where}: wird von der Verwaltung gesetzt und darf hier nicht stehen`);
+    }
+    // Manifeste liegen im Klartext in der Datenbank und in Sicherungen: ein fest
+    // eingetragenes Geheimnis wird abgelehnt (Platzhalter wie {setupToken} sind in Ordnung).
+    if (SECRET_NAME.test(name) && template.trim() !== '' && !/\{[^{}]*\}/.test(template)) {
+      error.push(`${where}: sieht nach einem Geheimnis aus; Zugangsdaten gehören in die .env, nicht ins Manifest`);
     }
     for (const match of template.matchAll(/\{([^{}]*)\}/g)) {
       if (!(ENV_PLACEHOLDERS as readonly string[]).includes(match[1])) {
@@ -243,15 +245,6 @@ export function checkProvisioning(raw: unknown, error: ErrorList): ProvisioningM
     pattern: /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/,
     patternHint: 'nur Kleinbuchstaben, Ziffern und Bindestriche',
   });
-  const own: string[] = [];
-  const rawOwn = o['ownApplications'];
-  if (rawOwn !== undefined && rawOwn !== null) {
-    if (!Array.isArray(rawOwn) || rawOwn.some((n) => typeof n !== 'string')) {
-      error.push('provisioning.ownApplications: muss eine Liste von Texten sein');
-    } else {
-      own.push(...(rawOwn as string[]).map((n) => n.trim()).filter((n) => n !== ''));
-    }
-  }
   return {
     instanceDomainBase: textField(o, 'instanceDomainBase', 'provisioning', PROVISIONING_PRESET.instanceDomainBase, error, {
       pattern: /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i,
@@ -269,7 +262,29 @@ export function checkProvisioning(raw: unknown, error: ErrorList): ProvisioningM
     composePath: textField(o, 'composePath', 'provisioning', PROVISIONING_PRESET.composePath, error, {
       notEmpty: true,
     }),
-    ownApplications: own,
     backup: checkBackup(o['backup'], error),
   };
+}
+
+/** Abschnitt `provisioning` des Verwaltungs-Manifests: Angaben, die für alle Apps gelten. */
+export interface AdminProvisioningManifest {
+  /**
+   * Eigene Coolify-Anwendungen des Betriebs (nicht Kundeninstanzen), die der
+   * Abgleich nicht als verwaist melden soll; leer = nichts ausschließen.
+   */
+  ownApplications: string[];
+}
+
+export function checkAdminProvisioning(raw: unknown, error: ErrorList): AdminProvisioningManifest {
+  const o = sectionAsObject(raw, 'provisioning', error);
+  const own: string[] = [];
+  const rawOwn = o['ownApplications'];
+  if (rawOwn !== undefined && rawOwn !== null) {
+    if (!Array.isArray(rawOwn) || rawOwn.some((n) => typeof n !== 'string')) {
+      error.push('provisioning.ownApplications: muss eine Liste von Texten sein');
+    } else {
+      own.push(...(rawOwn as string[]).map((n) => n.trim()).filter((n) => n !== ''));
+    }
+  }
+  return { ownApplications: own };
 }

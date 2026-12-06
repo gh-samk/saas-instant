@@ -1,7 +1,7 @@
-import { ConfigService } from '@nestjs/config';
 import { datePlusDays, today } from '@saas-instant/shared';
 import { AUDIT_ACTION } from '../audit/audit.service';
 import { datePlusMonths } from '../common/calendar';
+import { PriceListMissingError } from '../invoices/invoice.errors';
 import { PricingConfigService } from '../invoices/pricing.config';
 import {
   TasksService,
@@ -37,7 +37,7 @@ jest.setTimeout(60_000);
 const Prefix = newPrefix('etappe2-aufg');
 // Die Preistafel kommt aus derselben Konfiguration wie im Betrieb: ohne
 // gesetzte Umgebungsvariable sind das die Vorgaben des Auftrags.
-const priceConfig = new PricingConfigService(new ConfigService());
+const priceConfig = new PricingConfigService();
 priceConfig.onModuleInit();
 // Der Postausgang ist hier ungeprüft: Diese Suite prüft Datenbankquellen.
 const service = new TasksService(prisma, priceConfig, {
@@ -57,6 +57,26 @@ async function tasksTo(companyId: string, since?: string): Promise<Task[]> {
 afterAll(async () => {
   await cleanUp(Prefix);
   await disconnect();
+});
+
+describe('Ohne Preisliste', () => {
+  it('lädt die Liste trotzdem; nur die Stufenprüfung braucht die Preistafel', async () => {
+    const noPrices = {
+      read: () => {
+        throw new PriceListMissingError('Es gibt keine aktive App.');
+      },
+    } as unknown as PricingConfigService;
+    const bare = new TasksService(prisma, noPrices, { situation: () => [] } as unknown as OutboxService);
+    const company = await createCompany(Prefix, { status: 'inquiry', createdAt: beforeHours(30) });
+    const paying = await createCompany(Prefix, { status: 'paying', priceTier: 'basic' });
+    await prisma.instance.create({
+      data: { companyId: paying.id, subdomain: `${Prefix}-kp`.toLowerCase().slice(0, 30), status: 'active' },
+    });
+    const { tasks } = await bare.collect();
+    expect(tasks.some((a) => a.company?.id === company.id && a.kind === 'inquiry_unanswered')).toBe(true);
+    // Die Stufenprüfung meldet ihr Fehlen sichtbar als Hinweis.
+    expect(tasks.some((a) => a.kind === 'tier_check' && a.title.includes('nicht geprüft'))).toBe(true);
+  });
 });
 
 describe('Anfrage ohne Reaktion', () => {

@@ -1,34 +1,58 @@
-# Software-Manifest
+# Manifeste
 
-Das Manifest beschreibt die Software, die eine Verwaltung betreut: Name, Mail-Absender, Abrechnung, Provisionierung, Oberfläche. Es ist eine YAML-Datei (oder JSON, wenn die Endung `.json` ist). Die Vorlage ist `saas-instant.manifest.example.yaml`. Maßgeblich für alles hier ist `apps/control/src/manifest/` (Typen in `sections/*.ts`, Prüfung in `manifest.loader.ts`).
+Eine Verwaltung betreut **viele Apps** (z. B. SozioLog, Termind) und **alle Kunden**. Dafür gibt es ein Manifestverzeichnis mit **einem Verwaltungs-Manifest** und **je App einem App-Manifest**. Alle Dateien sind YAML (oder JSON, wenn die Endung `.json` ist). Die Vorlagen liegen in `manifest.example/`. Maßgeblich für alles hier ist `apps/control/src/manifest/` (Typen in `sections/*.ts`, Prüfung in `manifest.loader.ts`).
+
+```
+<MANIFEST_DIR>/
+├── admin.yaml          Verwaltungs-Manifest: Absender, Aussteller, UI (gilt für alles)
+└── apps/
+    └── <slug>.yaml     je App eine Datei; der Dateiname ist der product.slug
+```
+
+| Datei | Abschnitte |
+|---|---|
+| `admin.yaml` | `mail`, `billing` (nur `issuer`, `retentionYears`), `provisioning` (nur `ownApplications`), `ui` |
+| `apps/<slug>.yaml` | `product` (Pflicht), `mail` (nur `senderName`), `billing` (Preise der App), `provisioning`, `app` |
 
 ## Wo es liegt und wann es gilt
 
-- Pfad: Umgebungsvariable `MANIFEST_PATH`, sonst `./saas-instant.manifest.yaml`. Im Container ist es `/app/saas-instant.manifest.yaml`; der Compose bindet dorthin die Datei, auf die `MANIFEST_FILE` zeigt (`install.sh` setzt sie auf `installations/<slug>/saas-instant.manifest.yaml`, die Datei wird nur lesend eingehängt).
+- Pfad: Umgebungsvariable `MANIFEST_DIR`, sonst `./manifests`. Im Container ist es `/app/manifests`; der Compose bindet dorthin das Verzeichnis, auf das `MANIFEST_HOST_DIR` zeigt (`install.sh` setzt es auf `installations/<slug>/manifests`, nur lesend eingehängt; ohne `MANIFEST_HOST_DIR` bricht Compose ab). Das Verzeichnis, `apps/` und die Dateien dürfen keine symbolischen Verknüpfungen sein; sie werden mit einem Fehler abgelehnt. „Standard-App“ ist die erste App nach `product.slug` (nicht nach Dateiname).
 - **Geladen wird einmal beim Start.** Änderungen wirken erst nach einem Neustart der Verwaltung.
-- **Ungültig = kein Start.** Alle Fehler werden gesammelt und mit Pfad ausgegeben (z. B. `billing.tiers[1].key: fehlt`).
-- **Fehlt die Datei,** gelten neutrale Vorgaben, und beim Start erscheint eine Warnung.
-- Alle fünf Abschnitte (`product`, `mail`, `billing`, `provisioning`, `ui`) sind optional, ebenso jedes Feld, das unten nicht als Pflicht bezeichnet ist. Ein **unbekannter Abschnitt auf oberster Ebene** ist ein Fehler. **Unbekannte Felder innerhalb eines Abschnitts** werden dagegen nicht gemeldet, sondern ignoriert; ein Tippfehler im Feldnamen fällt deshalb nicht auf.
-- Rangfolge je Wert, wo es mehrere Quellen gibt: Umgebungsvariable vor Manifest vor neutraler Vorgabe. Das gilt für `provisioning` (Coolify), für `mail` (Absender) und für `billing`; die Ausnahmen stehen bei den Feldern. **Ausnahme `billing`:** Aussteller (`billing.issuer`) und Preisstufen (`billing.tiers`, Steuersatz, Zahlungsziel) sind nur **Startwerte**. Die Verwaltung übernimmt sie einmal in ihre Datenbank (beim ersten Zugriff auf Firmendaten bzw. Preisliste); danach gelten Einstellungen → Firmendaten und Einstellungen → Preise, und eine spätere Änderung im Manifest oder in `CONTROL_INVOICE_*` und `CONTROL_PRICE_TABLE` wirkt nicht mehr.
-- Das Manifest enthält **keine Geheimnisse** (kein API-Token, kein SMTP-Passwort). Jene stehen in der `.env`.
+- **Ungültig = kein Start.** Alle Fehler aller Dateien werden gesammelt und mit Dateipfad und Feldpfad ausgegeben (z. B. `apps/a.yaml: billing.tiers[1].key: fehlt`). Der Dateiname eines App-Manifests muss zu `product.slug` passen; ein Slug darf nur in einer Datei stehen.
+- **Fehlt das Verzeichnis,** gelten neutrale Vorgaben **ohne App**, und beim Start erscheint eine Warnung. Ohne `admin.yaml` gelten die Vorgaben der Verwaltung.
+- Alle Abschnitte außer `product` sind optional, ebenso jedes Feld, das unten nicht als Pflicht bezeichnet ist. Ein **unbekannter Abschnitt auf oberster Ebene** ist ein Fehler (die Abschnitte einer App stehen nicht in `admin.yaml` und umgekehrt). **Unbekannte Felder innerhalb eines Abschnitts** werden dagegen nicht gemeldet, sondern ignoriert; ein Tippfehler im Feldnamen fällt deshalb nicht auf.
+- **Die App-Manifeste werden beim Start in die Tabelle `App` gespiegelt** (Upsert nach Slug; Name, Manifesttext und Hash folgen dem Manifest). `app.demo.enabled` und `app.trial.days` gelten nur **beim ersten Anlegen**; danach gehören sie der Verwaltung. Fehlt das Manifest einer bekannten App, wird sie inaktiv (`active = false`), nie gelöscht.
+- Rangfolge je Wert, wo es mehrere Quellen gibt: Umgebungsvariable vor Manifest vor neutraler Vorgabe. Das gilt für `provisioning` (Coolify), für `mail` (Absender) und für `billing`; die Ausnahmen stehen bei den Feldern. **Ausnahme `billing`:** Aussteller (`billing.issuer`) und die Preise je App (`billing.tiers`, Steuersatz, Zahlungsziel) sind nur **Startwerte**. Die Verwaltung übernimmt sie einmal in ihre Datenbank (Firmendaten beim ersten Zugriff, die Preisliste **je App** beim ersten Start dieser App); danach gelten Einstellungen → Firmendaten und Einstellungen → Preise, und eine spätere Änderung im Manifest oder in `CONTROL_INVOICE_*` wirkt nicht mehr. Preise gibt es nicht als Umgebungsvariable.
+- Manifeste dürfen **keine Zugangsdaten** enthalten (kein API-Token, kein SMTP-Passwort): Der Text jedes App-Manifests liegt im Klartext in der Datenbank (`App.manifestText`) und damit in Sicherungen. Jene Werte stehen in der `.env`. `provisioning.instanceEnv` lehnt fest eingetragene Werte für Variablen ab, deren Name ein Wort `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `PASS` oder `KEY` enthält (an Unterstrichen getrennt, z. B. `DB_PASSWORD`, nicht `KEYCLOAK_URL`).
 - Nach außen gibt die Verwaltung unter `GET /api/public-config` ohne Anmeldung nur `productName`, `logoUrl` und `bound` heraus, nie Mail-, Abrechnungs- oder Provisionierungsdaten.
+- **Übergang (P2a):** Stellen ohne App-Kontext (Instanz anlegen, Kennzahlen, Mails an Kunden, Preisseite, Rechnung) nehmen vorläufig die **Standard-App**: die erste aktive App nach Slug. Mit mehreren Apps ist das nur ein Platzhalter; das Abo des Kunden löst die App später auf (P2b).
 
-## `product`
+## `product` (App-Manifest)
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `name` | Text, nicht leer, **Pflicht** | Anzeigename der App (Mails, Rechnungen, Portal-Eintrag; `install.sh` liest ihn mit einer einfachen Heuristik aus der Datei). `install.sh --name "<Name>"` setzt ihn. |
+| `slug` | Text, `a-z`, `0-9`, Bindestriche (nicht am Rand, nicht doppelt), **Pflicht** | Kurzname für Bezeichner und Dateiname (`apps/<slug>.yaml`). `install.sh` setzt ihn auf Ihre `--software`-Kennung. |
+
+Eine Verwaltung ist **nicht** an eine App gebunden: Die Tabelle `Installation` trägt nur den Namen der Verwaltung (`ui.productName`), keine Kennung einer Software.
+
+## `app` (App-Manifest)
+
+Startwerte für den Ablauf dieser App. Alles optional.
 
 | Feld | Typ | Vorgabe | Bedeutung |
 |---|---|---|---|
-| `name` | Text, nicht leer | `SAAS Verwaltung` | Anzeigename der Software. **Einzige Namensquelle** für Oberfläche, Mails (Betreff, Rahmen, Absendername), Rechnungen und Portal-Eintrag (`install.sh` liest ihn mit einer einfachen Heuristik aus der Datei). `install.sh --name "<Name>"` setzt ihn. |
-| `slug` | Text, `a-z`, `0-9`, Bindestriche (nicht am Rand, nicht doppelt) | `saas-instant` | Kurzname für Bezeichner. `install.sh` setzt ihn beim Kopieren der Vorlage auf Ihre `--software`-Kennung. **Pflicht, sobald `name` gesetzt ist** (sonst Manifestfehler). |
-
-**Bindung an genau eine Software.** Ohne `product.name` heißt die Verwaltung „SAAS Verwaltung" (nicht angebunden, `bound: false`). Sobald das Manifest `name` und `slug` setzt, ist sie angebunden (`bound: true`) und zeigt den Namen der Software. Der Platzhalter „Mein Produkt“ aus dem Beispielmanifest zählt dabei nicht als Name: Mit ihm bleibt die Verwaltung nicht angebunden. Beim ersten Start schreibt `control-api` den Slug in die Tabelle `Installation`; jeder spätere Start mit einem anderen `product.slug` bricht mit klarer Meldung ab. Dasselbe gilt, wenn die Umgebungsvariable `SAAS_INSTANT_SLUG` (vom mitgelieferten Compose aus der `.env` durchgereicht) vom Manifest-Slug abweicht. Wer eine andere Software betreuen will, richtet dafür eine eigene Verwaltung mit eigener Datenbank ein.
+| `demo.enabled` | `true`/`false` | `false` | Ob die App eine Demo anbietet. Nur Startwert, siehe oben. |
+| `trial.days` | ganze Zahl >= 1 | 14 | Dauer der Testphase in Tagen. Nur Startwert, siehe oben. |
+| `metrics` | Liste aus `key`, `title`, `type` | leer | Kennzahlen, die die App liefert (`key`: Kleinbuchstaben, Ziffern, Unterstrich, eindeutig; `type`: `number`, `percent` oder `text`). **Wird bisher nur geprüft, nicht genutzt.** |
 
 ## `mail`
 
-Absender und Rahmen aller Mails der Verwaltung (Anmeldecodes, Rechnungen, Rundmails, Instanz-Einladungen). Die Mailtexte selbst sind in v1 deutsch und nicht über das Manifest änderbar.
+Absender und Rahmen aller Mails der Verwaltung (Anmeldecodes, Rechnungen, Rundmails, Instanz-Einladungen). Alle Felder unten stehen in `admin.yaml`. **Im App-Manifest** steht unter `mail` nur `senderName` (Absendername der App, Vorgabe `product.name`); er ersetzt den `senderName` der Verwaltung, soweit eine App gemeint ist. Die Mailtexte selbst sind in v1 deutsch und nicht über das Manifest änderbar.
 
 | Feld | Typ | Vorgabe | Bedeutung |
 |---|---|---|---|
-| `senderName` | Text, nicht leer | `product.name` | Absendername. Wirkt nur, wenn die Umgebungsvariable `SMTP_FROM` nicht gesetzt ist (siehe unten). |
+| `senderName` | Text, nicht leer | `SAAS Verwaltung` | Absendername der Verwaltung selbst (z. B. Anmeldecodes). Wirkt nur, wenn die Umgebungsvariable `SMTP_FROM` nicht gesetzt ist (siehe unten). |
 | `senderAddress` | E-Mail-Adresse | `noreply@example.com` | Absenderadresse. Wirkt nur, wenn `SMTP_FROM` nicht gesetzt ist (siehe unten); liefert außerdem die Maildomäne, wenn `domain` fehlt. |
 | `footer` | Text, Zeilenumbrüche erlaubt | leer | Fußzeile jeder Mail; jede Zeile wird eine Zeile im Mailrahmen. |
 | `imprint` | Text | keiner | Anbieterangaben, stehen im Mailrahmen unter `footer`. |
@@ -42,9 +66,9 @@ Die Umgebung hat bei Absendern Vorrang: `SMTP_FROM`, `MAIL_SENDER_INVOICE`, `MAI
 
 ## `billing`
 
-Grundlage der Rechnungen.
+Grundlage der Rechnungen. In `admin.yaml` stehen Aussteller und Aufbewahrung (gelten für alle Apps), im App-Manifest die Preise der App.
 
-### `billing.issuer`, der Rechnungsaussteller
+### `billing.issuer`, der Rechnungsaussteller (`admin.yaml`)
 
 | Feld | Vorgabe | Bedeutung |
 |---|---|---|
@@ -67,9 +91,9 @@ Reihenfolge je Angabe: Umgebungsvariable `CONTROL_INVOICE_*` (z. B. `CONTROL_INV
 
 **Persönlich haftende Gesellschafterin (optional):** `generalPartnerName`, `generalPartnerSeat`, `generalPartnerRegisterCourt`, `generalPartnerRegisterNumber` und `managingDirectors` (Namen durch Komma getrennt). Ist `generalPartnerName` gesetzt, druckt das Rechnungs-PDF den Block „Persönlich haftende Gesellschafterin“ (nur die gesetzten Zeilen), nimmt sie in den rechtlichen Zusatz auf und verlangt beim Festschreiben Sitz, Registergericht, Registernummer und Geschäftsführung. Ist er nicht gesetzt, erscheint kein Block und nichts davon wird verlangt. Umgebungsvariablen `CONTROL_INVOICE_GENERAL_PARTNER*` und `CONTROL_INVOICE_MANAGING_DIRECTOR` haben Vorrang. Die Länderangabe im Fuß stammt aus `country` (`DE` wird als „Deutschland“ ausgeschrieben); ist sie leer, steht dort kein Land. Prüfen Sie ein erzeugtes PDF, bevor Sie Rechnungen versenden.
 
-### `billing.tiers`, Preisstufen
+### `billing.tiers`, Preisstufen (App-Manifest)
 
-Liste; leer oder fehlend = neutrale Vorgaben des Codes (drei Stufen, 19 %, Zahlungsziel 14 Tage). Mit Einträgen ersetzt sie diese vollständig. Die Umgebungsvariable `CONTROL_PRICE_TABLE` (JSON) hat Vorrang vor dem Manifest. Beides gilt nur für die erste Übernahme in die Datenbank (siehe oben).
+Liste; leer oder fehlend = neutrale Vorgaben des Codes (drei Stufen, 19 %, Zahlungsziel 14 Tage). Mit Einträgen ersetzt sie diese vollständig. Das gilt nur für die erste Übernahme in die Datenbank (siehe oben). Der `key` muss nur **innerhalb der App** eindeutig sein; zwei Apps dürfen denselben Schlüssel führen.
 
 | Feld | Typ | Bedeutung |
 |---|---|---|
@@ -86,7 +110,7 @@ Die Stufen werden gegen die von der Instanz gemeldete Kennzahl „aktive Persone
 
 ### Weitere Felder
 
-Rechnungsnummern haben das feste Format `JJJJ-NNN` (Jahr, fortlaufend, lückenlos je Jahr, vergeben beim Festschreiben); das Rechnungsdokument ist fest auf EUR. Ein Präfix oder eine Währung lassen sich im Manifest nicht einstellen; alte Einträge `billing.invoiceNumberPrefix` und `billing.currency` werden ignoriert.
+`taxRatePercent`, `paymentTermDays` und `averageDays` stehen im **App-Manifest**, `retentionYears` in `admin.yaml`. Rechnungsnummern haben das feste Format `JJJJ-NNN` (Jahr, fortlaufend, lückenlos je Jahr, vergeben beim Festschreiben); das Rechnungsdokument ist fest auf EUR. Ein Präfix oder eine Währung lassen sich im Manifest nicht einstellen; alte Einträge `billing.invoiceNumberPrefix` und `billing.currency` werden ignoriert.
 
 | Feld | Typ | Vorgabe | Bedeutung |
 |---|---|---|---|
@@ -97,7 +121,7 @@ Rechnungsnummern haben das feste Format `JJJJ-NNN` (Jahr, fortlaufend, lückenlo
 
 ## `provisioning`
 
-Wie Instanzen angelegt, benannt und angesprochen werden. Der Teil des Instanz-Vertrags (Pfade) ist in [instance-contract.md](instance-contract.md) beschrieben.
+Wie Instanzen einer App angelegt, benannt und angesprochen werden (App-Manifest; nur `ownApplications` steht in `admin.yaml`). Der Teil des Instanz-Vertrags (Pfade) ist in [instance-contract.md](instance-contract.md) beschrieben.
 
 | Feld | Typ | Vorgabe | Bedeutung |
 |---|---|---|---|
@@ -112,7 +136,7 @@ Wie Instanzen angelegt, benannt und angesprochen werden. Der Teil des Instanz-Ve
 | `setupStatusPath` | Pfad mit `/` | keiner | Instanz-Vertrag, optional: Einrichtungsstand. Ohne Angabe wird er nie abgefragt. Überschreibbar mit `CONTROL_INSTANCE_SETUP_STATUS_PATH`. |
 | `metricsPath` | Pfad mit `/` | keiner | Instanz-Vertrag, optional: Kennzahlen (durch `METRICS_TOKEN` geschützt). Ohne Angabe überspringt der Abruf die Instanzen ohne Fehler und ohne Alarm. Überschreibbar mit `CONTROL_INSTANCE_METRICS_PATH`. |
 | `instancePrefix` | Text, `a-z`, `0-9`, Bindestrich | `instance` | Coolify-Anwendungen heißen `<instancePrefix>-<subdomain>`. Überschreibbar mit `CONTROL_INSTANCE_PREFIX`. |
-| `ownApplications` | Liste von Texten | leer | Eigene Coolify-Anwendungen (z. B. die Verwaltung selbst), die der Abgleich nicht als verwaist meldet. Namen mit demselben Präfix-Schema. `CONTROL_COOLIFY_OWN_APPLICATIONS` hat Vorrang, auch wenn es leer ist (leer = nichts ausschließen). |
+| `ownApplications` | Liste von Texten | leer | **Nur in `admin.yaml`.** Eigene Coolify-Anwendungen (z. B. die Verwaltung selbst), die der Abgleich nicht als verwaist meldet. Namen mit demselben Präfix-Schema. `CONTROL_COOLIFY_OWN_APPLICATIONS` hat Vorrang, auch wenn es leer ist (leer = nichts ausschließen). |
 
 Fehlen `metricsPath` oder `setupStatusPath`, gilt der jeweilige Endpunkt als nicht vorhanden und wird nie abgefragt. Die Pfade `/api/intern/kennzahlen` und `/api/setup/status` aus der Beispieldatei sind Vorschläge für Ihre Software, keine Pflicht.
 
@@ -120,7 +144,7 @@ Fehlen `metricsPath` oder `setupStatusPath`, gilt der jeweilige Endpunkt als nic
 
 ### `provisioning.backup`, Sicherung der Instanzen (optional)
 
-Sagt dem Backup-Agent, wo er die Daten einer Instanz findet. **Ohne diesen Abschnitt gibt es für die Instanzen dieser Software keinen Sicherungsplan**: keine Sicherung, keine Prüfung, keine Wiederherstellung ([operations/backup-and-recovery.md](operations/backup-and-recovery.md)).
+Sagt dem Backup-Agent, wo er die Daten einer Instanz findet. **Ohne diesen Abschnitt gibt es für die Instanzen dieser App keinen Sicherungsplan**: keine Sicherung, keine Prüfung, keine Wiederherstellung ([operations/backup-and-recovery.md](operations/backup-and-recovery.md)).
 
 | Feld | Typ | Vorgabe | Bedeutung |
 |---|---|---|---|
@@ -130,24 +154,22 @@ Sagt dem Backup-Agent, wo er die Daten einer Instanz findet. **Ohne diesen Absch
 | `uploadsService`, `uploadsPath` | Dienstname, absoluter Pfad ohne `..` | keine | Dienst und Verzeichnis mit Uploads; nur zusammen angeben (beide oder keines) |
 | `composeProjectPattern` | Text mit `{subdomain}` und/oder `{applicationId}` | `{subdomain}` | Compose-Projektname der Instanz im Docker-Host; `{applicationId}` ist die Coolify-UUID. Darf nicht mit `saas-instant-` beginnen (Sperrliste der Wiederherstellung) |
 
-## `ui`
+## `ui` (`admin.yaml`)
 
 | Feld | Typ | Vorgabe | Bedeutung |
 |---|---|---|---|
-| `productName` | Text, nicht leer | keiner (gilt `product.name`) | Nur optionaler Override des Namens in der Oberfläche (Anmeldeseite, Kopfzeile). Wirkt erst, wenn die Verwaltung angebunden ist. Kommt über `GET /api/public-config`. Der Untertitel „Verwaltung" entfällt, wenn der Name schon auf „Verwaltung" endet. |
+| `productName` | Text, nicht leer | `SAAS Verwaltung` | Name der **Verwaltung** in der Oberfläche (Anmeldeseite, Kopfzeile) und in der Tabelle `Installation`. Kommt über `GET /api/public-config`; `bound` ist `true`, sobald er gesetzt ist (die Platzhalter „SAAS Verwaltung“ und „Mein Produkt“ zählen nicht). Der Untertitel „Verwaltung" entfällt, wenn der Name schon auf „Verwaltung" endet. `install.sh --name` setzt ihn. |
 | `logoUrl` | Text, beginnt mit `http://`, `https://` oder `/` | keines | Logo in der Oberfläche. |
 
-Die volle Instanz-Adresse (`https://<subdomain>.<basis>`) zeigt die Oberfläche nur, wenn beim **Build** `VITE_INSTANCE_BASE_DOMAIN` gesetzt ist. Der Docker-Build setzt sie aus `CONTROL_INSTANCE_BASE_DOMAIN` der `.env`; `install.sh` übernimmt dafür `provisioning.instanceDomainBase` aus dem Manifest (den Platzhalter `example.com` nicht). Eine spätere Änderung wirkt erst nach `docker compose up -d --build`. Ohne Wert steht in der Oberfläche nur die Subdomain, ohne Verweis.
+Die volle Instanz-Adresse (`https://<subdomain>.<basis>`) zeigt die Oberfläche nur, wenn beim **Build** `VITE_INSTANCE_BASE_DOMAIN` gesetzt ist. Der Docker-Build setzt sie aus `CONTROL_INSTANCE_BASE_DOMAIN` der `.env`; `install.sh` übernimmt dafür `provisioning.instanceDomainBase` aus dem App-Manifest (den Platzhalter `example.com` nicht). Eine spätere Änderung wirkt erst nach `docker compose up -d --build`. Ohne Wert steht in der Oberfläche nur die Subdomain, ohne Verweis.
 
 ## Beispiel (Kurzform)
 
-```yaml
-product:
-  name: Mein Produkt
-  slug: mein-produkt
+`admin.yaml`:
 
+```yaml
 mail:
-  senderName: Mein Produkt
+  senderName: Beispiel Verwaltung
   senderAddress: noreply@example.com
   replyTo: hello@example.com
 
@@ -159,6 +181,26 @@ billing:
     city: Example City
     taxId: DE123456789
     iban: DE00000000000000000000
+  retentionYears: 8
+
+ui:
+  productName: Meine Verwaltung
+```
+
+`apps/beispiel-app.yaml`:
+
+```yaml
+product:
+  name: Beispiel-App
+  slug: beispiel-app
+
+app:
+  demo:
+    enabled: false
+  trial:
+    days: 14
+
+billing:
   tiers:
     - key: basic
       label: Basic
@@ -179,10 +221,6 @@ provisioning:
   setupStatusPath: /api/setup/status
   instanceEnv:
     INSTANCE_MODE: production
-
-ui:
-  # productName: Mein Produkt   # optional: Override; sonst gilt product.name
-  logoUrl: https://example.com/logo.svg
 ```
 
-Die vollständige Vorlage mit allen Feldern: `saas-instant.manifest.example.yaml` (mit dem Abschnitt `provisioning.backup`).
+Die vollständigen Vorlagen mit allen Feldern: `manifest.example/admin.yaml` und `manifest.example/apps/beispiel-app.yaml` (mit dem Abschnitt `provisioning.backup`).

@@ -53,11 +53,8 @@ const ACCENT = '#0B5C8A';
 const KG = FORMS.find((f) => f.key === 'gmbh-co-kg');
 const GMBH = FORMS.find((f) => f.key === 'gmbh');
 
-// Das Manifest trägt nur noch Produkt, Mail und Aufbewahrung; der Aussteller kommt aus den Firmendaten.
-const MANIFEST = `product:
-  name: Demo Software
-  slug: demo-software
-mail:
+// Verwaltungs-Manifest (Mail, Aufbewahrung) und App-Manifest (Name, Slug).
+const ADMIN_MANIFEST = `mail:
   senderName: Demo Software
   senderAddress: noreply@example.com
   domain: example.com
@@ -69,6 +66,15 @@ mail:
 billing:
   retentionYears: 8
 `;
+const APP_MANIFEST = `product:
+  name: Demo Software
+  slug: demo-software
+`;
+function writeManifests(out) {
+  mkdirSync(join(out, 'manifests', 'apps'), { recursive: true });
+  writeFileSync(join(out, 'manifests', 'admin.yaml'), ADMIN_MANIFEST);
+  writeFileSync(join(out, 'manifests', 'apps', 'demo-software.yaml'), APP_MANIFEST);
+}
 
 const PRICES = {
   taxRatePercent: 19,
@@ -185,12 +191,12 @@ try {
     await mp.clear();
   }, { timeoutMs: 330_000 });
 
-  await s.step('Control-API starten (Manifest ohne Aussteller, Renderer, SMTP -> Mailpit)', async () => {
-    writeOut('manifest.e2e.yaml', MANIFEST);
+  await s.step('Control-API starten (Manifeste ohne Aussteller, Renderer, SMTP -> Mailpit)', async () => {
+    writeManifests(OUT);
     ctl = await startControl({
       port: PORT_CONTROL, dbName: DB, suite: SUITE,
       env: {
-        MANIFEST_PATH: join(OUT, 'manifest.e2e.yaml'),
+        MANIFEST_DIR: join(OUT, 'manifests'),
         RECHNUNGSDIENST_URL: `http://127.0.0.1:${PORT_RENDERER}`,
         SMTP_HOST: '127.0.0.1', SMTP_PORT: String(PORT_SMTP), SMTP_TLS_ERZWINGEN: '0',
         SMTP_FROM: 'Demo Software <noreply@example.com>',
@@ -379,7 +385,7 @@ try {
     ctlPh = await startControl({
       port: PORT_CONTROL_PLACEHOLDER, dbName: DB_PH, suite: SUITE, build: false,
       env: {
-        MANIFEST_PATH: join(OUT, 'does-not-exist.yaml'),
+        MANIFEST_DIR: join(OUT, 'does-not-exist'),
         RECHNUNGSDIENST_URL: `http://127.0.0.1:${PORT_RENDERER}`,
       },
     });

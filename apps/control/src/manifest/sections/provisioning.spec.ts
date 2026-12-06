@@ -50,6 +50,25 @@ describe('Manifest-Abschnitt provisioning', () => {
     expect(text).toContain('instanceEnv.METRICS_TOKEN');
   });
 
+  it('lehnt fest eingetragene Geheimnisse in instanceEnv ab, Platzhalter sind erlaubt', () => {
+    const text = run({ instanceEnv: { API_TOKEN: 'abc123', DB_PASSWORD: 'x', MY_KEY: '{subdomain}', MODE: 'production' } }).error.join('\n');
+    expect(text).toContain('instanceEnv.API_TOKEN');
+    expect(text).toContain('instanceEnv.DB_PASSWORD');
+    expect(text).not.toContain('instanceEnv.MY_KEY');
+    expect(text).not.toContain('instanceEnv.MODE');
+    const glued = run({
+      instanceEnv: { APITOKEN: 'a1', CLIENTSECRET: 'a2', SMTPPASSWORD: 'a3', APIKEY: 'a4', DB_PASS: 'a5' },
+    }).error.join('\n');
+    for (const name of ['APITOKEN', 'CLIENTSECRET', 'SMTPPASSWORD', 'APIKEY', 'DB_PASS']) {
+      expect(glued).toContain(`instanceEnv.${name}`);
+    }
+    // PASS und KEY nur als Wort: PASSKEY_RP_ID, KEYCLOAK_URL, MONKEY, COMPASS_MODE sind kein Geheimnis.
+    const words = run({
+      instanceEnv: { PASSKEY_RP_ID: 'example.com', KEYCLOAK_URL: 'https://sso.example.com', MONKEY: 'x', COMPASS_MODE: 'y' },
+    });
+    expect(words.error).toEqual([]);
+  });
+
   it('fillEnvTemplate setzt alle vier Platzhalter ein', () => {
     expect(
       fillEnvTemplate('{subdomain}|{domain}|{setupToken}|{metricsToken}|{x}', {

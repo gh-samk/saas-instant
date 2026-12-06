@@ -17,7 +17,8 @@ stage() { # stage <Verzeichnis>: Kopie der nötigen Dateien
   mkdir -p "$1/bin" "$1/apps"
   cp "$REPO/install.sh" "$1/install.sh"
   cp "$REPO/bin/saas-instant" "$1/bin/saas-instant"
-  cp "$REPO/docker-compose.yml" "$REPO/docker-compose.portal-net.yml" "$REPO/saas-instant.manifest.example.yaml" "$1/"
+  cp "$REPO/docker-compose.yml" "$REPO/docker-compose.portal-net.yml" "$1/"
+  cp -R "$REPO/manifest.example" "$1/manifest.example"
   cp -R "$REPO/apps/portal" "$1/apps/portal"
 }
 
@@ -36,12 +37,15 @@ S="$TMP/single"; stage "$S"
 check "single: Anlegen ohne Start läuft" "$S/install.sh" --dir "$S" --mode single --software alpha --non-interactive --no-start --yes
 check "single: .env vorhanden" test -f "$S/installations/alpha/.env"
 check ".env hat Rechte 600" test "$(perm "$S/installations/alpha/.env")" = 600
-check "Manifest kopiert" test -f "$S/installations/alpha/saas-instant.manifest.yaml"
-check "Manifest trägt die Kennung" grep -q 'slug: alpha' "$S/installations/alpha/saas-instant.manifest.yaml"
+check "Manifeste kopiert (Verwaltung und App)" bash -c "test -f '$S/installations/alpha/manifests/admin.yaml' && test -f '$S/installations/alpha/manifests/apps/alpha.yaml'"
+check ".env trägt MANIFEST_HOST_DIR" grep -q "^MANIFEST_HOST_DIR=$S/installations/alpha/manifests\$" "$S/installations/alpha/.env"
+check "Manifest trägt die Kennung" grep -q 'slug: alpha' "$S/installations/alpha/manifests/apps/alpha.yaml"
 for v in JWT_SECRET CONTROL_CONFIG_KEY CONTROL_POSTGRES_PASSWORD BACKUP_AGENT_SECRET AGENT_STATE_KEY BACKUP_REPORT_KEY BACKUP_DB_PASSWORD; do
   check "$v ist gesetzt und lang" grep -Eq "^$v=[0-9a-f]{32,}\$" "$S/installations/alpha/.env"
 done
 check "Backup-Geheimnisse sind verschieden" bash -c "[ \$(grep -E '^(BACKUP_AGENT_SECRET|AGENT_STATE_KEY|BACKUP_REPORT_KEY|JWT_SECRET)=' '$S/installations/alpha/.env' | cut -d= -f2 | sort -u | wc -l) -eq 4 ]"
+check "Compose: Manifestverzeichnis ohne stillen Rückfall auf die Beispiele (MANIFEST_HOST_DIR Pflicht)" grep -qF '${MANIFEST_HOST_DIR:?' "$REPO/docker-compose.yml"
+check_not "Compose: kein Rückfall auf manifest.example" grep -q 'MANIFEST_HOST_DIR:-' "$REPO/docker-compose.yml"
 check "Compose: CONTROL_BACKUP_KEY der control-api kommt aus BACKUP_REPORT_KEY (ein Geheimnis)" grep -qF 'CONTROL_BACKUP_KEY: ${BACKUP_REPORT_KEY:?' "$REPO/docker-compose.yml"
 check_not "Compose: CONTROL_BACKUP_KEY nicht mehr leer durchgereicht" grep -Eq '^ +CONTROL_BACKUP_KEY: *$' "$REPO/docker-compose.yml"
 check "Compose: Agent und Verwaltung lesen denselben .env-Wert BACKUP_REPORT_KEY" bash -c "[ \$(grep -c 'BACKUP_REPORT_KEY:?' '$REPO/docker-compose.yml') -eq 3 ] && [ \$(grep -c '^BACKUP_REPORT_KEY=' '$S/installations/alpha/.env') -eq 1 ] && ! grep -q '^CONTROL_BACKUP_KEY=' '$S/installations/alpha/.env'"
@@ -65,9 +69,10 @@ check "single: list" "$S/bin/saas-instant" list
 # --- --name: Name im Manifest, Injektionsversuche bleiben wirkungslos ---------
 N="$TMP/name"; stage "$N"
 check "name: Anlegen mit --name läuft" "$N/install.sh" --dir "$N" --mode single --software alpha --name "Meine Software" --non-interactive --no-start --yes
-check "name: product.name im Manifest" grep -q '^  name: "Meine Software"$' "$N/installations/alpha/saas-instant.manifest.yaml"
-check "name: product.slug im Manifest" grep -q '^  slug: alpha ' "$N/installations/alpha/saas-instant.manifest.yaml"
-check "name: Abschnitt mail bleibt unberührt" grep -q 'senderName: Mein Produkt' "$N/installations/alpha/saas-instant.manifest.yaml"
+check "name: product.name im Manifest" grep -q '^  name: "Meine Software"$' "$N/installations/alpha/manifests/apps/alpha.yaml"
+check "name: ui.productName im Verwaltungs-Manifest" grep -q '^  productName: "Meine Software"$' "$N/installations/alpha/manifests/admin.yaml"
+check "name: product.slug im Manifest" grep -q '^  slug: alpha$' "$N/installations/alpha/manifests/apps/alpha.yaml"
+check "name: Abschnitt mail bleibt unberührt" grep -q 'senderName: Beispiel-App' "$N/installations/alpha/manifests/apps/alpha.yaml"
 check "name: .env trägt SAAS_INSTANT_SLUG" grep -q '^SAAS_INSTANT_SLUG=alpha$' "$N/installations/alpha/.env"
 
 I="$TMP/inject"; stage "$I"
@@ -75,11 +80,11 @@ EVIL='Evil "x" `touch '"$TMP"'/pwned1` $(touch '"$TMP"'/pwned2) \ ; $HOME & #c'
 check "name: Injektionsversuch läuft ohne Fehler durch" "$I/install.sh" --dir "$I" --mode portal --software alpha --name "$EVIL" --non-interactive --no-start --yes
 check_not "name: Backticks wurden nicht ausgeführt" test -e "$TMP/pwned1"
 check_not "name: \$(...) wurde nicht ausgeführt" test -e "$TMP/pwned2"
-check "name: Manifest nur mit maskierten Anführungszeichen" grep -qF '  name: "Evil \"x\" `touch' "$I/installations/alpha/saas-instant.manifest.yaml"
-check "name: \$HOME bleibt Text" grep -qF '$HOME' "$I/installations/alpha/saas-instant.manifest.yaml"
+check "name: Manifest nur mit maskierten Anführungszeichen" grep -qF '  name: "Evil \"x\" `touch' "$I/installations/alpha/manifests/apps/alpha.yaml"
+check "name: \$HOME bleibt Text" grep -qF '$HOME' "$I/installations/alpha/manifests/apps/alpha.yaml"
 # YAML-Rundlauf mit dem 'yaml'-Paket der Verwaltung (wie im Betrieb); ohne installierte Pakete übersprungen.
 if (cd "$REPO/apps/control" && node -e "require('yaml')") >/dev/null 2>&1; then
-  check "name: Manifest bleibt gültiges YAML und trägt den Namen unverändert" env EVIL="$EVIL" MF="$I/installations/alpha/saas-instant.manifest.yaml" bash -c "cd '$REPO/apps/control' && node -e \"const y=require('yaml');const d=y.parse(require('fs').readFileSync(process.env.MF,'utf8'));if(d.product.name!==process.env.EVIL||d.product.slug!=='alpha'||d.mail.senderName!=='Mein Produkt')process.exit(1)\""
+  check "name: Manifest bleibt gültiges YAML und trägt den Namen unverändert" env EVIL="$EVIL" MF="$I/installations/alpha/manifests/apps/alpha.yaml" bash -c "cd '$REPO/apps/control' && node -e \"const y=require('yaml');const d=y.parse(require('fs').readFileSync(process.env.MF,'utf8'));if(d.product.name!==process.env.EVIL||d.product.slug!=='alpha'||d.mail.senderName!=='Beispiel-App')process.exit(1)\""
 else
   printf 'skip name: YAML-Rundlauf (yaml-Paket nicht installiert)\n'
 fi
@@ -100,7 +105,7 @@ check "portal: beide .env mit 600" bash -c "[ \"\$(stat -f %Lp '$P/installations
 check "portal: Ports ohne Kollision" bash -c "[ \"\$(grep -h ^CONTROL_WEB_PORT= '$P'/installations/*/.env | sort | uniq -d | wc -l)\" -eq 0 ]"
 check "portal: Registry vorhanden" test -f "$P/portal/registry/registry.json"
 check "portal: Registry nennt alpha" grep -q '"slug": "alpha"' "$P/portal/registry/registry.json"
-check "portal: Registry trägt product.name aus dem Manifest" grep -q '"name": "Mein Produkt"' "$P/portal/registry/registry.json"
+check "portal: Registry trägt product.name aus dem Manifest" grep -q '"name": "Beispiel-App"' "$P/portal/registry/registry.json"
 check "portal: Registry nennt beta" grep -q '"slug": "beta"' "$P/portal/registry/registry.json"
 check "portal: Registry ist gültiges JSON" bash -c "python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d[\"entries\"])==2' '$P/portal/registry/registry.json'"
 check "portal: Registry enthält keine Geheimnisse" bash -c "! grep -Eq 'SECRET|PASSWORD|[0-9a-f]{32}' '$P/portal/registry/registry.json'"

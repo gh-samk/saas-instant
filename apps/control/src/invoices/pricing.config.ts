@@ -1,29 +1,22 @@
 import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { AppsService } from '../apps/apps.service';
 import { ManifestService } from '../manifest/manifest.service';
-import type { BillingManifest } from '../manifest/sections/billing';
+import type { AppManifest } from '../manifest/manifest.types';
+import type { AppBillingManifest } from '../manifest/sections/billing';
 import { PrismaService } from '../prisma/prisma.service';
-import { PriceConfigurationInvalidError } from './invoice.errors';
+import { PriceConfigurationInvalidError, PriceListMissingError } from './invoice.errors';
 import type { PriceTier, PriceTable } from './pricing.types';
 
 /**
- * Die Preistafel — Reihenfolge: Umgebung (`CONTROL_PREISTAFEL`), dann Manifest
- * (`billing.tiers`), dann neutrale Vorgaben.
- *
- * Dieselbe Bauweise wie `CoolifyConfigService`: Vorgaben im Code, Überschreiben
- * über eine Umgebungsvariable. EIN Unterschied, und der ist wesentlich: Eine
- * unlesbare Coolify-Konfiguration führt zu einem sichtbaren Fehler an der
- * Instanzverwaltung. Eine unlesbare PREISTAFEL würde still auf die Vorgaben
- * zurückfallen — und dann steht auf der Rechnung ein anderer Betrag als
- * vereinbart, ohne dass irgendjemand etwas merkt, bis die Kundin anruft.
- *
- * Deshalb wirft `lies()` bei fehlerhafter Konfiguration, und `onModuleInit`
- * ruft `lies()` einmal beim Start auf: Eine kaputte Preistafel verhindert den
- * Start, statt falsche Rechnungen zu erzeugen.
+ * Die Preistafel — Quelle: das App-Manifest (`billing.tiers`), sonst neutrale
+ * Vorgaben; danach die Datenbank (siehe Klasse). Eine unbrauchbare Tafel im
+ * Manifest oder in der Datenbank wirft, statt still auf Vorgaben zurückzufallen:
+ * Sonst stünde auf der Rechnung ein anderer Betrag als vereinbart, und das fiele
+ * erst auf, wenn die Kundin anruft. Der Start bricht deshalb ab.
  */
 
 /**
- * Neutrale Netto-Vorgaben, wenn weder Umgebung noch Manifest Stufen nennen.
+ * Neutrale Netto-Vorgaben, wenn das App-Manifest keine Stufen nennt.
  *
  * Der Jahrespreis ist als ELF MONATSRATEN definiert (10 × 11 = 110 usw.),
  * das Halbjahr knapp unter sechs Monatsraten. `pricing.spec.ts` prüft das nach — damit
@@ -65,11 +58,11 @@ export const PRICE_PRESETS: PriceTable = {
 };
 
 /**
- * Preistafel aus dem Manifest-Abschnitt `billing`; `null`, wenn dort keine
+ * Preistafel aus dem Abschnitt `billing` eines App-Manifests; `null`, wenn dort keine
  * Stufen stehen. Fehlende Preisfelder einer Stufe werden aus `priceCents`
  * abgeleitet (Halbjahr = 5,5 Monatsraten, Jahr = 11 Monatsraten).
  */
-export function priceTableFromManifest(billing: BillingManifest): PriceTable | null {
+export function priceTableFromManifest(billing: AppBillingManifest): PriceTable | null {
   if (billing.tiers.length === 0) return null;
   return {
     tiers: billing.tiers.map((t) => {
@@ -89,9 +82,6 @@ export function priceTableFromManifest(billing: BillingManifest): PriceTable | n
     paymentDueDays: billing.paymentTermDays ?? PRICE_PRESETS.paymentDueDays,
   };
 }
-
-/** Name der Umgebungsvariablen, die die Vorgaben ersetzt. */
-export const PRICE_TABLE_VARIABLE = 'CONTROL_PRICE_TABLE';
 
 /**
  * Prüft eine Preistafel auf die Eigenschaften, ohne die sie falsche Rechnungen
@@ -181,9 +171,6 @@ export function issues(table: PriceTable): string[] {
   return error;
 }
 
-/** Name der Singleton-Zeile in `PriceList`. */
-const PRICE_LIST_ID = 'singleton';
-
 /** Eine Stufe samt Archivstand, wie die Verwaltung sie in der DB führt. */
 export interface StoredPriceTier extends PriceTier {
   archived: boolean;
@@ -197,94 +184,135 @@ export interface StoredPriceList extends PriceTable {
   updatedAt: string | null;
 }
 
+/** Preistafel einer App im Zwischenspeicher: aktive Stufen und archivierte (nur zum Nachschlagen). */
+interface AppPrices {
+  table: PriceTable;
+  archived: PriceTier[];
+}
+
 /**
- * Die Preistafel.
+ * Die Preistafeln — EINE JE APP.
  *
  * QUELLE UND VORRANG: Ist die Datenbank angebunden (`PrismaService`), gilt
  * die Preisliste dort — sie ist die Quelle, die die Betreiberin in der
- * Oberfläche pflegt. Eine LEERE Datenbank wird beim Start EINMAL aus
- * Umgebung → Manifest → Vorgaben befüllt (Reihenfolge wie bisher); danach
- * haben Manifest und Umgebung keinen Einfluss mehr, sonst überschriebe ein
- * Neustart die Eingaben der Betreiberin.
+ * Oberfläche pflegt. Hat eine App noch keine Preisliste, wird sie beim Start
+ * EINMAL aus `billing` des App-Manifests (sonst den Vorgaben) befüllt;
+ * danach hat das Manifest keinen Einfluss mehr, sonst überschriebe
+ * ein Neustart die Eingaben der Betreiberin.
  *
  * `read()` bleibt SYNCHRON: Es liefert den Zwischenspeicher, der beim Start
  * und nach jedem Speichern aus der DB neu gelesen wird. So ändern sich weder
  * die Aufrufer (Rechnung, Aufgaben, Vorschlag) noch deren Tests. Ohne
- * `PrismaService` (reine Unit-Tests) gilt wie früher Umgebung/Manifest/Vorgaben.
+ * `PrismaService` (reine Unit-Tests) gilt Manifest/Vorgaben.
+ *
+ * Ohne Angabe einer App gilt die Standard-App (die einzige aktive, bei
+ * mehreren die erste nach Slug). TODO P2b: Aufrufer ohne App-Kontext
+ * (Rechnung, Stufenprüfung, Preisseite) übergeben die App des Abos; dann
+ * entfällt die Standard-App.
  */
 @Injectable()
 export class PricingConfigService implements OnModuleInit {
   private readonly logger = new Logger(PricingConfigService.name);
 
-  /** Zwischenspeicher der DB-Tafel (nur aktive Stufen); `null` = nicht geladen. */
-  private cache: PriceTable | null = null;
-  /** Archivierte Stufen, nur für Nachschlagen per Schlüssel. */
-  private archived: PriceTier[] = [];
+  /** Zwischenspeicher je App-Id; leer = nicht geladen. */
+  private readonly cache = new Map<string, AppPrices>();
+  private defaultAppId: string | null = null;
 
   constructor(
-    private readonly config: ConfigService,
     @Optional() private readonly manifest?: ManifestService,
     @Optional() private readonly prisma?: PrismaService,
+    /** Stellt sicher, dass die App-Zeilen vor dem Befüllen gespiegelt sind. */
+    @Optional() private readonly apps?: AppsService,
   ) {}
 
   /**
-   * Einmal beim Start lesen (und ggf. die leere DB befüllen). Eine kaputte
-   * Preistafel bricht den Start ab — dasselbe Verhalten wie bei einem
+   * Einmal beim Start lesen (und ggf. fehlende Preislisten befüllen). Eine
+   * kaputte Preistafel bricht den Start ab — dasselbe Verhalten wie bei einem
    * fehlenden `CONTROL_CONFIG_KEY`.
    */
   onModuleInit(): void | Promise<void> {
     // Mit Datenbank asynchron (befüllen + laden); ohne Datenbank wie bisher
     // SYNCHRON, damit eine kaputte Tafel den Start unmittelbar abbricht.
     if (this.prisma) return this.initFromDatabase();
-    const table = this.readFallback();
+    const table = this.readFallback(this.manifest?.defaultApp);
     if (table === PRICE_PRESETS) {
       this.logger.log(
-        `${PRICE_TABLE_VARIABLE} ist nicht gesetzt und das Manifest nennt ` +
-          'keine Stufen (billing.tiers) — es gelten die neutralen Vorgaben.',
+        'Das App-Manifest nennt keine Stufen (billing.tiers) — es gelten die neutralen Vorgaben.',
       );
     } else {
       this.logger.log(
-        `Preistafel aus Umgebung/Manifest: ${table.tiers.length} Stufen.`,
+        `Preistafel aus dem Manifest: ${table.tiers.length} Stufen.`,
       );
     }
   }
 
   private async initFromDatabase(): Promise<void> {
-    const seeded = await this.seedIfEmpty();
-    await this.reload();
+    await this.apps?.ready();
+    const apps = await this.prisma!.app.findMany({
+      where: { active: true },
+      orderBy: { slug: 'asc' },
+    });
+    // Dieselbe Standard-App wie `ManifestService.defaultApp` (erste nach Slug im Manifest).
+    const defaultSlug = this.manifest?.defaultApp?.product.slug;
+    this.defaultAppId = (apps.find((a) => a.slug === defaultSlug) ?? apps[0])?.id ?? null;
+    let seeded = 0;
+    for (const app of apps) {
+      if (await this.seedIfEmpty(app.id, this.manifest?.app(app.slug))) seeded += 1;
+      await this.reload(app.id);
+    }
     this.logger.log(
-      seeded
-        ? `Preisliste einmalig aus Umgebung/Manifest/Vorgaben in die Datenbank übernommen: ${this.read().tiers.length} Stufen.`
-        : `Preisliste aus der Datenbank: ${this.read().tiers.length} Stufen.`,
+      `Preislisten aus der Datenbank: ${apps.length} App(s)` +
+        (seeded > 0 ? `, ${seeded} einmalig aus App-Manifest/Vorgaben übernommen.` : '.'),
     );
   }
 
-  /** Die geltende Preistafel (aktive Stufen). Wirft, wenn die Quelle Unsinn enthält. */
-  read(): PriceTable {
-    return this.cache ?? this.readFallback();
+  /**
+   * Die geltende Preistafel (aktive Stufen) der App. Mit Datenbank gibt es
+   * KEINEN stillen Rückfall auf Vorgaben: Eine unbekannte oder inaktive App-Id
+   * und eine fehlende Standard-App werfen, damit keine Rechnung mit
+   * Vorgabepreisen entsteht. Nur ohne Datenbank (Unit-Tests) gelten Manifest/Vorgaben.
+   */
+  read(appId?: string): PriceTable {
+    if (!this.prisma) return this.readFallback(this.manifest?.defaultApp);
+    const id = appId ?? this.defaultAppId;
+    const hit = id !== null ? this.cache.get(id) : undefined;
+    if (!hit) {
+      throw new PriceListMissingError(
+        appId === undefined
+          ? 'Es ist keine aktive App mit Preisliste eingerichtet.'
+          : `Für die App "${appId}" gibt es keine Preisliste (unbekannt oder inaktiv).`,
+      );
+    }
+    return hit.table;
   }
 
   /** Die Stufe zu einem Schlüssel — auch eine archivierte — oder `null`. */
-  tier(key: string | null): PriceTier | null {
+  tier(key: string | null, appId?: string): PriceTier | null {
     if (key === null) return null;
+    const id = appId ?? this.defaultAppId;
     return (
-      this.read().tiers.find((s) => s.key === key) ??
-      this.archived.find((s) => s.key === key) ??
+      this.read(appId).tiers.find((s) => s.key === key) ??
+      (id !== null ? this.cache.get(id)?.archived.find((s) => s.key === key) : undefined) ??
       null
     );
   }
 
   /** Ist der Schlüssel eine AKTIVE Stufe? */
-  isActive(key: string): boolean {
-    return this.read().tiers.some((s) => s.key === key);
+  isActive(key: string, appId?: string): boolean {
+    return this.read(appId).tiers.some((s) => s.key === key);
   }
 
-  /** Liest die Preisliste aus der DB in den Zwischenspeicher. */
-  async reload(): Promise<StoredPriceList | null> {
-    const stored = await this.readStored();
+  /** Id der Standard-App (siehe Klassenkommentar); `null`, solange keine App geladen ist. */
+  get standardAppId(): string | null {
+    return this.defaultAppId;
+  }
+
+  /** Liest die Preisliste einer App aus der DB in den Zwischenspeicher. */
+  async reload(appId = this.defaultAppId): Promise<StoredPriceList | null> {
+    if (appId === null) return null;
+    const stored = await this.readStored(appId);
     if (stored === null) {
-      this.cache = null;
-      this.archived = [];
+      this.cache.delete(appId);
       return null;
     }
     const table: PriceTable = {
@@ -299,19 +327,20 @@ export class PricingConfigService implements OnModuleInit {
         defects.map((m) => `Preisliste (Datenbank): ${m}`),
       );
     }
-    this.cache = table;
-    this.archived = stored.allTiers.filter((s) => s.archived).map(rowAsTier);
+    this.cache.set(appId, {
+      table,
+      archived: stored.allTiers.filter((s) => s.archived).map(rowAsTier),
+    });
     return stored;
   }
 
-  /** Die gespeicherte Preisliste samt archivierter Stufen; `null` = leer. */
-  async readStored(): Promise<StoredPriceList | null> {
-    if (!this.prisma) return null;
-    const list = await this.prisma.priceList.findUnique({
-      where: { id: PRICE_LIST_ID },
-    });
+  /** Die gespeicherte Preisliste der App samt archivierter Stufen; `null` = leer. */
+  async readStored(appId = this.defaultAppId): Promise<StoredPriceList | null> {
+    if (!this.prisma || appId === null) return null;
+    const list = await this.prisma.priceList.findUnique({ where: { appId } });
     if (!list) return null;
     const rows = await this.prisma.priceTier.findMany({
+      where: { appId },
       orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }],
     });
     return {
@@ -326,27 +355,29 @@ export class PricingConfigService implements OnModuleInit {
   }
 
   /**
-   * Befüllt eine LEERE Datenbank aus Umgebung/Manifest/Vorgaben — genau
+   * Befüllt die Preisliste einer App, falls sie noch keine hat — genau
    * einmal. Eine zweite Instanz, die gleichzeitig startet, legt nichts doppelt
-   * an (`createMany` mit `skipDuplicates`, Singleton per Primärschlüssel).
+   * an (`createMany` mit `skipDuplicates`, Primärschlüssel `appId`).
    */
-  async ensureSeeded(): Promise<boolean> {
-    return this.seedIfEmpty();
+  async ensureSeeded(appId = this.defaultAppId): Promise<boolean> {
+    if (appId === null) return false;
+    const slug = (await this.prisma!.app.findUnique({ where: { id: appId }, select: { slug: true } }))?.slug;
+    return this.seedIfEmpty(appId, slug === undefined ? undefined : this.manifest?.app(slug));
   }
 
-  private async seedIfEmpty(): Promise<boolean> {
+  private async seedIfEmpty(appId: string, app: AppManifest | undefined): Promise<boolean> {
     const prisma = this.prisma!;
     const exists = await prisma.priceList.findUnique({
-      where: { id: PRICE_LIST_ID },
-      select: { id: true },
+      where: { appId },
+      select: { appId: true },
     });
     if (exists) return false;
-    const table = this.readFallback();
+    const table = this.readFallback(app);
     await prisma.$transaction(async (tx) => {
       await tx.priceList.createMany({
         data: [
           {
-            id: PRICE_LIST_ID,
+            appId,
             taxRatePercent: table.taxRate,
             paymentTermDays: table.paymentDueDays,
             averageDays: table.averageDays,
@@ -357,6 +388,7 @@ export class PricingConfigService implements OnModuleInit {
       });
       await tx.priceTier.createMany({
         data: table.tiers.map((s, index) => ({
+          appId,
           key: s.key,
           label: s.label,
           maxPersons: s.maxPersons,
@@ -372,51 +404,15 @@ export class PricingConfigService implements OnModuleInit {
     return true;
   }
 
-  /** Umgebung → Manifest → Vorgaben (die Quelle VOR der Datenbank). */
-  private readFallback(): PriceTable {
-    const raw = this.config.get<string>(PRICE_TABLE_VARIABLE)?.trim();
-    if (!raw) {
-      const fromManifest = this.manifest
-        ? priceTableFromManifest(this.manifest.billing)
-        : null;
-      if (!fromManifest) return PRICE_PRESETS;
-      const defects = issues(fromManifest);
-      if (defects.length > 0) {
-        throw new PriceConfigurationInvalidError(
-          defects.map((m) => `billing.tiers: ${m}`),
-        );
-      }
-      return fromManifest;
+  /** `billing` des App-Manifests, sonst die neutralen Vorgaben (nur zum Befüllen und ohne Datenbank). */
+  private readFallback(app: AppManifest | undefined): PriceTable {
+    const fromManifest = app ? priceTableFromManifest(app.billing) : null;
+    if (!fromManifest) return PRICE_PRESETS;
+    const defects = issues(fromManifest);
+    if (defects.length > 0) {
+      throw new PriceConfigurationInvalidError(defects.map((m) => `billing.tiers: ${m}`));
     }
-
-    let read: unknown;
-    try {
-      read = JSON.parse(raw);
-    } catch (exception) {
-      throw new PriceConfigurationInvalidError([
-        `${PRICE_TABLE_VARIABLE} ist kein gültiges JSON: ` +
-          (exception instanceof Error ? exception.message : String(exception)),
-      ]);
-    }
-    if (typeof read !== 'object' || read === null || Array.isArray(read)) {
-      throw new PriceConfigurationInvalidError([
-        `${PRICE_TABLE_VARIABLE} muss ein Objekt mit dem Feld „stufen" sein.`,
-      ]);
-    }
-
-    // Die Felder neben `stufen` sind einzeln überschreibbar. Wer nur die
-    // Preise ändern will, muss den Steuersatz nicht mitschreiben.
-    const part = read as Partial<PriceTable>;
-    const table: PriceTable = {
-      tiers: (part.tiers ?? PRICE_PRESETS.tiers) as PriceTier[],
-      taxRate: part.taxRate ?? PRICE_PRESETS.taxRate,
-      averageDays: part.averageDays ?? PRICE_PRESETS.averageDays,
-      paymentDueDays: part.paymentDueDays ?? PRICE_PRESETS.paymentDueDays,
-    };
-
-    const defects = issues(table);
-    if (defects.length > 0) throw new PriceConfigurationInvalidError(defects);
-    return table;
+    return fromManifest;
   }
 }
 

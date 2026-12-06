@@ -66,7 +66,7 @@ const DATES = {
   CONTROL_INVOICE_DATE_AHEAD_DAYS: '40000',
 };
 const audit = new AuditService(prisma);
-const prices = new PricingConfigService(env({}));
+const prices = new PricingConfigService();
 
 const PNG = Buffer.concat([
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),

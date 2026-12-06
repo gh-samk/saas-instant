@@ -159,7 +159,7 @@ describe('Löschung nach 90 Tagen', () => {
     expect((await prisma.instance.findUniqueOrThrow({ where: { id: a.instance.id } })).providerRef).toBeNull();
 
     // Jetzt steht die Instanz im Plan des Agenten — und erst jetzt.
-    const plan = new BackupPlanService(prisma, { provisioning: { backup: null }, billing: {} } as never, build());
+    const plan = new BackupPlanService(prisma, { provisioning: { backup: null }, admin: { billing: {} } } as never, build());
     expect(await plan.subdomainsDue()).toContain(a.subdomain);
 
     await confirmByAgent(a.subdomain);
@@ -250,7 +250,7 @@ describe('Löschung nach 90 Tagen', () => {
   it('der Plan nennt vor der Coolify-Löschung und vor Ablauf der Frist nichts', async () => {
     const early = await archived('planfrueh', { daysAgo: PURGE_DAYS - 1, app: false });
     const withApp = await archived('planapp');
-    const plan = new BackupPlanService(prisma, { provisioning: { backup: null }, billing: {} } as never, build());
+    const plan = new BackupPlanService(prisma, { provisioning: { backup: null }, admin: { billing: {} } } as never, build());
     const due = await plan.subdomainsDue();
     expect(due).not.toContain(early.subdomain);
     expect(due).not.toContain(withApp.subdomain);
@@ -349,7 +349,7 @@ describe('Löschung nach 90 Tagen', () => {
     expect((await prisma.instance.findUniqueOrThrow({ where: { id: a.instance.id } })).providerRef).toBe(a.application!.uuid);
 
     // Weder der Plan noch die Annahme von `purged` kennen sie.
-    const plan = new BackupPlanService(prisma, { provisioning: { backup: null }, billing: {} } as never, service);
+    const plan = new BackupPlanService(prisma, { provisioning: { backup: null }, admin: { billing: {} } } as never, service);
     expect(await plan.subdomainsDue()).not.toContain(a.subdomain);
     await confirmByAgent(a.subdomain);
     expect(await prisma.auditLog.count({ where: { action: AUDIT_ACTION.instanceStoragePurged, objectId: a.instance.id } })).toBe(0);
@@ -464,7 +464,7 @@ describe('Löschung nach 90 Tagen', () => {
 
   it('der Plan nennt nichts, solange die Löschung abgeschaltet oder der Tresor gesperrt ist', async () => {
     const a = await archived('planschalter', { daysAgo: PURGE_DAYS, app: false });
-    const manifest = { provisioning: { backup: null }, billing: {} } as never;
+    const manifest = { provisioning: { backup: null }, admin: { billing: {} } } as never;
     expect((await new BackupPlanService(prisma, manifest, build()).response()).purge).toContain(a.subdomain);
     ready = false;
     expect((await new BackupPlanService(prisma, manifest, build()).response()).purge).toEqual([]);

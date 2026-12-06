@@ -1,49 +1,44 @@
 import { sectionAsObject, textField, type ErrorList } from '../validation';
 
 export interface ProductManifest {
-  /** Anzeigename des Produkts (EINZIGE Namensquelle für UI, Mails, Rechnungen, Portal). */
+  /** Anzeigename der App (Mails, Rechnungen, Oberfläche). */
   name: string;
   /** Kurzname für Dateinamen, Bezeichner und Präfixe (a-z, 0-9, Bindestrich). */
   slug: string;
 }
 
+/** Name der Verwaltung, solange das Verwaltungs-Manifest keinen eigenen setzt. */
+export const ADMIN_NAME_PRESET = 'SAAS Verwaltung';
+
+/** Neutrale Angaben für Stellen ohne App (keine App-Manifeste geladen). */
 export const PRODUCT_PRESET: ProductManifest = {
-  name: 'SAAS Verwaltung',
+  name: ADMIN_NAME_PRESET,
   slug: 'saas-instant',
 };
 
-/** Platzhaltername des Beispielmanifests (install.sh ohne --name): gilt nicht als angebunden. */
+/** Platzhaltername des Beispiels (install.sh ohne --name): gilt nicht als eigener Name. */
 export const EXAMPLE_PRODUCT_NAME = 'Mein Produkt';
 
 /**
- * „Angebunden" heißt: Das Manifest benennt eine Software (Name weicht vom
- * Preset und vom Beispielnamen ab). `checkProduct` stellt sicher, dass dann auch ein Slug gesetzt ist.
+ * „Angebunden" heißt: Die Verwaltung trägt einen eigenen Namen (weder Vorgabe
+ * noch Beispielname noch leer).
  */
-export function isBound(product: ProductManifest): boolean {
-  const name = product.name.trim();
-  return (
-    name !== '' &&
-    name !== PRODUCT_PRESET.name &&
-    name !== EXAMPLE_PRODUCT_NAME &&
-    product.slug !== ''
-  );
+export function isBound(name: string | null): boolean {
+  const trimmed = (name ?? '').trim();
+  return trimmed !== '' && trimmed !== ADMIN_NAME_PRESET && trimmed !== EXAMPLE_PRODUCT_NAME;
 }
 
+/** `product` eines App-Manifests: Name und Slug sind Pflicht. */
 export function checkProduct(raw: unknown, error: ErrorList): ProductManifest {
   const o = sectionAsObject(raw, 'product', error);
-  const nameSet = o['name'] !== undefined && o['name'] !== null;
-  const slugSet = o['slug'] !== undefined && o['slug'] !== null;
-  if (nameSet && !slugSet) {
-    error.push(
-      'product.slug: fehlt - ist product.name gesetzt, muss auch product.slug gesetzt sein ' +
-        '(die Verwaltung gehört zu genau einer Software und wird an diesen Slug gebunden)',
-    );
+  for (const key of ['name', 'slug']) {
+    if (o[key] === undefined || o[key] === null) error.push(`product.${key}: fehlt`);
   }
   return {
-    name: textField(o, 'name', 'product', PRODUCT_PRESET.name, error, { notEmpty: true }),
-    slug: textField(o, 'slug', 'product', PRODUCT_PRESET.slug, error, {
+    name: textField(o, 'name', 'product', '', error, { notEmpty: true }),
+    slug: textField(o, 'slug', 'product', '', error, {
       pattern: /^[a-z0-9]+(-[a-z0-9]+)*$/,
-      patternHint: 'nur Kleinbuchstaben, Ziffern und Bindestriche (z. B. "mein-produkt")',
+      patternHint: 'nur Kleinbuchstaben, Ziffern und Bindestriche (z. B. "beispiel-app")',
     }),
   };
 }

@@ -155,32 +155,15 @@ async function scenarioSingle() {
       expect(r2.code !== 0, 'ein zweites Erstkonto wurde angelegt');
     }, STEP_MID);
 
-    // ---- (2) Bindung -------------------------------------------------------
-    await s.step('2a Bindung: abweichender Slug in der Umgebung -> control-api startet NICHT', async () => {
-      const ef = envFile(ctx, slug);
-      setEnvLine(ef, 'SAAS_INSTANT_SLUG', 'e2e-anderes-produkt');
-      const r = await cli(ctx, ['up', slug]);
-      note(ctx, `up mit falschem Slug: exit ${r.code}`);
-      const st = await waitFor(async () => {
-        const x = await stateOf(project, 'control-api');
-        return x && (x.status === 'restarting' || x.status === 'exited' || x.restarts >= 1) ? x : null;
-      }, { timeoutMs: 120_000, intervalMs: 2000, label: 'control-api in Neustartschleife/beendet' });
-      const lg = await waitFor(async () => {
-        const t = await serviceLogs(project, 'control-api', 300);
-        return t.includes('Slug passt nicht') ? t : null;
-      }, { timeoutMs: 60_000, intervalMs: 2000, label: 'Log nennt die Abweichung' });
-      expect(/e2e-anderes-produkt/.test(lg) && /e2e-shop/.test(lg), 'Log nennt die Slugs nicht');
-      const h = await get(`http://127.0.0.1:${port}/api/health`).catch(() => ({ status: 0 }));
-      expect(h.status !== 200, `/api/health antwortet trotz Slug-Abweichung mit 200 (Zustand ${st.status})`);
-    }, STEP_MID);
-
-    await s.step('2b Bindung: Slug zurück -> control-api startet wieder', async () => {
-      setEnvLine(envFile(ctx, slug), 'SAAS_INSTANT_SLUG', slug);
+    // ---- (2) Keine Bindung an eine Software ---------------------------------
+    await s.step('2 Keine Bindung: eine abweichende Kennung in der .env sperrt den Start nicht', async () => {
+      setEnvLine(envFile(ctx, slug), 'SAAS_INSTANT_SLUG', 'e2e-anderes-produkt');
       const r = await cli(ctx, ['up', slug]);
       assert(r.code === 0, `up Exit ${r.code}`);
       await waitStack(project, port, { timeoutMs: 300_000 });
       const c = await get(`http://127.0.0.1:${port}/api/public-config`);
       expect(c.json?.productName === 'Shop Software' && c.json?.bound === true, 'public-config nach Neustart: ' + c.text.slice(0, 120));
+      setEnvLine(envFile(ctx, slug), 'SAAS_INSTANT_SLUG', slug);
     }, STEP_MID);
 
     // ---- Modus-Grenzen -----------------------------------------------------
@@ -286,7 +269,7 @@ async function scenarioPlain() {
 // Szenario C: Modus portal (alpha + add beta, Portal-Container, Browser)
 // ===========================================================================
 function manifestFor(ctx, slug, name) {
-  const ex = readFileSync(join(ctx.dir, 'saas-instant.manifest.example.yaml'), 'utf8').split('\n');
+  const ex = readFileSync(join(ctx.dir, 'manifest.example', 'apps', 'beispiel-app.yaml'), 'utf8').split('\n');
   let inProduct = false;
   const out = ex.map((l) => {
     if (/^product:/.test(l)) { inProduct = true; return l; }
@@ -321,8 +304,10 @@ async function scenarioPortal() {
     }, STEP_LONG);
     await s.step('4b portal: bin/saas-instant add beta startet zweite Verwaltung', async () => {
       // Anzeigename von beta über ein vorab angelegtes Manifest (add kennt keine --name-Option).
-      mkdirSync(join(ctx.dir, 'installations', beta), { recursive: true });
-      writeFileSync(join(ctx.dir, 'installations', beta, 'saas-instant.manifest.yaml'), manifestFor(ctx, beta, 'Beta Verwaltung'));
+      const manifests = join(ctx.dir, 'installations', beta, 'manifests');
+      mkdirSync(join(manifests, 'apps'), { recursive: true });
+      writeFileSync(join(manifests, 'admin.yaml'), readFileSync(join(ctx.dir, 'manifest.example', 'admin.yaml'), 'utf8'));
+      writeFileSync(join(manifests, 'apps', `${beta}.yaml`), manifestFor(ctx, beta, 'Beta Verwaltung'));
       const r = await cli(ctx, ['add', beta]);
       assert(r.code === 0, `add Exit ${r.code}: ${(r.stderr || r.stdout).trim().split('\n').slice(-4).join(' | ')}`);
       pb = Number(parseEnv(envFile(ctx, beta)).CONTROL_WEB_PORT);

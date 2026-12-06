@@ -2,7 +2,7 @@
 # saas-instant: Erstinstallation.
 #
 # Legt je Verwaltung ein Verzeichnis installations/<slug>/ an (.env mit
-# zufälligen Geheimnissen, Rechte 600, Kopie des Beispielmanifests) und startet
+# zufälligen Geheimnissen, Rechte 600, Kopie der Beispielmanifeste) und startet
 # den Control-Stack mit 'docker compose'.
 #
 # Der Modus (single|portal) wird bei der Erstinstallation GEWÄHLT und in
@@ -50,7 +50,7 @@ Verwendung: ./install.sh [Optionen]
 
   --mode single|portal   Betriebsart (nur bei der Erstinstallation wählbar)
   --software <slug>      Kennung der Software (a-z, 0-9, Bindestrich)
-  --name "<Name>"        Anzeigename der Software (kommt als product.name ins Manifest;
+  --name "<Name>"        Anzeigename (kommt als product.name ins App-Manifest und als ui.productName ins Verwaltungs-Manifest;
                          beliebiger Text, 1 bis 200 Zeichen, ohne Steuerzeichen)
   --dir <pfad>           Zielverzeichnis (Vorgabe: Ordner dieses Skripts)
   --host <name>          Hostname für die Adressen (Vorgabe: localhost)
@@ -241,7 +241,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   if [ "$EXISTING" -eq 1 ]; then
     info "Trockenlauf: Installation '$SLUG' besteht bereits; sie bliebe unverändert."
   else
-    info "Trockenlauf: Es würden angelegt: $TARGET/.env, $TARGET/saas-instant.manifest.yaml"
+    info "Trockenlauf: Es würden angelegt: $TARGET/.env, $TARGET/manifests/admin.yaml, $TARGET/manifests/apps/$SLUG.yaml"
   fi
   if [ "$MODE" = "portal" ]; then
     info "Trockenlauf: Die Portal-Registry würde aktualisiert ($PORTAL_DIR/registry/registry.json)."
@@ -354,7 +354,7 @@ else
     printf 'BACKUP_REPORT_KEY=%s\n' "$(secret 32)"
     printf '# Passwort der schreibgeschützten Datenbankrolle des Backup-Agents (nur pg_dump).\n'
     printf 'BACKUP_DB_PASSWORD=%s\n' "$(secret 32)"
-    printf 'MANIFEST_FILE=%s\n' "$TARGET/saas-instant.manifest.yaml"
+    printf 'MANIFEST_HOST_DIR=%s\n' "$TARGET/manifests"
   } > "$TARGET/.env"
   chmod 600 "$TARGET/.env"
   info "Angelegt: $TARGET/.env (Rechte 600, Port $PORT)"
@@ -363,16 +363,23 @@ fi
 # Bestehende Installationen bekommen das Passwort der Agent-Rolle nachträglich (vorhandene Werte bleiben).
 env_add "$TARGET/.env" BACKUP_DB_PASSWORD "$(secret 32)"
 
-if [ ! -f "$TARGET/saas-instant.manifest.yaml" ]; then
-  EXAMPLE="$SRC_DIR/saas-instant.manifest.example.yaml"
-  [ -f "$EXAMPLE" ] || EXAMPLE="$ROOT_DIR/saas-instant.manifest.example.yaml"
-  [ -f "$EXAMPLE" ] || die "Beispielmanifest saas-instant.manifest.example.yaml nicht gefunden."
-  # Slug und (optional) Name im Abschnitt `product:` setzen. Die Werte gehen
+if [ ! -f "$TARGET/manifests/admin.yaml" ]; then
+  EXAMPLE_DIR="$SRC_DIR/manifest.example"
+  [ -d "$EXAMPLE_DIR" ] || EXAMPLE_DIR="$ROOT_DIR/manifest.example"
+  [ -f "$EXAMPLE_DIR/admin.yaml" ] && [ -f "$EXAMPLE_DIR/apps/beispiel-app.yaml" ] || die "Beispielmanifeste manifest.example/ nicht gefunden."
+  mkdir -p "$TARGET/manifests/apps"
+  # Slug und (optional) Name im Abschnitt `product:` des App-Manifests setzen. Die Werte gehen
   # per Umgebung an awk (ENVIRON), nicht per Quoting in ein Skript: Anführungszeichen,
   # Backticks, $(...) und Backslashes im Namen bleiben reiner Text. Im YAML steht der
   # Name in doppelten Anführungszeichen, `\` und `"` sind maskiert.
   NAME_YAML="${NAME//\\/\\\\}"
   NAME_YAML="${NAME_YAML//\"/\\\"}"
+  # Mit --name heißt auch die Verwaltung so (ui.productName im Verwaltungs-Manifest).
+  MF_NAME="$NAME_YAML" awk '
+    BEGIN { name = ENVIRON["MF_NAME"] }
+    name != "" && /^[ \t]+# productName:/ { match($0, /^[ \t]+/); print substr($0, 1, RLENGTH) "productName: \"" name "\""; next }
+    { print }
+  ' "$EXAMPLE_DIR/admin.yaml" > "$TARGET/manifests/admin.yaml"
   MF_SLUG="$SLUG" MF_NAME="$NAME_YAML" awk '
     BEGIN { slug = ENVIRON["MF_SLUG"]; name = ENVIRON["MF_NAME"] }
     /^product:/ { inproduct = 1; print; next }
@@ -382,11 +389,13 @@ if [ ! -f "$TARGET/saas-instant.manifest.yaml" ]; then
       match($0, /^[ \t]+/); print substr($0, 1, RLENGTH) "name: \"" name "\""; next
     }
     { print }
-  ' "$EXAMPLE" > "$TARGET/saas-instant.manifest.yaml"
-  chmod 644 "$TARGET/saas-instant.manifest.yaml"
-  info "Angelegt: $TARGET/saas-instant.manifest.yaml (bitte anpassen)"
+  ' "$EXAMPLE_DIR/apps/beispiel-app.yaml" > "$TARGET/manifests/apps/$SLUG.yaml"
+  chmod 644 "$TARGET/manifests/admin.yaml" "$TARGET/manifests/apps/$SLUG.yaml"
+  info "Angelegt: $TARGET/manifests/admin.yaml und $TARGET/manifests/apps/$SLUG.yaml (bitte anpassen)"
+elif [ ! -f "$TARGET/manifests/apps/$SLUG.yaml" ]; then
+  warn "In $TARGET/manifests/ fehlt apps/$SLUG.yaml: '$SLUG' hat kein App-Manifest und wird ohne diese App gestartet. Datei anlegen (Vorlage: manifest.example/apps/beispiel-app.yaml)."
 elif [ -n "$NAME" ]; then
-  warn "Das Manifest von '$SLUG' besteht bereits und bleibt unverändert; --name wurde nicht übernommen (product.name dort von Hand ändern)."
+  warn "Die Manifeste von '$SLUG' bestehen bereits und bleiben unverändert; --name wurde nicht übernommen (product.name in manifests/apps/$SLUG.yaml von Hand ändern)."
 fi
 
 # Basisdomain der Instanzen aus dem Manifest in die .env übernehmen. Compose
@@ -394,7 +403,7 @@ fi
 # Oberfläche die volle Instanz-Adresse verlinkt. Der Platzhalter example.com
 # aus dem Beispielmanifest wird nicht übernommen; eine vorhandene Zeile bleibt.
 if ! grep -q '^CONTROL_INSTANCE_BASE_DOMAIN=' "$TARGET/.env"; then
-  BASE_DOMAIN="$(sed -n 's/^ *instanceDomainBase: *//p' "$TARGET/saas-instant.manifest.yaml" | head -n 1 | sed 's/ *#.*$//' | tr -d '\r' | tr -d "\"'")"
+  BASE_DOMAIN="$(sed -n 's/^ *instanceDomainBase: *//p' "$TARGET/manifests/apps/$SLUG.yaml" 2>/dev/null | head -n 1 | sed 's/ *#.*$//' | tr -d '\r' | tr -d "\"'")"
   case "$BASE_DOMAIN" in
     ''|example.com) ;;
     *[!a-zA-Z0-9.-]*) warn "provisioning.instanceDomainBase im Manifest ist keine Domain; nicht in die .env übernommen." ;;
@@ -425,8 +434,8 @@ write_registry() {
       p="$(sed -n 's/^CONTROL_WEB_PORT=//p' "$f" | head -n 1)"
       h="$(sed -n 's/^CONTROL_APP_URL=http:\/\/\([^:]*\):.*/\1/p' "$f" | head -n 1)"
       [ -n "$s" ] && [ -n "$p" ] || continue
-      # Anzeigename = product.name aus dem kopierten Manifest (einfache Heuristik)
-      m="$(dirname "$f")/saas-instant.manifest.yaml"
+      # Anzeigename = product.name aus dem kopierten App-Manifest (einfache Heuristik)
+      m="$(dirname "$f")/manifests/apps/$s.yaml"
       n=""
       if [ -f "$m" ]; then
         n="$(sed -n '/^product:/,/^[^ #]/p' "$m" | sed -n 's/^ *name: *//p' | head -n 1 | tr -d '\r')"

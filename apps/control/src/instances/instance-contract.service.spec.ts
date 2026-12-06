@@ -7,9 +7,16 @@ import {
   sanitize,
 } from './instance-contract.service';
 
-function contractWith(values: Record<string, string | undefined>, provisioning?: object) {
+function contractWith(
+  values: Record<string, string | undefined>,
+  provisioning?: object,
+  ownApplications: string[] = [],
+) {
   const config = { get: (name: string) => values[name] } as unknown as ConfigService;
-  const manifest = provisioning === undefined ? undefined : ({ provisioning } as unknown as ManifestService);
+  const manifest =
+    provisioning === undefined
+      ? undefined
+      : ({ provisioning, admin: { provisioning: { ownApplications } } } as unknown as ManifestService);
   return new InstanceContractService(config, manifest);
 }
 
@@ -142,8 +149,8 @@ describe('Die eigenen Anwendungen des Betriebs', () => {
     expect(contractWith({}).ownApplications()).toEqual([]);
   });
 
-  it('kommen aus dem Manifest, wenn die Umgebung nichts sagt', () => {
-    expect(contractWith({}, { ownApplications: ['instanz-control', 'instanz-webseite'] }).ownApplications()).toEqual([
+  it('kommen aus dem Verwaltungs-Manifest, wenn die Umgebung nichts sagt', () => {
+    expect(contractWith({}, {}, ['instanz-control', 'instanz-webseite']).ownApplications()).toEqual([
       'instanz-control',
       'instanz-webseite',
     ]);
@@ -152,7 +159,8 @@ describe('Die eigenen Anwendungen des Betriebs', () => {
   it('werden von der Umgebung vor dem Manifest ueberstimmt und verdraengen es', () => {
     const k = contractWith(
       { CONTROL_COOLIFY_OWN_APPLICATIONS: ' instanz-eins , , instanz-zwei ,' },
-      { ownApplications: ['instanz-aus-manifest'] },
+      {},
+      ['instanz-aus-manifest'],
     );
     expect(k.ownApplications()).toEqual(['instanz-eins', 'instanz-zwei']);
   });
@@ -161,7 +169,7 @@ describe('Die eigenen Anwendungen des Betriebs', () => {
     // Wer die Variable leer setzt, will alles sehen. Auf die Vorgabe
     // zurückzufallen wäre das Gegenteil dessen, was dasteht.
     expect(
-      contractWith({ CONTROL_COOLIFY_OWN_APPLICATIONS: '' }, { ownApplications: ['x'] }).ownApplications(),
+      contractWith({ CONTROL_COOLIFY_OWN_APPLICATIONS: '' }, {}, ['x']).ownApplications(),
     ).toEqual([]);
   });
 });

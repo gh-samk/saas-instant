@@ -1,5 +1,5 @@
 import type { ConfigService } from '@nestjs/config';
-import { checkBilling } from '../../manifest/sections/billing';
+import { checkAdminBilling } from '../../manifest/sections/billing';
 import type { ManifestService } from '../../manifest/manifest.service';
 import {
   ISSUER_PRESETS,
@@ -12,10 +12,10 @@ const env = (values: Record<string, string> = {}) =>
 
 function withManifest(billing: unknown, values: Record<string, string> = {}) {
   const error: string[] = [];
-  const parsed = checkBilling(billing, error);
+  const parsed = checkAdminBilling(billing, error);
   expect(error).toEqual([]);
   return new IssuerConfigService(env(values), {
-    billing: parsed,
+    admin: { billing: parsed },
   } as unknown as ManifestService);
 }
 

@@ -52,7 +52,7 @@ const actor = { userId: null, name: 'sam' };
 
 const audit = new AuditService(prisma);
 const emptyEnvironment = { get: () => undefined } as unknown as ConfigService;
-const prices = new PricingConfigService(emptyEnvironment);
+const prices = new PricingConfigService();
 
 /**
  * EINE ECHTE (NICHT-PLATZHALTER-)AUSSTELLERIN.

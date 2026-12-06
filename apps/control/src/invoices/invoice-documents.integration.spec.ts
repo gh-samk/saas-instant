@@ -71,7 +71,7 @@ const env = (values: Record<string, string>) =>
   ({ get: (name: string) => values[name] }) as unknown as ConfigService;
 
 const audit = new AuditService(prisma);
-const prices = new PricingConfigService(env({}));
+const prices = new PricingConfigService();
 const issuer = new IssuerConfigService(env(ISSUER_ENV));
 const service = new InvoiceService(prisma, audit, prices, issuer, env(ISSUER_ENV));
 

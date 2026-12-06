@@ -2,7 +2,7 @@
 
 Wie saas-instant Rechnungen erzeugt, was beim Festschreiben geschieht und was das
 System bei der Zahlung **nicht** tut. Preise und Ausstellerdaten kommen aus dem
-Software-Manifest (`billing`, siehe `saas-instant.manifest.example.yaml`) oder aus
+Manifest (Preise je App im App-Manifest, Aussteller in `admin.yaml`, siehe `manifest.example/`) oder aus
 Umgebungsvariablen.
 
 > Die Texte auf den Belegen sind in v1 deutsch und auf deutsches Recht
@@ -85,8 +85,8 @@ Rechnung verhindern eine Zeilensperre und ein eindeutiger Datenbankschlüssel.
 Die Preisliste lebt in der Datenbank und wird unter **Einstellungen → Preise**
 gepflegt (Stufen, Steuersatz, Zahlungsziel, Stufen lassen sich archivieren). Beim
 ersten Start ohne Preisliste übernimmt die Verwaltung sie einmalig in der Reihenfolge
-Umgebung (`CONTROL_PRICE_TABLE`, JSON), Manifest (`billing.tiers`), neutrale Vorgaben;
-danach haben Umgebung und Manifest keinen Einfluss mehr. Dasselbe gilt für die
+je App aus dem App-Manifest (`billing.tiers`), sonst neutrale Vorgaben;
+danach hat das Manifest keinen Einfluss mehr. Dasselbe gilt für die
 Ausstellerdaten (**Einstellungen → Firmendaten**, mit Logo und Akzentfarbe für das
 PDF). Stufen richten sich nach der Zahl
 aktiver Personen. Je Stufe gibt es Monats-, Halbjahres- und Jahrespreis sowie

@@ -2,10 +2,13 @@
 CREATE TYPE "UserRole" AS ENUM ('owner', 'administrator', 'staff');
 
 -- CreateEnum
+CREATE TYPE "AccessRole" AS ENUM ('admin', 'staff');
+
+-- CreateEnum
 CREATE TYPE "EmergencyKind" AS ENUM ('passkey', 'password');
 
 -- CreateEnum
-CREATE TYPE "CompanyStatus" AS ENUM ('inquiry', 'demo', 'pilot_approved', 'pilot_running', 'paying', 'review_pending', 'dormant', 'ended');
+CREATE TYPE "CompanyStatus" AS ENUM ('inquiry', 'trial', 'paying', 'exempt', 'ended');
 
 -- CreateEnum
 CREATE TYPE "PaymentInterval" AS ENUM ('yearly', 'half_yearly', 'monthly');
@@ -64,6 +67,10 @@ CREATE TABLE "User" (
     "failedAttempts" INTEGER NOT NULL DEFAULT 0,
     "lockedUntil" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "ssoSubject" TEXT,
+    "ssoIssuer" TEXT,
+    "accessRole" "AccessRole" NOT NULL DEFAULT 'admin',
+    "emergency" BOOLEAN NOT NULL DEFAULT false,
 
     CONSTRAINT "User_pkey" PRIMARY KEY ("id")
 );
@@ -155,6 +162,7 @@ CREATE TABLE "Company" (
     "billingEmail" TEXT,
     "contactName" TEXT,
     "contactEmail" TEXT,
+    "contactEmailIdx" TEXT,
     "contactPhone" TEXT,
     "contactRole" TEXT,
     "deputyName" TEXT,
@@ -163,6 +171,7 @@ CREATE TABLE "Company" (
     "deputyRole" TEXT,
     "status" "CompanyStatus" NOT NULL DEFAULT 'inquiry',
     "lastStatusChangeAt" DATE,
+    "endedAt" DATE,
     "priceTier" TEXT,
     "customAmount" DECIMAL(10,2),
     "paymentInterval" "PaymentInterval",
@@ -200,8 +209,9 @@ CREATE TABLE "Instance" (
     "id" TEXT NOT NULL,
     "companyId" TEXT NOT NULL,
     "subdomain" TEXT NOT NULL,
-    "coolifyApplicationId" TEXT,
-    "coolifyDatabaseId" TEXT,
+    "provider" TEXT NOT NULL DEFAULT 'coolify',
+    "providerRef" TEXT,
+    "environmentEncrypted" TEXT,
     "metricsTokenEncrypted" TEXT,
     "setupTokenEncrypted" TEXT,
     "status" "InstanceStatus" NOT NULL DEFAULT 'provisioning',
@@ -225,6 +235,7 @@ CREATE TABLE "Backup" (
     "kind" "BackupKind" NOT NULL DEFAULT 'instance',
     "objectKey" TEXT,
     "sha256" TEXT,
+    "uploadsSha256" TEXT,
     "status" TEXT NOT NULL DEFAULT 'ok',
     "verifiedAt" TIMESTAMP(3),
 
@@ -310,6 +321,7 @@ CREATE TABLE "Invoice" (
     "servicePeriodFrom" DATE NOT NULL,
     "servicePeriodUntil" DATE NOT NULL,
     "dueDate" DATE NOT NULL,
+    "dueDateManual" BOOLEAN NOT NULL DEFAULT true,
     "status" "InvoiceStatus" NOT NULL DEFAULT 'draft',
     "paymentDate" DATE,
     "paidAmount" DECIMAL(10,2),
@@ -357,6 +369,7 @@ CREATE TABLE "Invoice" (
     "issuerIban" TEXT,
     "issuerBic" TEXT,
     "issuerBankName" TEXT,
+    "issuerLayout" JSONB,
     "currency" TEXT NOT NULL DEFAULT 'EUR',
     "paymentMeansCode" TEXT NOT NULL DEFAULT '58',
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -368,6 +381,7 @@ CREATE TABLE "Invoice" (
 CREATE TABLE "InvoiceLine" (
     "id" TEXT NOT NULL,
     "invoiceId" TEXT NOT NULL,
+    "position" INTEGER,
     "label" TEXT NOT NULL,
     "unit" TEXT,
     "description" TEXT,
@@ -412,6 +426,7 @@ CREATE TABLE "MailDelivery" (
     "id" TEXT NOT NULL,
     "companyId" TEXT,
     "recipientAddress" TEXT NOT NULL,
+    "recipientIdx" TEXT,
     "channel" "MailChannel" NOT NULL,
     "subject" TEXT NOT NULL,
     "contentSnapshot" TEXT NOT NULL,
@@ -433,6 +448,7 @@ CREATE TABLE "MailDelivery" (
 CREATE TABLE "Consent" (
     "id" TEXT NOT NULL,
     "email" TEXT NOT NULL,
+    "emailIdx" TEXT,
     "companyId" TEXT,
     "status" "ConsentStatus" NOT NULL DEFAULT 'unconfirmed',
     "subscribedAt" TIMESTAMP(3),
@@ -493,16 +509,31 @@ CREATE TABLE "FeatureFlag" (
 -- CreateTable
 CREATE TABLE "Installation" (
     "id" TEXT NOT NULL DEFAULT 'singleton',
-    "slug" TEXT NOT NULL,
-    "productName" TEXT NOT NULL,
-    "boundAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "name" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "Installation_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
+CREATE TABLE "App" (
+    "id" TEXT NOT NULL,
+    "slug" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "manifestText" TEXT NOT NULL,
+    "manifestHash" TEXT NOT NULL,
+    "active" BOOLEAN NOT NULL DEFAULT true,
+    "demoEnabled" BOOLEAN NOT NULL,
+    "trialDays" INTEGER NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "App_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "PriceList" (
-    "id" TEXT NOT NULL DEFAULT 'singleton',
+    "appId" TEXT NOT NULL,
     "taxRatePercent" DECIMAL(5,2) NOT NULL,
     "paymentTermDays" INTEGER NOT NULL,
     "averageDays" INTEGER NOT NULL,
@@ -510,12 +541,13 @@ CREATE TABLE "PriceList" (
     "updatedAt" TIMESTAMP(3) NOT NULL,
     "updatedBy" TEXT,
 
-    CONSTRAINT "PriceList_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "PriceList_pkey" PRIMARY KEY ("appId")
 );
 
 -- CreateTable
 CREATE TABLE "PriceTier" (
     "id" TEXT NOT NULL,
+    "appId" TEXT NOT NULL,
     "key" TEXT NOT NULL,
     "label" TEXT NOT NULL,
     "maxPersons" INTEGER,
@@ -555,7 +587,8 @@ CREATE TABLE "InstanceRestore" (
     "instanceId" TEXT NOT NULL,
     "backupId" TEXT NOT NULL,
     "newSubdomain" TEXT NOT NULL,
-    "coolifyApplicationId" TEXT,
+    "providerRef" TEXT,
+    "environmentEncrypted" TEXT,
     "status" TEXT NOT NULL,
     "message" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -564,11 +597,69 @@ CREATE TABLE "InstanceRestore" (
     CONSTRAINT "InstanceRestore_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "IssuerProfile" (
+    "id" TEXT NOT NULL DEFAULT 'singleton',
+    "data" JSONB NOT NULL,
+    "accentColor" TEXT,
+    "logo" BYTEA,
+    "logoMime" TEXT,
+    "logoSha256" TEXT,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+    "updatedBy" TEXT,
+
+    CONSTRAINT "IssuerProfile_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "Vault" (
+    "id" TEXT NOT NULL,
+    "kind" TEXT NOT NULL,
+    "label" TEXT NOT NULL,
+    "userId" TEXT,
+    "kdf" TEXT NOT NULL DEFAULT 'argon2id',
+    "kdfMemoryKib" INTEGER NOT NULL,
+    "kdfTimeCost" INTEGER NOT NULL,
+    "kdfParallelism" INTEGER NOT NULL,
+    "salt" BYTEA NOT NULL,
+    "iv" BYTEA NOT NULL,
+    "tag" BYTEA NOT NULL,
+    "wrappedDek" BYTEA NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "Vault_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "SsoSession" (
+    "id" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "ssoSid" TEXT NOT NULL,
+    "stepUpAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "endedAt" TIMESTAMP(3),
+
+    CONSTRAINT "SsoSession_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "SsoAttempt" (
+    "id" TEXT NOT NULL,
+    "stateHash" TEXT NOT NULL,
+    "startedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "consumedAt" TIMESTAMP(3),
+
+    CONSTRAINT "SsoAttempt_pkey" PRIMARY KEY ("id")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "User_username_key" ON "User"("username");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "User_ssoSubject_key" ON "User"("ssoSubject");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "PasskeyCredential_credentialId_key" ON "PasskeyCredential"("credentialId");
@@ -596,6 +687,9 @@ CREATE INDEX "EmergencyEnrollment_userId_idx" ON "EmergencyEnrollment"("userId")
 
 -- CreateIndex
 CREATE INDEX "Company_status_idx" ON "Company"("status");
+
+-- CreateIndex
+CREATE INDEX "Company_contactEmailIdx_idx" ON "Company"("contactEmailIdx");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "Instance_companyId_key" ON "Instance"("companyId");
@@ -670,16 +764,19 @@ CREATE INDEX "MailDelivery_templateId_idx" ON "MailDelivery"("templateId");
 CREATE INDEX "MailDelivery_recipientAddress_createdAt_idx" ON "MailDelivery"("recipientAddress", "createdAt");
 
 -- CreateIndex
+CREATE INDEX "MailDelivery_recipientIdx_createdAt_idx" ON "MailDelivery"("recipientIdx", "createdAt");
+
+-- CreateIndex
 CREATE INDEX "MailDelivery_nextAttemptFrom_idx" ON "MailDelivery"("nextAttemptFrom");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "Consent_emailIdx_key" ON "Consent"("emailIdx");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "Consent_confirmationToken_key" ON "Consent"("confirmationToken");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "Consent_unsubscribeToken_key" ON "Consent"("unsubscribeToken");
-
--- CreateIndex
-CREATE UNIQUE INDEX "Consent_email_key" ON "Consent"("email");
 
 -- CreateIndex
 CREATE INDEX "AuditLog_userId_idx" ON "AuditLog"("userId");
@@ -694,7 +791,10 @@ CREATE INDEX "AuditLog_action_idx" ON "AuditLog"("action");
 CREATE INDEX "Inquiry_companyId_kind_idx" ON "Inquiry"("companyId", "kind");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "PriceTier_key_key" ON "PriceTier"("key");
+CREATE UNIQUE INDEX "App_slug_key" ON "App"("slug");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PriceTier_appId_key_key" ON "PriceTier"("appId", "key");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "InstanceRestore_newSubdomain_key" ON "InstanceRestore"("newSubdomain");
@@ -704,6 +804,18 @@ CREATE INDEX "InstanceRestore_instanceId_idx" ON "InstanceRestore"("instanceId")
 
 -- CreateIndex
 CREATE INDEX "InstanceRestore_backupId_idx" ON "InstanceRestore"("backupId");
+
+-- CreateIndex
+CREATE INDEX "Vault_kind_idx" ON "Vault"("kind");
+
+-- CreateIndex
+CREATE INDEX "SsoSession_ssoSid_idx" ON "SsoSession"("ssoSid");
+
+-- CreateIndex
+CREATE INDEX "SsoSession_userId_idx" ON "SsoSession"("userId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "SsoAttempt_stateHash_key" ON "SsoAttempt"("stateHash");
 
 -- AddForeignKey
 ALTER TABLE "PasskeyCredential" ADD CONSTRAINT "PasskeyCredential_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -766,20 +878,28 @@ ALTER TABLE "AuditLog" ADD CONSTRAINT "AuditLog_userId_fkey" FOREIGN KEY ("userI
 ALTER TABLE "Inquiry" ADD CONSTRAINT "Inquiry_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "PriceList" ADD CONSTRAINT "PriceList_appId_fkey" FOREIGN KEY ("appId") REFERENCES "App"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "PriceTier" ADD CONSTRAINT "PriceTier_appId_fkey" FOREIGN KEY ("appId") REFERENCES "App"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "InstanceRestore" ADD CONSTRAINT "InstanceRestore_instanceId_fkey" FOREIGN KEY ("instanceId") REFERENCES "Instance"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "InstanceRestore" ADD CONSTRAINT "InstanceRestore_backupId_fkey" FOREIGN KEY ("backupId") REFERENCES "Backup"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
+-- AddForeignKey
+ALTER TABLE "SsoSession" ADD CONSTRAINT "SsoSession_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- ---------------------------------------------------------------------------
 -- HAND GESCHRIEBENER TEIL (nicht von Prisma erzeugt; bei jeder Neuerzeugung der
 -- Baseline unveraendert anhaengen).
 -- ---------------------------------------------------------------------------
 
--- Singletons: je Tabelle genau eine Zeile.
+-- Singletons: je Tabelle genau eine Zeile. (Die Preisliste ist je App eine Zeile, kein Singleton.)
 ALTER TABLE "Installation" ADD CONSTRAINT "Installation_singleton_check" CHECK ("id" = 'singleton');
-ALTER TABLE "PriceList" ADD CONSTRAINT "PriceList_singleton_check" CHECK ("id" = 'singleton');
+ALTER TABLE "IssuerProfile" ADD CONSTRAINT "IssuerProfile_singleton" CHECK ("id" = 'singleton');
 ALTER TABLE "BackupTarget" ADD CONSTRAINT "BackupTarget_singleton_check" CHECK ("id" = 'singleton');
 
 -- GoBD-SCHUTZ AUF DATENBANKEBENE.
