@@ -9,13 +9,15 @@ import { join } from 'node:path';
  */
 
 const MIGRATIONS = join(__dirname, '..', 'prisma', 'migrations');
-const directories = readdirSync(MIGRATIONS, { withFileTypes: true }).filter((e) => e.isDirectory());
-const SQL = readFileSync(join(MIGRATIONS, directories[0]!.name, 'migration.sql'), 'utf8');
+const directories = readdirSync(MIGRATIONS, { withFileTypes: true })
+  .filter((e) => e.isDirectory())
+  .sort((a, b) => a.name.localeCompare(b.name));
+const BASELINE = directories.find((d) => d.name.endsWith('_baseline'))!;
+const SQL = readFileSync(join(MIGRATIONS, BASELINE.name, 'migration.sql'), 'utf8');
 
 describe('Baseline-Migration', () => {
-  it('ist die einzige Migration', () => {
-    expect(directories.map((d) => d.name)).toHaveLength(1);
-    expect(directories[0]!.name).toMatch(/_baseline$/);
+  it('gibt es genau einmal; spätere Migrationen sind additiv', () => {
+    expect(directories.filter((d) => d.name.endsWith('_baseline'))).toHaveLength(1);
   });
 
   it('kennt die sieben Abo-Phasen mit Vorgabe, Index und je App ein Abo je Organisation', () => {

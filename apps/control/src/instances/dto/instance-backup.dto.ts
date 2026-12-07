@@ -1,16 +1,20 @@
-import { IsNotEmpty, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
 import { SUBDOMAIN_MAX } from '../subdomain';
 import { SecondFactorEvidenceDto } from '../../backup-settings/dto/backup-settings.dto';
 
 /** POST /api/instances/:id/restores. */
 export class RestoreStartDto extends SecondFactorEvidenceDto {
+  /** Fehlt sie, gilt die jüngste wiederherstellbare Sicherung (Standard: die der letzten Nacht). */
+  @IsOptional()
   @IsUUID('all', { message: 'Die Sicherung ist ungültig.' })
-  backupId!: string;
+  backupId?: string;
 
+  /** Zwischenadresse der wiederhergestellten Anwendung; fehlt sie, heißt sie `<subdomain>-r<JJJJMMTT>`. */
+  @IsOptional()
   @IsString()
   @IsNotEmpty({ message: 'Die neue Subdomain fehlt.' })
   @MaxLength(SUBDOMAIN_MAX)
-  newSubdomain!: string;
+  newSubdomain?: string;
 
   /**
    * Privater age-Schlüssel. WRITE-ONLY: nur im Arbeitsspeicher, geht an den

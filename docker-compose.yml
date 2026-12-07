@@ -95,6 +95,7 @@ services:
       # dem Webseiten-nginx ein TLS-Proxy, ist es 3. Siehe docs/installation.md.
       CONTROL_INQUIRY_TRUST_PROXY: ${CONTROL_INQUIRY_TRUST_PROXY:-2}
       CONTROL_SCHEDULE_ENABLED: ${CONTROL_SCHEDULE_ENABLED:-ja}
+      CONTROL_AUTO_UPDATE_ENABLED: ${CONTROL_AUTO_UPDATE_ENABLED:-nein}
 
       # --- Optionale Werte: Durchreichen unter dem Namen, den der Code liest --
       # Schreibweise `NAME:` ohne Wert = Durchreichen. Steht der Wert in der

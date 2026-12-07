@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import {
+import { IsBoolean,
   ArrayMaxSize,
   IsArray,
   IsEmail,
@@ -270,6 +270,11 @@ export class PaymentDetailsDto {
 export class EvidenceDto {
   @IsOptional() @IsString() @MaxLength(1024) currentPassword?: string;
   @IsOptional() @IsString() @MaxLength(6) totpCode?: string;
+}
+
+/** Update einer Instanz; nach einem gescheiterten Update muss das Risiko ausdrücklich bestätigt werden. */
+export class UpdateInstanceDto extends EvidenceDto {
+  @IsOptional() @IsBoolean() acknowledgeFailure?: boolean;
 }
 
 /** Freigabe einer Buchung: optional die Preisstufe (Schlüssel einer aktiven Stufe aus der Preisliste der App des Abos). */

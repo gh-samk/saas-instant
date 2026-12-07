@@ -223,10 +223,19 @@ export function CompanyOverview({
   const [hasInvoice, setHasInvoice] = useState<boolean | null | undefined>(
     undefined,
   );
+  // Bei mehreren Abos gibt es mehrere Instanzen; die Abfrage ohne `?app=` wäre ein 409. Der Schritt ist dann erst
+  // erledigt, wenn jedes Abo eine Instanz hat — das steht in den Abos selbst.
+  const multiApp = company.subscriptions.length > 1;
+  const withoutInstance = company.subscriptions.filter((s) => s.instanceStatus === null);
+  const withInstance = company.subscriptions.length - withoutInstance.length;
+  const allHaveInstance = withoutInstance.length === 0;
   useEffect(() => {
+    if (multiApp) {
+      setHasInstance(allHaveInstance);
+      return;
+    }
     let aborted = false;
     setHasInstance(undefined);
-    setHasInvoice(undefined);
     fetchInstance(company.id)
       .then((instance) => {
         if (!aborted) setHasInstance(instance != null);
@@ -234,6 +243,13 @@ export function CompanyOverview({
       .catch(() => {
         if (!aborted) setHasInstance(null);
       });
+    return () => {
+      aborted = true;
+    };
+  }, [company.id, multiApp, allHaveInstance]);
+  useEffect(() => {
+    let aborted = false;
+    setHasInvoice(undefined);
     fetchInvoices(company.id)
       .then((invoices) => {
         if (!aborted) setHasInvoice(invoices.length > 0);
@@ -365,7 +381,13 @@ export function CompanyOverview({
                           {STEP_TEXT[step.id].title}
                         </p>
                         <p className="text-[13px] text-leise break-words">
-                          {STEP_TEXT[step.id].hint}
+                          {step.id === 'instance' && withInstance > 0 && withoutInstance.length > 0
+                            ? t('components.companyOverview.stepInstanceHintPartial', {
+                                done: withInstance,
+                                total: company.subscriptions.length,
+                                apps: withoutInstance.map((s) => s.appName).join(', '),
+                              })
+                            : STEP_TEXT[step.id].hint}
                         </p>
                       </div>
                       <Button

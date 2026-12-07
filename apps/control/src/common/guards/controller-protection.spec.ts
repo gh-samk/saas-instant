@@ -468,6 +468,8 @@ describe('Jeder Controller ist entschieden', () => {
         'VaultController.removePassphrase',
         'InstanceBackupsController.startRecovery',
         'InstanceBackupsController.adopt',
+        'InstanceConfidentialController.update',
+        'AppSettingsController.checkVersions',
         'MailLogController.list',
         'MailLogController.detail',
         'RegistrationDetailController.detail',

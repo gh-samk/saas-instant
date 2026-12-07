@@ -54,7 +54,7 @@ export function AppFlowTab({
     setSaving(true);
     setError(null);
     try {
-      const saved = await saveAppSettings(app.slug, { demoEnabled: form.demo, trialDays: days });
+      const saved = await saveAppSettings(app.slug, { demoEnabled: form.demo, trialDays: days }, evidence);
       evidenceState.close();
       const next = formFrom(saved);
       setForm(next);

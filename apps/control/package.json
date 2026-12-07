@@ -1,6 +1,6 @@
 {
   "name": "@saas-instant/control",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "scripts": {
     "build": "nest build && node scripts/copy-fonts.mjs && vite build",

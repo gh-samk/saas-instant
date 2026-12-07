@@ -77,6 +77,13 @@ export class PreviewMissingError extends BusinessError {
   }
 }
 
+/** An der Instanz läuft gerade ein Update oder eine Übernahme; Stoppen würde sie unterlaufen. */
+export class InstanceBusyError extends BusinessError {
+  constructor() {
+    super('instance_busy', 'An dieser Instanz läuft gerade ein Update oder eine Übernahme. Bitte warten, bis es abgeschlossen ist.', HttpStatus.CONFLICT);
+  }
+}
+
 /** Die Instanz ist im falschen Zustand für diese Handlung. */
 export class InstanceStatusMismatchError extends BusinessError {
   constructor(isStatus: string, expected: string) {

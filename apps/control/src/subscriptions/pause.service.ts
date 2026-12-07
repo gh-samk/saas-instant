@@ -7,6 +7,7 @@ import type { InquirySource } from '../common/inquiry-source';
 import { performStatusChange } from '../companies/status-change';
 import { decimalAsCent } from '../invoices/invoice.amount';
 import { lockInvoice } from '../invoices/invoice.query';
+import { isBusy } from '../instances/instance.rules';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
 import { ProvisionerRegistry } from '../provisioning/provisioner-registry';
@@ -260,7 +261,7 @@ export class PauseService {
       where: { id: subscriptionId },
       select: {
         phase: true,
-        instance: { select: { id: true, subdomain: true, status: true, provider: true, providerRef: true } },
+        instance: { select: { id: true, subdomain: true, status: true, provider: true, providerRef: true, updateState: true, updateStartedAt: true, adoptingSince: true } },
       },
     });
     const instance = subscription?.instance;
@@ -268,6 +269,8 @@ export class PauseService {
     const pausing = subscription.phase === 'paused' && instance.status === 'active';
     const resuming = subscription.phase !== 'paused' && subscription.phase !== 'ended' && instance.status === 'paused';
     if (!pausing && !resuming) return;
+    // Stoppen mitten in einem Update oder einer Übernahme würde unterlaufen; der nächtliche Abgleich holt es nach.
+    if (pausing && isBusy(instance)) return;
 
     try {
       if (instance.providerRef === null) throw new Error('Beim Anbieter ist keine Anwendung hinterlegt.');

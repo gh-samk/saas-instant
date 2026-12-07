@@ -87,3 +87,38 @@ export class BackupPlanIncompleteError extends BusinessError {
     );
   }
 }
+
+/** Nach der Übernahme ließ sich der Stand der Datenbank nicht mehr lesen; nichts wurde zurückgestellt. */
+export class AdoptStateUnclearError extends BusinessError {
+  constructor() {
+    super(
+      'adopt_state_unclear',
+      'Der Zustand der Übernahme ist unklar (die Datenbank antwortete nicht). Bitte prüfen, welche Anwendung die Adresse trägt; die Sperre der Instanz läuft nach einer Stunde ab.',
+      HttpStatus.BAD_GATEWAY,
+    );
+  }
+}
+
+/** Nach einem Datenbankfehler ließ sich die alte Anwendung nicht zurückstellen. */
+export class AdoptUndoFailedError extends BusinessError {
+  constructor() {
+    super(
+      'adopt_undo_failed',
+      'Rückweg gescheitert: Die Übernahme ist nicht abgeschlossen und die alte Anwendung ließ sich nicht zurückstellen. Bitte die Adresse beim Anbieter prüfen.',
+      HttpStatus.BAD_GATEWAY,
+    );
+  }
+}
+
+/** Das Umhängen der Adresse bei der Übernahme ist gescheitert; die alte Instanz wurde wieder auf ihren Stand gebracht. */
+export class AdoptSwapFailedError extends BusinessError {
+  constructor(readonly restored: boolean) {
+    super(
+      'adopt_swap_failed',
+      restored
+        ? 'Die Adresse ließ sich nicht umhängen. Die alte Instanz steht wieder unter ihrer Adresse und ist so gestartet wie vor der Übernahme; es wurde nichts gelöscht. Die Übernahme lässt sich wiederholen.'
+        : 'Die Adresse ließ sich nicht umhängen, und die alte Instanz ließ sich nicht zurückstellen. Bitte beim Anbieter nachsehen; es wurde nichts gelöscht.',
+      HttpStatus.BAD_GATEWAY,
+    );
+  }
+}

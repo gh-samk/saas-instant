@@ -119,6 +119,32 @@ describe('Instanzliste', () => {
     expect(screen.getByText('spaet')).toBeInTheDocument();
   });
 
+  it('zeigt die Zielversion und filtert „Update verfügbar"', async () => {
+    const old = {
+      ...ENTRY,
+      id: 'i3',
+      subdomain: 'alt',
+      deployedVersion: 'v1.0.0',
+      latestVersion: 'v1.1.0',
+      updateAvailable: true,
+      company: { id: 'c3', name: 'Alt e. V.' },
+    };
+    mockFetch((path) =>
+      path.includes('/api/instances')
+        ? new Response(JSON.stringify([ENTRY, old]), { status: 200 })
+        : new Response('{}', { status: 200 }),
+    );
+    window.history.pushState({}, '', '/instances');
+    renderWithI18n(<App />);
+
+    await screen.findByText('alt');
+    expect(within(screen.getByRole('table')).getByText('Update auf v1.1.0')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Update verfügbar/ }));
+    expect(screen.queryByText('beispiel')).toBeNull();
+    expect(screen.getByText('alt')).toBeInTheDocument();
+  });
+
   it('wählt bei „+ Instanz" die Organisation und öffnet in ihr den Anlegen-Dialog', async () => {
     mockFetch((path) => {
       if (path.includes('/api/instances')) {

@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '.prisma/control-client';
+import { today } from '@saas-instant/shared';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import { BackupAgentClient, scrub } from '../backup-settings/backup-agent.client';
 import {
@@ -9,9 +10,9 @@ import {
 import type { AgentInstance, AgentJob } from '../backup-settings/backup-agent.types';
 import type { InquirySource } from '../common/inquiry-source';
 import { InstanceContractService, instanceHost } from './instance-contract.service';
-import { normalizeSubdomain, subdomainError } from './subdomain';
+import { normalizeSubdomain, subdomainError, SUBDOMAIN_MAX } from './subdomain';
 import { CryptoService } from '../crypto/crypto.service';
-import { composeProjectFor } from '../manifest/sections/provisioning';
+import { composeProjectFor, type BackupManifest } from '../manifest/sections/provisioning';
 import { ManifestService } from '../manifest/manifest.service';
 import { writeSystemNote } from '../notes/system-note';
 import { PrismaService } from '../prisma/prisma.service';
@@ -21,6 +22,9 @@ import { agentInstanceFor } from './backup-plan';
 import { buildInstanceEnvironment } from './instance-environment';
 import {
   AdoptStopFailedError,
+  AdoptStateUnclearError,
+  AdoptUndoFailedError,
+  AdoptSwapFailedError,
   BackupNotFoundError,
   BackupNotRestorableError,
   BackupPlanIncompleteError,
@@ -38,7 +42,7 @@ import {
   SubdomainInvalidError,
   SubdomainTakenError,
 } from './instance.errors';
-import { HEALTH_TIMEOUT_S } from './instance.rules';
+import { ADOPT_STALE_MS, HEALTH_TIMEOUT_S, UPDATE_STALE_MS } from './instance.rules';
 import { InstanceService } from './instance.service';
 import type { RestoreStartDto } from './dto/instance-backup.dto';
 
@@ -63,6 +67,45 @@ export interface RestoreView {
 interface Actor {
   userId: string | null;
   name: string;
+}
+
+interface Swap {
+  provider: string;
+  oldRef: string | null;
+  wasActive: boolean;
+  newRef: string;
+  version: string | null;
+  healthPath: string;
+  originalHost: string;
+  renamedHost: string;
+  interimHost: string;
+}
+
+/** `JJJJMMTT` des heutigen Tages — für die Zwischenadresse und die umbenannte alte Domain. */
+function stamp(): string {
+  return today().replace(/-/g, '');
+}
+
+/** `JJJJMMTThhmmss`: macht die umbenannte alte Domain auch bei einer zweiten Übernahme am selben Tag eindeutig. */
+function stampWithTime(): string {
+  const now = new Date();
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${stamp()}${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+}
+
+/** `<Stamm><Anhang>`, der Stamm wird gekürzt, damit das Ergebnis höchstens SUBDOMAIN_MAX Zeichen hat. */
+export function withSuffix(stem: string, suffix: string): string {
+  return stem.slice(0, SUBDOMAIN_MAX - suffix.length).replace(/-+$/, '') + suffix;
+}
+
+/**
+ * Bleibt die Adresse bei der Übernahme erhalten? Nur, wenn der Sicherungsplan der App nicht an der Subdomain hängt:
+ * Nach dem Umhängen heißt die Instanz wieder wie vorher, die wiederhergestellte Anwendung läuft aber unter einem
+ * anderen Namen — bei einem Compose-Projektnamen aus `{subdomain}` zeigte der Plan danach auf die ALTE, gestoppte
+ * Anwendung. Dort bleibt es beim bisherigen Weg (Übernahme unter der Zwischenadresse).
+ */
+export function keepsAddress(declaration: BackupManifest): boolean {
+  return /\{applicationId\}/.test(declaration.composeProjectPattern) && !/\{subdomain\}/.test(declaration.composeProjectPattern);
 }
 
 function viewOf(row: {
@@ -152,6 +195,7 @@ export class InstanceRestoreService {
         status: true,
         metricsTokenEncrypted: true,
         setupTokenEncrypted: true,
+        deployedVersion: true,
         subscriptionId: true,
         subscription: { select: { app: { select: { slug: true } } } },
       },
@@ -167,8 +211,13 @@ export class InstanceRestoreService {
       throw new RestoreConfirmationError();
     }
 
+    // Ohne Angabe: die jüngste Sicherung, die sich wiederherstellen lässt (Standard „letzte Nacht").
     const backup = await this.prisma.backup.findFirst({
-      where: { id: dto.backupId, instanceId },
+      where:
+        dto.backupId !== undefined
+          ? { id: dto.backupId, instanceId }
+          : { instanceId, kind: 'instance', status: 'ok', objectKey: { not: null }, sha256: { not: null } },
+      orderBy: { date: 'desc' },
       select: { id: true, kind: true, objectKey: true, status: true, sha256: true, uploadsSha256: true },
     });
     if (backup === null) throw new BackupNotFoundError();
@@ -186,7 +235,7 @@ export class InstanceRestoreService {
     const declaration = this.manifest.app(appSlug)?.provisioning.backup ?? null;
     if (declaration === null) throw new BackupNotDeclaredError();
 
-    const newSubdomain = normalizeSubdomain(dto.newSubdomain);
+    const newSubdomain = normalizeSubdomain(dto.newSubdomain ?? withSuffix(instance.subdomain, `-r${stampWithTime()}`));
     const reason = subdomainError(newSubdomain);
     if (reason !== null) throw new SubdomainInvalidError(reason);
     // CRM UND Anbieter (im Zweifel „vergeben"), plus bereits geplante Wiederherstellungen.
@@ -251,7 +300,8 @@ export class InstanceRestoreService {
 
     const objectKey = backup.objectKey;
     const sha256 = backup.sha256;
-    void this.carryOut(row.id, newSubdomain, objectKey, sha256, backup.uploadsSha256, dto.ageIdentity, secrets, instance.provider, appSlug).catch(
+    const original = { subdomain: instance.subdomain, version: instance.deployedVersion, keepAddress: keepsAddress(declaration) };
+    void this.carryOut(row.id, newSubdomain, objectKey, sha256, backup.uploadsSha256, dto.ageIdentity, secrets, instance.provider, appSlug, original).catch(
       (exception: unknown) => {
         const text = exception instanceof Error ? exception.message : String(exception);
         this.logger.error(`Wiederherstellung ${row.id} abgebrochen: ${scrub(text, [dto.ageIdentity])}`);
@@ -262,8 +312,12 @@ export class InstanceRestoreService {
 
   /**
    * Übernahme: die alte Instanz wird GESTOPPT (nie gelöscht), danach stellt eine
-   * Transaktion Subdomain und Coolify-Kennungen der Instanz-Zeile auf die
-   * wiederhergestellte Anwendung um. Die alten Werte stehen im Audit-Log.
+   * Transaktion die Kennungen der Instanz-Zeile auf die wiederhergestellte Anwendung um. Die alten Werte stehen im
+   * Audit-Log.
+   *
+   * DIE ADRESSE BLEIBT (sofern `keepsAddress`): Die alte Anwendung bekommt die Domain `<sub>-alt-<Datum>`, die
+   * wiederhergestellte die Original-Subdomain und wird neu ausgerollt. Scheitert das Umhängen, wird die alte Anwendung
+   * wieder unter ihre Domain gestellt und gestartet. Die alte Anwendung wird nie gelöscht.
    */
   async adopt(
     instanceId: string,
@@ -282,11 +336,45 @@ export class InstanceRestoreService {
     }
     const old = await this.prisma.instance.findFirst({
       where: { id: instanceId, deletedAt: null },
-      include: { subscription: { select: { companyId: true } } },
+      include: { subscription: { select: { companyId: true, app: { select: { slug: true } } } } },
     });
     if (old === null) throw new InstanceNotFoundError();
     if (old.status === 'provisioning') {
       throw new InstanceStatusMismatchError(old.status, 'active|stopped|archived');
+    }
+
+    // 0. ANSPRUCH ZUERST, auf der INSTANZ: ein bedingtes Update setzt `adoptingSince`, aber nur wenn weder eine andere
+    //    Übernahme (jüngerer Stempel) noch ein Update (`running`) läuft und die Zeile noch so aussieht wie gelesen. Wer
+    //    es nicht bekommt, endet hier ohne Anbieteraufruf. Ein Stempel älter als eine Stunde gilt als abgestürzt.
+    const stamp = new Date();
+    const claimed = await this.prisma.instance.updateMany({
+      where: {
+        id: instanceId,
+        deletedAt: null,
+        subdomain: old.subdomain,
+        providerRef: old.providerRef,
+        status: old.status,
+        AND: [
+          { OR: [{ adoptingSince: null }, { adoptingSince: { lt: new Date(Date.now() - ADOPT_STALE_MS) } }] },
+          { OR: [{ updateState: { not: 'running' } }, { updateStartedAt: { lt: new Date(Date.now() - UPDATE_STALE_MS) } }] },
+        ],
+      },
+      data: { adoptingSince: stamp },
+    });
+    if (claimed.count !== 1) {
+      throw new RestoreNotAdoptableError('Für diese Instanz läuft gerade eine Übernahme oder ein Update, oder sie hat sich geändert.');
+    }
+    const release = () =>
+      this.prisma.instance.updateMany({ where: { id: instanceId, adoptingSince: stamp }, data: { adoptingSince: null } }).catch((exception: unknown) => {
+        this.logger.error(`Übernahme ${restoreId}: Sperre nicht freigegeben: ${scrub(exception instanceof Error ? exception.message : String(exception))}`);
+      });
+
+    // Nach dem Anspruch noch einmal lesen: bis hierher kann sich die Wiederherstellung geändert haben, und eine
+    // Anwendung, die schon die der Instanz ist, darf nie gegen sich selbst „übernommen“ werden.
+    const current = await this.prisma.instanceRestore.findUnique({ where: { id: restoreId }, select: { status: true, providerRef: true } });
+    if (current === null || current.status !== 'ready' || current.providerRef === null || current.providerRef !== restore.providerRef || current.providerRef === old.providerRef) {
+      await release();
+      throw new RestoreNotAdoptableError('Die Wiederherstellung hat sich inzwischen geändert; die Übernahme wurde nicht ausgeführt.');
     }
 
     // 1. Die alte Instanz anhalten. Scheitert das, ist NICHTS umgestellt.
@@ -298,7 +386,55 @@ export class InstanceRestoreService {
       } catch (exception) {
         const text = exception instanceof Error ? exception.message : String(exception);
         this.logger.error(`Übernahme ${restoreId}: alte Instanz nicht stoppbar: ${scrub(text)}`);
+        await release();
         throw new AdoptStopFailedError();
+      }
+    }
+
+    // 1b. Die Adresse umhängen: alte Domain umbenennen, neue Anwendung unter die Original-Subdomain, neu ausrollen.
+    const slug = old.subscription.app.slug;
+    const declaration = this.manifest.app(slug)?.provisioning.backup ?? null;
+    const keep = declaration !== null && keepsAddress(declaration);
+    const contract = this.instanceContract.contract(slug);
+    const originalHost = instanceHost(contract, old.subdomain);
+    const renamedHost = instanceHost(contract, withSuffix(old.subdomain, `-alt-${stampWithTime()}`));
+    const swap = {
+      provider: old.provider,
+      oldRef: old.providerRef,
+      wasActive: old.status === 'active',
+      newRef: restore.providerRef,
+      version: old.deployedVersion,
+      healthPath: contract.healthPath,
+      originalHost,
+      renamedHost,
+      interimHost: instanceHost(contract, restore.newSubdomain),
+    };
+    const unclear = async (): Promise<void> => {
+      await this.audit
+        .log({
+          userId: actor.userId,
+          actor: actor.name,
+          action: AUDIT_ACTION.instanceRestoreUnclear,
+          objectType: 'Instance',
+          objectId: instanceId,
+          beforeValue: { subdomain: old.subdomain, providerRef: old.providerRef },
+          afterValue: { restoreId, restoreProviderRef: restore.providerRef },
+          ip: source.ip,
+          userAgent: source.userAgent,
+        })
+        .catch(() => undefined);
+    };
+    if (keep) {
+      try {
+        await this.swapAddress(swap);
+      } catch (exception) {
+        // Gelang der Rückweg nicht, bleibt die Sperre stehen und der Fall steht im Audit-Log.
+        if (exception instanceof AdoptSwapFailedError && !exception.restored) {
+          await unclear();
+          throw new AdoptUndoFailedError();
+        }
+        await release();
+        throw exception;
       }
     }
 
@@ -306,18 +442,20 @@ export class InstanceRestoreService {
       subdomain: old.subdomain,
       providerRef: old.providerRef,
       status: old.status,
+      ...(keep ? { domain: originalHost } : {}),
     };
     const after = {
-      subdomain: restore.newSubdomain,
+      subdomain: keep ? old.subdomain : restore.newSubdomain,
       providerRef: restore.providerRef,
       status: 'active',
+      ...(keep ? { domain: originalHost, oldDomain: renamedHost, interimSubdomain: restore.newSubdomain } : {}),
     };
 
     // 2. ALLES oder nichts: Zeile umstellen, Wiederherstellung abschließen,
     //    Audit und Verlauf — in EINER Transaktion.
     try {
       await this.prisma.$transaction(async (tx) => {
-        const claimed = await tx.instanceRestore.updateMany({
+        const adopted = await tx.instanceRestore.updateMany({
           where: { id: restoreId, instanceId, status: 'ready' },
           // Bewusster Tausch: Die Instanz bekommt die neue Umgebung, die alte bleibt
           // verschlüsselt an dieser Zeile, bis die Löschung (Purge) sie mit entfernt.
@@ -328,7 +466,7 @@ export class InstanceRestoreService {
             environmentEncrypted: old.environmentEncrypted,
           },
         });
-        if (claimed.count !== 1) {
+        if (adopted.count !== 1) {
           throw new RestoreNotAdoptableError('Die Wiederherstellung wurde bereits übernommen.');
         }
         const moved = await tx.instance.updateMany({
@@ -342,6 +480,7 @@ export class InstanceRestoreService {
             subdomain: after.subdomain,
             providerRef: after.providerRef,
             environmentEncrypted: restore.environmentEncrypted,
+            adoptingSince: null,
             status: 'active',
             archivedAt: null,
             message: null,
@@ -369,11 +508,41 @@ export class InstanceRestoreService {
         await writeSystemNote(
           tx,
           old.subscription.companyId,
-          `Wiederhergestellte Instanz übernommen: ${old.subdomain} → ${restore.newSubdomain}. ` +
-            'Die alte Anwendung wurde gestoppt, NICHT gelöscht; sie steht weiterhin beim Anbieter.',
+          (keep
+            ? `Wiederhergestellte Instanz übernommen: Die Adresse ${originalHost} bleibt. ` +
+              `Die alte Anwendung wurde gestoppt, ihre Domain in ${renamedHost} umbenannt, NICHT gelöscht; sie steht weiterhin beim Anbieter.`
+            : `Wiederhergestellte Instanz übernommen: ${old.subdomain} → ${restore.newSubdomain}. ` +
+              'Die alte Anwendung wurde gestoppt, NICHT gelöscht; sie steht weiterhin beim Anbieter.'),
         );
       });
     } catch (exception) {
+      // Nach dem Umhängen darf kein Fehler die Anwendungen vertauscht zurücklassen. Bei unklarem Ausgang (etwa
+      // Zeitüberschreitung nach COMMIT) zählt der Stand der Datenbank: Ist übernommen, bleibt alles, wie es ist; lässt
+      // er sich nicht lesen, wird NICHTS zurückgestellt (die Sperre bleibt, bis sie nach einer Stunde abläuft).
+      let state: 'adopted' | 'open' | 'unknown';
+      try {
+        const row = await this.prisma.instanceRestore.findUnique({ where: { id: restoreId }, select: { status: true } });
+        state = row?.status === 'adopted' ? 'adopted' : 'open';
+      } catch {
+        state = 'unknown';
+      }
+      if (state === 'adopted') {
+        // Übernommen, aber nicht lesbar: nichts zurückstellen (die Anwendungen tragen schon die neue Adresse).
+        const done = await this.prisma.instanceRestore.findUnique({ where: { id: restoreId } }).catch(() => null);
+        if (done === null) throw new AdoptStateUnclearError();
+        return viewOf(done);
+      }
+      if (state === 'unknown') {
+        await unclear();
+        this.logger.error(`Übernahme ${restoreId}: Ausgang unklar, nichts zurückgestellt.`);
+        throw new AdoptStateUnclearError();
+      }
+      // Gelingt der Rückweg nicht, bleibt die Sperre stehen (läuft nach einer Stunde ab) und der Fall ist im Audit-Log.
+      if (!(await this.undoSwap(swap, keep))) {
+        await unclear();
+        throw new AdoptUndoFailedError();
+      }
+      await release();
       if (exception instanceof Prisma.PrismaClientKnownRequestError && exception.code === 'P2002') {
         throw new SubdomainTakenError(restore.newSubdomain);
       }
@@ -416,15 +585,19 @@ export class InstanceRestoreService {
     secrets: { metricsToken: string; setupToken: string },
     provider: string,
     appSlug: string,
+    /** Die Instanz, die ersetzt wird: bei `keepAddress` trägt die neue Anwendung schon deren Adresse in ihrer Umgebung. */
+    original: { subdomain: string; version: string | null; keepAddress: boolean },
   ): Promise<void> {
     const contract = this.instanceContract.contract(appSlug);
     const host = instanceHost(contract, newSubdomain);
     const declaration = this.manifest.app(appSlug)?.provisioning.backup ?? null;
     try {
       if (declaration === null) throw new BackupNotDeclaredError();
+      // Die Umgebung kennt schon die Adresse, unter der die Anwendung nach der Übernahme erreichbar ist; nur die Domäne
+      // ist bis dahin die Zwischenadresse.
       const environment = buildInstanceEnvironment({
-        host,
-        subdomain: newSubdomain,
+        host: original.keepAddress ? instanceHost(contract, original.subdomain) : host,
+        subdomain: original.keepAddress ? original.subdomain : newSubdomain,
         smtp: this.instanceContract.instanceSmtp(),
         secrets,
         templates: this.instanceContract.instanceEnvTemplates(appSlug),
@@ -444,6 +617,7 @@ export class InstanceRestoreService {
           host,
           environment,
           source: this.instanceContract.source(appSlug),
+          version: original.version,
         },
         {
           onProgress: (text) => this.setMessage(restoreId, text),
@@ -500,6 +674,54 @@ export class InstanceRestoreService {
           : String(exception);
       await this.fail(restoreId, raw, [ageIdentity, secrets.metricsToken, secrets.setupToken]);
     }
+  }
+
+  /**
+   * Hängt die Adresse um: alte Domain umbenennen, neue Anwendung unter die Original-Domain und neu ausrollen, dann
+   * Gesundheitsprüfung. Scheitert ein Schritt, kommt die alte Anwendung unter ihre Domain zurück und läuft wieder; die
+   * wiederhergestellte wird dafür gestoppt (zwei Anwendungen unter einer Domain gibt es nie). Gelöscht wird nichts.
+   */
+  private async swapAddress(a: Swap): Promise<void> {
+    const provisioner = this.provisioners.get(a.provider);
+    try {
+      if (a.oldRef !== null) await provisioner.setDomain(a.oldRef, a.renamedHost);
+      await provisioner.setDomain(a.newRef, a.originalHost);
+      await provisioner.deploy(a.newRef, a.version);
+      if (!(await this.waitOnHealth(a.originalHost, a.healthPath))) {
+        throw new Error(`https://${a.originalHost}${a.healthPath} antwortet nach dem Umhängen nicht`);
+      }
+    } catch (exception) {
+      this.logger.error(`Übernahme: Adresse nicht umgehängt: ${scrub(exception instanceof Error ? exception.message : String(exception))}`);
+      throw new AdoptSwapFailedError(await this.undoSwap(a));
+    }
+  }
+
+  /** Neue Anwendung stoppen und auf die Zwischenadresse, alte zurück auf ihre Domain und starten, wenn sie lief. */
+  private async undoSwap(a: Swap, keep = true): Promise<boolean> {
+    const provisioner = this.provisioners.get(a.provider);
+    let restored = true;
+    // Jeder Schritt einzeln: Das Starten der alten Anwendung hängt nicht am Domain-Tausch.
+    const attempt = async (step: () => Promise<void>): Promise<void> => {
+      try {
+        await step();
+      } catch (undoing) {
+        restored = false;
+        this.logger.error(`Übernahme: alte Anwendung nicht zurückgestellt: ${scrub(undoing instanceof Error ? undoing.message : String(undoing))}`);
+      }
+    };
+    if (keep) {
+      await attempt(() => provisioner.stop(a.newRef));
+      await attempt(() => provisioner.setDomain(a.newRef, a.interimHost));
+      if (a.oldRef !== null) {
+        const oldRef = a.oldRef;
+        await attempt(() => provisioner.setDomain(oldRef, a.originalHost));
+      }
+    }
+    if (a.oldRef !== null && a.wasActive) {
+      const oldRef = a.oldRef;
+      await attempt(() => provisioner.start(oldRef));
+    }
+    return restored;
   }
 
   private async startAgentJob(

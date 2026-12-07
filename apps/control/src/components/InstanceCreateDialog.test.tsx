@@ -5,11 +5,17 @@ import { InstanceCreateDialog } from './InstanceCreateDialog';
 
 const fetchSubdomainSuggestion = vi.fn();
 const checkSubdomain = vi.fn();
+const fetchSubscriptions = vi.fn();
+const fetchAppSettings = vi.fn();
+const createInstance = vi.fn();
+const generateInstancePreview = vi.fn();
 vi.mock('../lib/api', () => ({
   fetchSubdomainSuggestion: (...a: unknown[]) => fetchSubdomainSuggestion(...a),
   checkSubdomain: (...a: unknown[]) => checkSubdomain(...a),
-  generateInstancePreview: vi.fn(),
-  createInstance: vi.fn(),
+  fetchSubscriptions: (...a: unknown[]) => fetchSubscriptions(...a),
+  fetchAppSettings: (...a: unknown[]) => fetchAppSettings(...a),
+  generateInstancePreview: (...a: unknown[]) => generateInstancePreview(...a),
+  createInstance: (...a: unknown[]) => createInstance(...a),
 }));
 
 const TAKEN = { available: false, reason: 'taken' };
@@ -36,12 +42,23 @@ describe('InstanceCreateDialog: Prüfzustand der Subdomain', () => {
   beforeEach(() => {
     fetchSubdomainSuggestion.mockReset().mockResolvedValue({ subdomain: 'muster' });
     checkSubdomain.mockReset();
+    fetchSubscriptions.mockReset().mockResolvedValue([]);
+    fetchAppSettings.mockReset().mockResolvedValue([]);
   });
 
   it('kennzeichnet die Subdomain als Pflichtfeld', async () => {
     checkSubdomain.mockResolvedValue(FREE);
     show();
     expect(await screen.findByLabelText('Subdomain *')).toBeRequired();
+  });
+
+  it('reserviert die Statuszeile schon vor und während der Prüfung', async () => {
+    checkSubdomain.mockReturnValue(new Promise(() => undefined));
+    const { container } = show();
+    // Vor der Eingabe: leere Zeile mit Mindesthöhe; während der Prüfung: „Wird geprüft …“ in derselben Zeile.
+    expect(container.ownerDocument.querySelector('p.min-h-5')).not.toBeNull();
+    expect(await screen.findByText('Wird geprüft …', undefined, WAIT)).toBeInTheDocument();
+    expect(container.ownerDocument.querySelectorAll('p.min-h-5')).toHaveLength(1);
   });
 
   it('ersetzt einen vergebenen Vorschlag still durch den ersten freien, ohne Fehlermeldung', async () => {
@@ -88,5 +105,75 @@ describe('InstanceCreateDialog: Prüfzustand der Subdomain', () => {
     show();
     expect(await screen.findByText(/Prüfung gerade nicht möglich/, undefined, WAIT)).toBeInTheDocument();
     expect(screen.queryByText(/bereits vergeben/)).not.toBeInTheDocument();
+  });
+});
+
+describe('InstanceCreateDialog: Version', () => {
+  const PREVIEW = {
+    previewId: 'v1', subdomain: 'muster', url: 'https://muster.example.com', applicationName: 'a', databaseName: 'd',
+    environmentVariables: [], validUntil: '', deviatesBySuggestionFrom: false, suggestedSubdomain: 'muster',
+  };
+  beforeEach(() => {
+    fetchSubdomainSuggestion.mockReset().mockResolvedValue({ subdomain: 'muster' });
+    checkSubdomain.mockReset().mockResolvedValue(FREE);
+    generateInstancePreview.mockReset().mockResolvedValue(PREVIEW);
+    createInstance.mockReset().mockResolvedValue({});
+    fetchSubscriptions.mockReset().mockResolvedValue([{ appSlug: 'termind', instanceStatus: null }]);
+    fetchAppSettings.mockReset().mockResolvedValue([{ slug: 'termind', latestVersion: 'v1.3.0' }]);
+  });
+
+  it('bietet die neueste Version vorbelegt an und schickt sie mit', async () => {
+    show();
+    const version = await screen.findByLabelText('Version');
+    expect(version).toHaveValue('v1.3.0');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Weiter' })).toBeEnabled(), WAIT);
+    fireEvent.click(screen.getByRole('button', { name: 'Weiter' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Instanz jetzt anlegen' }));
+    await waitFor(() => expect(createInstance).toHaveBeenCalledWith('c1', { subdomain: 'muster', version: 'v1.3.0' }, undefined));
+  });
+
+  it('reicht die App an die Prüfung der Subdomain und an das Anlegen durch', async () => {
+    render(
+      <InstanceCreateDialog open companyId="c1" app="termind" companyName="Muster e. V." onClose={vi.fn()} onCreated={vi.fn()} />,
+    );
+    await waitFor(() => expect(checkSubdomain).toHaveBeenCalledWith('c1', 'muster', 'termind'), WAIT);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Weiter' })).toBeEnabled(), WAIT);
+    fireEvent.click(screen.getByRole('button', { name: 'Weiter' }));
+    await waitFor(() => expect(generateInstancePreview).toHaveBeenCalledWith('c1', 'muster', 'termind'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Instanz jetzt anlegen' }));
+    await waitFor(() =>
+      expect(createInstance).toHaveBeenCalledWith('c1', { subdomain: 'muster', version: 'v1.3.0' }, 'termind'),
+    );
+  });
+
+  it('sperrt „Weiter" bei ungültiger Version', async () => {
+    show();
+    fireEvent.change(await screen.findByLabelText('Version'), { target: { value: '1.3' } });
+    expect(await screen.findByText('Die Version muss die Form v1.2.3 haben.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Weiter' })).toBeDisabled();
+  });
+
+  it('zeigt erst einen Platzhalter und nennt bei mehreren Abos die App', async () => {
+    let release: (v: unknown) => void = () => undefined;
+    fetchAppSettings.mockReturnValue(new Promise((resolve) => (release = resolve)));
+    render(
+      <InstanceCreateDialog open companyId="c1" app="termind" appName="Termind" companyName="Muster e. V." onClose={vi.fn()} onCreated={vi.fn()} />,
+    );
+    // Der App-Name steht von Anfang an da und springt nicht nach.
+    expect(screen.getByText('Termind')).toBeInTheDocument();
+    expect(await screen.findByText('Version wird ermittelt …')).toBeInTheDocument();
+    expect(screen.queryByText('Es wird die Standardversion der App verwendet.')).not.toBeInTheDocument();
+    release([{ slug: 'termind', name: 'Termind', latestVersion: null }]);
+    expect(await screen.findByText('Es wird die Standardversion der App verwendet.')).toBeInTheDocument();
+    expect(screen.queryByText('Version wird ermittelt …')).not.toBeInTheDocument();
+    expect(screen.getByText('Termind')).toBeInTheDocument();
+  });
+
+  it('lässt das Feld ohne bekannte Version weg', async () => {
+    fetchAppSettings.mockResolvedValue([{ slug: 'termind', latestVersion: null }]);
+    show();
+    await waitFor(() => expect(fetchAppSettings).toHaveBeenCalled());
+    expect(screen.queryByLabelText('Version')).not.toBeInTheDocument();
+    expect(screen.getByText('Es wird die Standardversion der App verwendet.')).toBeInTheDocument();
   });
 });

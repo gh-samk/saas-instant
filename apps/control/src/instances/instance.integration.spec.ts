@@ -76,7 +76,7 @@ function build(): { service: InstanceService; mock: ProviderMock } {
     async () => true,
     crypto,
   );
-  const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)));
+  const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)), undefined, {} as never);
   return { service, mock };
 }
 
@@ -1042,7 +1042,7 @@ describe('Jede neue Instanz bekommt den geteilten Postausgang', () => {
       async () => true,
     crypto,
     );
-    const service = new InstanceService(prisma, audit, crypto, withoutSend, provisioning, registryOf(mockProvisioner(mock)));
+    const service = new InstanceService(prisma, audit, crypto, withoutSend, provisioning, registryOf(mockProvisioner(mock)), undefined, {} as never);
     const company = await createCompany(PREFIX);
 
     await expect(
@@ -1081,7 +1081,7 @@ describe('Jeder Ausgang des Aufbaus hat einen Weg nach vorn', () => {
       async () => healthy.now,
     crypto,
     );
-    const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)));
+    const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)), undefined, {} as never);
     return { service, mock };
   }
 

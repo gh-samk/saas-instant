@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -16,6 +16,7 @@ import { InstanceCreateDialog } from './InstanceCreateDialog';
 import { InstanceArchiveDialog } from './InstanceArchiveDialog';
 import { InstanceBackups } from './InstanceBackups';
 import { InstanceStatusBadge } from './InstanceStatusBadge';
+import { InstanceVersionBar } from './InstanceVersionBar';
 import { errorText } from '../lib/api-client';
 import {
   fetchInvitationLink,
@@ -75,6 +76,8 @@ function stillRunning(status: InstanceDetail['status']): boolean {
  */
 export function InstanceCard({
   companyId,
+  app,
+  appName,
   companyName,
   contactEmail = null,
   totpPossible,
@@ -83,6 +86,10 @@ export function InstanceCard({
   onCreateRequestHandled,
 }: {
   companyId: string;
+  /** Kennung der App, wenn die Organisation mehrere Abos hat; geht als `?app=` an jeden Instanz-Aufruf. */
+  app?: string;
+  /** Name der App (nur für die Kopfzeile des Anlege-Dialogs). */
+  appName?: string;
   companyName: string;
   /**
    * Nur zur ANZEIGE, an wen der Link ginge. Der Server nimmt die Adresse aus
@@ -161,7 +168,7 @@ export function InstanceCard({
         setLoadError(null);
       }
       try {
-        const state = await fetchInstance(companyId);
+        const state = await fetchInstance(companyId, app);
         if (!lives.current) return;
         setInstance(state);
         setLoadError(null);
@@ -178,7 +185,7 @@ export function InstanceCard({
         if (lives.current) setLoaded(true);
       }
     },
-    [companyId],
+    [companyId, app],
   );
 
   useEffect(() => {
@@ -202,6 +209,14 @@ export function InstanceCard({
     return () => clearInterval(clock);
   }, [status, load]);
 
+  // Läuft ein Update, fragt die Karte ebenso nach, bis es fertig oder gescheitert ist.
+  const updateRunning = instance?.version?.state === 'running';
+  useEffect(() => {
+    if (!updateRunning) return;
+    const clock = setInterval(() => void load(false), POLL_INTERVAL_MS);
+    return () => clearInterval(clock);
+  }, [updateRunning, load]);
+
   useEffect(() => {
     if (status === undefined || !stillRunning(status)) return;
     const clock = setInterval(() => setTick((n) => n + 1), RUNTIME_INTERVAL_MS);
@@ -221,6 +236,7 @@ export function InstanceCard({
       const { invitationLink: link } = await fetchInvitationLink(
         companyId,
         evidence,
+        app,
       );
       setInvitationLink(link);
       setLinkDialogOpen(false);
@@ -255,7 +271,7 @@ export function InstanceCard({
   async function sendLink(evidence: SecondFactorEvidence) {
     setSendLoading(true);
     try {
-      const result = await sendInvitationLink(companyId, evidence);
+      const result = await sendInvitationLink(companyId, evidence, app);
       setSendDialogOpen(false);
       setSendDialogError(undefined);
       if (result.sent) {
@@ -296,7 +312,7 @@ export function InstanceCard({
   async function metricsNow() {
     setMetricsLoading(true);
     try {
-      const result = await fetchMetrics(companyId);
+      const result = await fetchMetrics(companyId, app);
       if (result === null) {
         toast.show(t('components.instanceCard.text11'));
       } else if (result.successful) {
@@ -325,7 +341,7 @@ export function InstanceCard({
    */
   async function discard() {
     try {
-      await discardInstanceCreation(companyId);
+      await discardInstanceCreation(companyId, app);
       setInstance(null);
       toast.show(t('components.instanceCard.text15'));
       await load(true);
@@ -343,7 +359,7 @@ export function InstanceCard({
    */
   async function checkAgain() {
     try {
-      const { erreichbar } = await checkInstanceReachability(companyId);
+      const { erreichbar } = await checkInstanceReachability(companyId, app);
       toast.show(
         erreichbar
           ? t('components.instanceCard.text17')
@@ -415,6 +431,19 @@ export function InstanceCard({
           onCopy={(link) => void copy(link)}
           onDiscard={() => void discard()}
           onAgainCheck={() => void checkAgain()}
+          versionBar={
+            instance.version && (
+              <InstanceVersionBar
+                companyId={companyId}
+                app={app}
+                subscriptionId={instance.subscriptionId}
+                subdomain={instance.subdomain}
+                version={instance.version}
+                totpPossible={totpPossible}
+                onChanged={() => void load(false)}
+              />
+            )
+          }
         />
         {/* Sicherungen und Wiederherstellung als NEUE Instanz. Nur für eine
             laufende Instanz sinnvoll; nichts davon löscht (R1). */}
@@ -432,6 +461,8 @@ export function InstanceCard({
       <InstanceCreateDialog
         open={createOpen}
         companyId={companyId}
+        app={app}
+        appName={appName}
         companyName={companyName}
         returnFocusTo={() => document.getElementById(createButtonId)}
         onClose={() => setCreateOpen(false)}
@@ -451,6 +482,7 @@ export function InstanceCard({
         <InstanceArchiveDialog
           open={archiveOpen}
           companyId={companyId}
+          app={app}
           companyName={companyName}
           subdomain={instance.subdomain}
           onClose={() => setArchiveOpen(false)}
@@ -518,6 +550,7 @@ function InstanceContent({
   onCopy,
   onDiscard,
   onAgainCheck,
+  versionBar,
 }: {
   instance: InstanceDetail;
   companyName: string;
@@ -531,6 +564,8 @@ function InstanceContent({
   onCopy: (link: string) => void;
   onDiscard: () => void;
   onAgainCheck: () => void;
+  /** Versionsbalken; erscheint nur bei einer laufenden Instanz. */
+  versionBar: ReactNode;
 }) {
   const t = useT();
   return (
@@ -584,6 +619,7 @@ function InstanceContent({
             {t('components.instanceCard.paused')}
           </NoticeBar>
         )}
+        {instance.status === 'active' && versionBar}
         <Active
           instance={instance}
           companyName={companyName}

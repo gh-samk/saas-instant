@@ -9,6 +9,8 @@ import {
   fetchSubdomainSuggestion,
   createInstance,
   checkSubdomain,
+  fetchAppSettings,
+  fetchSubscriptions,
   type InstanceDetail,
   type InstancePreview,
 } from '../lib/api';
@@ -27,6 +29,9 @@ type Step = 'subdomain' | 'preview';
  * anderes als `taken`, die Subdomain gehört schon jemandem.
  */
 type CheckStatus = 'idle' | 'checking' | 'available' | 'taken' | 'unknown';
+
+/** Form eines Release-Tags; der Server prüft dieselbe Form. */
+const VERSION_FORM = /^v\d+\.\d+\.\d+$/;
 
 /** Wartezeit, bevor eine Eingabe zur Verfügbarkeitsanfrage wird. */
 const CHECK_DELAY_MS = 500;
@@ -72,6 +77,8 @@ const CHECK_DELAY_MS = 500;
 export function InstanceCreateDialog({
   open,
   companyId,
+  app,
+  appName,
   companyName,
   onClose,
   onCreated,
@@ -79,6 +86,10 @@ export function InstanceCreateDialog({
 }: {
   open: boolean;
   companyId: string;
+  /** Kennung der App, wenn die Organisation mehrere Abos hat. */
+  app?: string;
+  /** Name der App für die Kopfzeile; kommt vom Aufrufer, der die Abos schon kennt (kein späteres Nachspringen). */
+  appName?: string;
   companyName: string;
   onClose: () => void;
   /** Ziel für den Fokus nach dem Schließen, falls der Auslöser fehlt (siehe `Dialog`). */
@@ -101,6 +112,10 @@ export function InstanceCreateDialog({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  /** Versionsfeld: erst da, wenn die App eine neueste Version kennt (sonst entfällt es, der Server nimmt seine Vorgabe). */
+  const [version, setVersion] = useState<string | null>(null);
+  /** Läuft die Abfrage der Version noch? Dann steht ein Platzhalter da, kein Hinweis „Standardversion“. */
+  const [versionLoading, setVersionLoading] = useState(true);
 
   /** Zählt die Prüfläufe: nur die Antwort auf die JÜNGSTE Eingabe zählt. */
   const checkRun = useRef(0);
@@ -110,6 +125,11 @@ export function InstanceCreateDialog({
   const takenError =
     checkStatus === 'taken' && touched ? t('components.instanceCreateDialog.text') : null;
   const errorTextField = formatError ?? fieldError ?? takenError;
+  const versionTrimmed = version?.trim() ?? '';
+  const versionError =
+    versionTrimmed !== '' && !VERSION_FORM.test(versionTrimmed)
+      ? t('components.instanceCreateDialog.versionInvalid')
+      : null;
 
   function touch() {
     touchedRef.current = true;
@@ -130,6 +150,8 @@ export function InstanceCreateDialog({
     touchedRef.current = false;
     setPreview(null);
     setCreateError(null);
+    setVersion(null);
+    setVersionLoading(true);
     void fetchSubdomainSuggestion(companyId)
       .then((response) => {
         if (!discarded) setSubdomain(response.subdomain);
@@ -138,10 +160,23 @@ export function InstanceCreateDialog({
         // Ohne Vorschlag bleibt das Feld leer — tippbar ist es trotzdem. Ein
         // eigener Fehlertext dafür wäre lauter als der Verlust wiegt.
       });
+    // Die App ist gegeben oder eindeutig (genau ein Abo ohne Instanz); sonst entfällt das Feld.
+    void Promise.all([fetchSubscriptions(companyId), fetchAppSettings()])
+      .then(([subs, apps]) => {
+        const without = subs.filter((sub) => sub.instanceStatus === null);
+        const slug = app ?? (without.length === 1 ? without[0]?.appSlug : undefined);
+        const latest = apps.find((a) => a.slug === slug)?.latestVersion;
+        // Nur eine Version in der erwarteten Form wird vorbelegt; alles andere ließe das Anlegen am Server scheitern.
+        if (!discarded && latest && VERSION_FORM.test(latest)) setVersion(latest);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!discarded) setVersionLoading(false);
+      });
     return () => {
       discarded = true;
     };
-  }, [open, companyId]);
+  }, [open, companyId, app]);
 
   // Verfügbarkeitsprüfung, gesammelt über 500 ms. Etwas großzügiger als die
   // 300 ms der Organisationssuche: hier entscheidet ein Netzwerk-Roundtrip
@@ -160,7 +195,7 @@ export function InstanceCreateDialog({
     const clock = setTimeout(() => {
       void (async () => {
         try {
-          const response = await checkSubdomain(companyId, subdomain);
+          const response = await checkSubdomain(companyId, subdomain, app);
           if (run !== checkRun.current) return;
           if (response.available) {
             setCheckStatus('available');
@@ -177,7 +212,7 @@ export function InstanceCreateDialog({
           // Einen freien Ausweichnamen suchen. Wird dabei die Prüfung selbst
           // unmöglich, bleibt es beim Hinweis „vergeben" ohne Vorschlag.
           for (const candidate of alternativeSubdomains(subdomain)) {
-            const other = await checkSubdomain(companyId, candidate);
+            const other = await checkSubdomain(companyId, candidate, app);
             if (run !== checkRun.current) return;
             if (other.available) {
               // Den NICHT getippten Vorschlag still ersetzen; eine Eingabe
@@ -204,7 +239,7 @@ export function InstanceCreateDialog({
       })();
     }, CHECK_DELAY_MS);
     return () => clearTimeout(clock);
-  }, [open, step, subdomain, formatError, companyId, recheck]);
+  }, [open, step, subdomain, formatError, companyId, app, recheck]);
 
   // Nach dem Schrittwechsel wandert der Fokus in den neuen Inhalt — `Dialog`
   // tut das nur beim Öffnen, nicht bei einem internen Wechsel.
@@ -218,11 +253,11 @@ export function InstanceCreateDialog({
   }, [createLoading, onClose]);
 
   async function nextToPreview() {
-    if (checkStatus !== 'available' || subdomain === '') return;
+    if (checkStatus !== 'available' || subdomain === '' || versionError !== null) return;
     setPreviewLoading(true);
     setFieldError(null);
     try {
-      setPreview(await generateInstancePreview(companyId, subdomain));
+      setPreview(await generateInstancePreview(companyId, subdomain, app));
       setCreateError(null);
       setStep('preview');
     } catch (f) {
@@ -242,7 +277,13 @@ export function InstanceCreateDialog({
     setCreateLoading(true);
     setCreateError(null);
     try {
-      onCreated(await createInstance(companyId, { subdomain }));
+      onCreated(
+        await createInstance(
+          companyId,
+          { subdomain, ...(versionTrimmed !== '' ? { version: versionTrimmed } : {}) },
+          app,
+        ),
+      );
     } catch (f) {
       setCreateError(
         errorText(f, t('components.instanceCreateDialog.text4')),
@@ -259,6 +300,12 @@ export function InstanceCreateDialog({
   const context = (
     <p className="mb-4 text-sm text-leise">
       {t('components.instanceCreateDialog.text5')}<span className="font-medium text-text">{companyName}</span>
+      {app !== undefined && appName !== undefined && (
+        <>
+          {' · '}
+          <span className="font-medium text-text">{appName}</span>
+        </>
+      )}
     </p>
   );
 
@@ -279,7 +326,7 @@ export function InstanceCreateDialog({
               form="instanz-subdomain"
               type="submit"
               loading={previewLoading}
-              disabled={checkStatus !== 'available' || subdomain === ''}
+              disabled={checkStatus !== 'available' || subdomain === '' || versionError !== null}
             >
               {t('components.instanceCreateDialog.button2')}</Button>
           </>
@@ -338,15 +385,27 @@ export function InstanceCreateDialog({
           />
           {/* Der Zustand der Prüfung steht am Feld, nicht am Knopf: dort
               entsteht er, und ein zweiter Ladezustand wäre Wiederholung. */}
-          {!errorTextField && checkStatus === 'checking' && (
-            <p className="-mt-3 mb-4 flex items-center gap-1.5 text-sm text-leise">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              {t('components.instanceCreateDialog.text6')}</p>
-          )}
-          {!errorTextField && checkStatus === 'available' && (
-            <p className="-mt-3 mb-4 flex items-center gap-1.5 text-sm text-beschluss-text">
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              {t('components.instanceCreateDialog.text7')}</p>
+          {/* Die Zeile hat immer Platz (eine Zeile hoch), auch vor und während der Prüfung: Sonst wüchse der Dialog
+              beim Wechsel auf „Verfügbar“ um eine Zeile. */}
+          {!errorTextField && (checkStatus === 'idle' || checkStatus === 'checking' || checkStatus === 'available') && (
+            <p
+              className={`-mt-3 mb-4 flex min-h-5 items-center gap-1.5 text-sm ${
+                checkStatus === 'available' ? 'text-beschluss-text' : 'text-leise'
+              }`}
+            >
+              {checkStatus === 'checking' && (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  {t('components.instanceCreateDialog.text6')}
+                </>
+              )}
+              {checkStatus === 'available' && (
+                <>
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t('components.instanceCreateDialog.text7')}
+                </>
+              )}
+            </p>
           )}
           {/* Freier Ersatz zum Übernehmen — nur, wenn das Getippte vergeben ist. */}
           {takenError && alternative !== null && (
@@ -378,6 +437,28 @@ export function InstanceCreateDialog({
                 {t('components.instanceCreateDialog.recheck')}
               </button>
             </p>
+          )}
+          {version === null &&
+            (versionLoading ? (
+              <p className="mb-4 flex min-h-[4.5rem] items-start gap-1.5 text-sm text-leise" role="status">
+                <Loader2 className="mt-0.5 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                {t('components.instanceCreateDialog.versionLoading')}
+              </p>
+            ) : (
+              <p className="mb-4 min-h-[4.5rem] text-sm text-leise">{t('components.instanceCreateDialog.versionDefault')}</p>
+            ))}
+          {version !== null && (
+            <InputField
+              id="instanz-version-feld"
+              name="version"
+              label={t('components.instanceCreateDialog.versionLabel')}
+              autoComplete="off"
+              spellCheck={false}
+              value={version}
+              onChange={(e) => setVersion(e.target.value)}
+              error={versionError ?? undefined}
+              helperText={versionError ? undefined : t('components.instanceCreateDialog.versionHint')}
+            />
           )}
         </form>
       ) : (
@@ -413,6 +494,11 @@ export function InstanceCreateDialog({
             </div>
 
             <dl className="mt-4 grid grid-cols-1 gap-4">
+              {versionTrimmed !== '' && (
+                <Field label={t('components.instanceCreateDialog.versionPreview')}>
+                  <code className="font-mono text-sm">{versionTrimmed}</code>
+                </Field>
+              )}
               <Field label={t('components.instanceCreateDialog.label2')}>
                 <code className="font-mono text-sm break-all">
                   {preview.applicationName}

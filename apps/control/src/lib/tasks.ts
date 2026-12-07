@@ -68,6 +68,8 @@ export const TASK_ICON: Record<TaskKind, LucideIcon> = {
   purge_failed: Trash2,
   // Pausieren oder Wiederaufnehmen beim Anbieter misslungen.
   pause_failed: PauseCircle,
+  // Update einer Instanz gescheitert.
+  update_failed: RefreshCw,
   // Buchung prüfen / Bestätigung ausstehend.
   registration_review: Building2,
   confirmation_pending: Clock,
@@ -104,6 +106,7 @@ export const TASK_LABEL: Record<TaskKind, string> = {
   control_backup_missing: t('common.tasks.controlBackupMissing'),
   purge_failed: t('common.tasks.purgeFailed'),
   pause_failed: t('common.tasks.pauseFailed'),
+  update_failed: t('common.tasks.updateFailed'),
   registration_review: t('common.tasks.registrationReview'),
   confirmation_pending: t('common.tasks.confirmationPending'),
   registration_no_instance: t('common.tasks.registrationNoInstance'),

@@ -131,6 +131,7 @@ export default {
   searchPlaceholder: 'Suche nach Name, Ort, Ansprechpartnerin …',
   sectionHistory: 'Der Verlauf',
   sectionInstance: 'Die Instanz',
+  instanceApp: 'App der Instanz',
   sectionIntakeForm: 'Das Aufnahmeformular',
   sectionInvoices: 'Die Rechnungen',
   sectionOverview: 'Der Überblick',

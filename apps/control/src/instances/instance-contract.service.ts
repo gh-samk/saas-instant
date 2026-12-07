@@ -1,7 +1,8 @@
 import { Global, Injectable, Module, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ManifestService } from '../manifest/manifest.service';
-import { PROVISIONING_PRESET } from '../manifest/sections/provisioning';
+import { PROVISIONING_PRESET, UPDATES_PRESET } from '../manifest/sections/provisioning';
+import { isHttpsRepository } from '../updates/release-source';
 
 /**
  * Der INSTANZ-VERTRAG: alles, was die Verwaltung über die Adressierung und
@@ -186,6 +187,19 @@ export class InstanceContractService {
         sanitize(manifest.composePath) ??
         PROVISIONING_PRESET.composePath,
     };
+  }
+
+  /**
+   * Woher die Release-Tags der App kommen: `repository`, sonst `composeSource` — aber nur eine https-Adresse
+   * (öffentliches Repository, kein Schlüssel). `null` = keine Quelle; dann gibt es keine Versionsprüfung.
+   */
+  releaseSource(appSlug: string): { repository: string; tagPattern: string } | null {
+    const manifest = this.manifestService?.app(appSlug)?.provisioning;
+    if (manifest === undefined) return null;
+    const repository = [manifest.repository, manifest.composeSource]
+      .map((value) => sanitize(value))
+      .find((value) => value !== undefined && isHttpsRepository(value));
+    return repository === undefined ? null : { repository, tagPattern: manifest.updates?.tagPattern ?? UPDATES_PRESET.tagPattern };
   }
 
   /** Alle Namenspräfixe der Apps (ohne Manifest: das der Vorgabe), länger zuerst. */

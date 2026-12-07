@@ -143,6 +143,24 @@ describe('Phase paused', () => {
     expect(await prisma.subscription.findUniqueOrThrow({ where: { id: a.subscription.id } })).toMatchObject({ pausedAutomatically: false });
   });
 
+  it.each([
+    ['ein frisches Update', { updateState: 'running' as const, updateStartedAt: new Date() }],
+    ['eine laufende Übernahme', { adoptingSince: new Date() }],
+  ])('stoppt die Instanz nicht mitten in %s und holt es danach nach', async (_name, busy) => {
+    const a = await payingWithInvoice(`busy${Math.abs(_name.length)}`, 15);
+    await prisma.instance.update({ where: { id: a.instance.id }, data: busy });
+    const schedule = new ScheduleService(prisma, audit, config, pauseService());
+
+    await schedule.runFrom(actor);
+    expect(mock.stopped).toEqual([]);
+    expect(await statusOf(a.instance.id)).toBe('active');
+
+    await prisma.instance.update({ where: { id: a.instance.id }, data: { updateState: 'idle', updateStartedAt: null, adoptingSince: null } });
+    await pauseService().syncInstance(a.subscription.id, { userId: null, name: 'test' });
+    expect(mock.stopped).toEqual([a.application.uuid]);
+    expect(await statusOf(a.instance.id)).toBe('paused');
+  });
+
   it('Wettlauf mit einer Zahlung: wurde die Rechnung zwischen Auswahl und Schreiben bezahlt, wird nicht pausiert', async () => {
     const a = await payingWithInvoice('wettlauf', 15);
     const [change] = (await pauseService().changes(a.company.id)).filter((c) => c.afterStatus === 'paused');

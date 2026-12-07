@@ -5,6 +5,7 @@ import { Button, Skeleton, Tabs } from '@saas-instant/ui';
 import { AppAccessTab } from '../components/AppAccessTab';
 import { AppFlowTab } from '../components/AppFlowTab';
 import { AppMailsTab } from '../components/AppMailsTab';
+import { AppUpdatesTab } from '../components/AppUpdatesTab';
 import { AppIcon } from '../components/AppIcon';
 import { PricesCard } from '../components/PricesCard';
 import { useAuth } from '../context/AuthContext';
@@ -12,7 +13,7 @@ import { fetchAppSettings, type AppSettings } from '../lib/api';
 import { LINK_BUTTON } from '../lib/styles';
 import { useT } from '../i18n';
 
-/** Einstellungen → Apps → eine App: Reiter „Preise", „Ablauf" und „Zugangswege". */
+/** Einstellungen → Apps → eine App: Reiter „Preise", „Ablauf", „Updates" und „Zugangswege". */
 export function AppDetailPage() {
   const t = useT();
   const { slug = '' } = useParams();
@@ -86,6 +87,11 @@ export function AppDetailPage() {
               key: 'flow',
               title: t('apps.tabFlow'),
               content: <AppFlowTab app={app} totpPossible={totpPossible} onSaved={setApp} />,
+            },
+            {
+              key: 'updates',
+              title: t('apps.tabUpdates'),
+              content: <AppUpdatesTab app={app} totpPossible={totpPossible} onSaved={setApp} />,
             },
             {
               key: 'access',

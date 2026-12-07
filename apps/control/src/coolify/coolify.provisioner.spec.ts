@@ -60,6 +60,65 @@ describe('CoolifyProvisioner — create', () => {
   });
 });
 
+describe('CoolifyProvisioner — deploy und setDomain', () => {
+  it('legt eine Anwendung auf einem Release-Tag an', async () => {
+    const coolify = new ProviderMock();
+    const { ref } = await new CoolifyProvisioner(coolify, NO_WAIT).create({ ...REQUEST, version: 'v1.2.0' });
+    expect(coolify.versions.get(ref)).toBe('v1.2.0');
+  });
+
+  it('stellt auf die Version um, rollt aus und gibt den Commit zurück', async () => {
+    const coolify = new ProviderMock();
+    const app = coolify.setUp('instance-a', 'a.example.com', 'running');
+    const progress: string[] = [];
+
+    const result = await new CoolifyProvisioner(coolify, NO_WAIT).deploy(app.uuid, 'v1.3.0', {
+      onProgress: (text) => void progress.push(text),
+    });
+
+    expect(coolify.versionsSet).toEqual([{ uuid: app.uuid, version: 'v1.3.0' }]);
+    // Erst umstellen, dann ausrollen, dann SOURCE_COMMIT merken.
+    const calls = coolify.calls.filter((c) => c !== 'getDeployment');
+    expect(calls).toEqual(['setVersion', 'startDeploy', 'setEnvironmentVariable']);
+    expect(result.commit).not.toBeNull();
+    expect(coolify.environment.get(app.uuid)?.['SOURCE_COMMIT']).toBe(result.commit);
+    expect(progress.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('stellt mit null auf den Standard-Branch zurück', async () => {
+    const coolify = new ProviderMock();
+    const app = coolify.setUp('instance-a', 'a.example.com', 'running');
+    await new CoolifyProvisioner(coolify, NO_WAIT).deploy(app.uuid, null);
+    expect(coolify.versionsSet).toEqual([{ uuid: app.uuid, version: null }]);
+  });
+
+  it('meldet ein gescheitertes Deployment als ProvisioningFailedError', async () => {
+    const coolify = new ProviderMock();
+    const app = coolify.setUp('instance-a', 'a.example.com', 'running');
+    coolify.deployOutcomes.push('failed');
+    const error = await new CoolifyProvisioner(coolify, NO_WAIT).deploy(app.uuid, 'v1.3.0').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ProvisioningFailedError);
+    expect((error as Error).message).toContain('endete mit „failed"');
+  });
+
+  it('setzt die Domäne, ohne auszurollen', async () => {
+    const coolify = new ProviderMock();
+    const app = coolify.setUp('instance-a', 'a.example.com', 'running');
+    await new CoolifyProvisioner(coolify, NO_WAIT).setDomain(app.uuid, 'b.example.com');
+    expect(coolify.applicationsList[0]?.domains).toEqual(['b.example.com']);
+    expect(coolify.calls).not.toContain('startDeploy');
+  });
+
+  it('wirft bei einer Domäne, die Coolify dauerhaft abweist, einen Klartext-Fehler', async () => {
+    const coolify = new ProviderMock();
+    const app = coolify.setUp('instance-a', 'a.example.com', 'running');
+    coolify.domainRefusals = 1_000;
+    await expect(new CoolifyProvisioner(coolify, NO_WAIT).setDomain(app.uuid, 'b.example.com')).rejects.toBeInstanceOf(
+      ProvisioningFailedError,
+    );
+  });
+});
+
 describe('CoolifyProvisioner — status und stop', () => {
   it('listet, liest eine einzelne und kennt Unbekanntes als null', async () => {
     const coolify = new ProviderMock();

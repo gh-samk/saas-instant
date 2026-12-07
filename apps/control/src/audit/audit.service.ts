@@ -240,6 +240,16 @@ export const AUDIT_ACTION = {
   instanceRestoreStarted: 'instance.restore_started',
   /** Wiederhergestellte Instanz uebernommen; die alte wurde GESTOPPT, nie geloescht. */
   instanceRestoreAdopted: 'instance.restore_adopted',
+  /** Übernahme: Ausgang der Transaktion unklar, die Anwendungen beim Anbieter wurden NICHT angefasst. */
+  instanceRestoreUnclear: 'instance.restore_unclear',
+  /** Instanz-Updater: das Update lief durch, die eigene Sperre war aber nicht mehr die der Instanz; Ausgang unklar. */
+  instanceUpdateUnclear: 'instance.update_unclear',
+  /** Instanz-Updater: ein Update wurde angestossen (von Hand oder durch die Automatik). */
+  instanceUpdateStarted: 'instance.update.started',
+  /** Die Instanz läuft auf der neuen Version (Gesundheitsprüfung bestanden). */
+  instanceUpdateSuccess: 'instance.update.success',
+  /** Das Update ist gescheitert (Sicherung, Ausrollen oder Gesundheitsprüfung); steht auch bei gelungenem Rückweg da. */
+  instanceUpdateFailure: 'instance.update.failure',
   /** Taeglicher Abgleich Coolify <-> CRM. Er meldet, er korrigiert nicht. */
   providerReconciliation: 'provider.reconciliation',
   /**

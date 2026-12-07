@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Put, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import type { SessionUser } from '../auth/session.service';
@@ -9,6 +9,7 @@ import { RoleGuard } from '../common/guards/role.guard';
 import { SecondFactorGuard } from '../common/guards/second-factor.guard';
 import { SessionGuard } from '../common/guards/session.guard';
 import { sourceFrom } from '../common/inquiry-source';
+import { ReleaseCheckService, type ReleaseCheckResult } from '../updates/release-check.service';
 import { AppSettingsService } from './app-settings.service';
 import type { AppSettingsResponse } from './app-settings.service';
 import { AppMailTemplateService } from './app-mail-template.service';
@@ -26,6 +27,7 @@ export class AppSettingsController {
   constructor(
     private readonly settings: AppSettingsService,
     private readonly mails: AppMailTemplateService,
+    private readonly releases: ReleaseCheckService,
   ) {}
 
   @Get()
@@ -45,6 +47,19 @@ export class AppSettingsController {
     @Req() req: Request,
   ): Promise<AppSettingsResponse> {
     return this.settings.update(slug, dto, user, sourceFrom(req));
+  }
+
+  /**
+   * „Versionen neu ermitteln": fragt das öffentliche Repository der App nach den Release-Tags und hält die höchste
+   * fest. Die Antwort listet alle Versionen (neueste zuerst) — daraus bildet die Oberfläche die Auswahl beim Anlegen.
+   */
+  @RequireAdmin()
+  @Post(':slug/versions/check')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @WithoutSecondFactor('Liest nur Release-Tags eines öffentlichen Repositorys und merkt sich die höchste; ändert keine Instanz.')
+  checkVersions(@Param('slug') slug: string): Promise<ReleaseCheckResult> {
+    return this.releases.check(slug);
   }
 
   // Ohne zweiten Faktor, wie `GET /settings/apps`: rein lesend und nur für Admin; die Vorlagen enthalten Platzhalter,

@@ -15,6 +15,10 @@ Ablauf. Die automatischen Tests laufen gegen eine Attrappe von Coolify. **Das
 erste echte Anlegen ist deshalb zugleich der Testfall.** Abschnitt 5 beschreibt,
 wie man das Risiko klein hält.
 
+## Hinweis: Update auf einen Release-Tag
+
+Das Update einer Instanz setzt `git_branch` der Anwendung per `PATCH /applications/{uuid}` auf den Tag (`vX.Y.Z`) und stößt dann das Ausrollen an. Dass Coolify einen Tag in `git_branch` annimmt, ist noch nicht gegen eine echte Coolify-Installation belegt; vor dem ersten Einsatz mit einer Wegwerf-Instanz prüfen. Fällt es durch, wäre `git_commit_sha` der Ausweg. Die Verwaltung braucht dafür nur Schreibrecht auf Anwendungen, kein neues Recht.
+
 ## 1. Was vorher stehen muss
 
 - Eine laufende Coolify-Installation mit einem Server, einem Projekt und einer

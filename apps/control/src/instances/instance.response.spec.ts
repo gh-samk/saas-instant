@@ -4,8 +4,10 @@ import {
   daysBetween,
   toMetrics,
   toBackup,
+  toInstanceDetail,
 } from './instance.response';
-import { BACKUP_MISSING_AFTER_DAYS } from './instance.rules';
+import type { Instance } from '.prisma/control-client';
+import { BACKUP_MISSING_AFTER_DAYS, UPDATE_STALE_MS } from './instance.rules';
 import type { InstanceMetricDeclaration } from './instance.types';
 
 const TODAY = '2026-08-31';
@@ -218,5 +220,34 @@ describe('daysBetween', () => {
 
   it('zählt über einen Monatswechsel richtig', () => {
     expect(daysBetween('2026-07-31', '2026-08-01')).toBe(1);
+  });
+});
+
+describe('Update-Zustand in der Instanz-Antwort', () => {
+  const instance = (updateState: string, startedAgoMs: number) =>
+    ({
+      id: 'i1',
+      status: 'active',
+      subdomain: 'a',
+      createdAt: new Date(),
+      archivedAt: null,
+      deletedAt: null,
+      message: null,
+      setupCompletedAt: null,
+      providerRef: 'x',
+      deployedVersion: 'v1.0.0',
+      updateState,
+      updateMessage: 'Sicherung wird erstellt …',
+      updateStartedAt: new Date(Date.now() - startedAgoMs),
+    }) as unknown as Instance;
+
+  it('zeigt ein Update, das länger als die Sperrfrist „läuft“, als gescheitert', () => {
+    const hung = toInstanceDetail(instance('running', UPDATE_STALE_MS + 60_000), [], [], 'example.com').version;
+    expect(hung.state).toBe('failed');
+    expect(hung.message).toContain('hängen geblieben');
+  });
+
+  it('lässt ein frisches Update laufend', () => {
+    expect(toInstanceDetail(instance('running', 60_000), [], [], 'example.com').version.state).toBe('running');
   });
 });

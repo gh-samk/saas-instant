@@ -76,6 +76,19 @@ describe('Abgleich — er meldet, er korrigiert nicht (E3-16)', () => {
     expect(result.deviations).toEqual([]);
   });
 
+  it('meldet die alte, gestoppte Anwendung nach einer Übernahme mit gleicher Adresse als verwaist', async () => {
+    const mock = new ProviderMock();
+    const fresh = mock.setUp('instance-kunde', 'kunde.example.com', 'running');
+    // Die Zeile zeigt auf die neue Anwendung; die alte heißt weiter nach der Subdomain, trägt aber die umbenannte Domain.
+    mock.setUp('instance-kunde', 'kunde-alt-20261207.example.com', 'exited');
+    const { service } = build(
+      [{ id: 'i1', companyId: 'o1', subdomain: 'kunde', status: 'active', providerRef: fresh.uuid }],
+      mock,
+    );
+    const result = await service.executeFrom(TRIGGER);
+    expect(result.orphanedApplications.map((o) => o.providerUrl)).toContain('https://kunde-alt-20261207.example.com');
+  });
+
   it('meldet nach der Löschung nichts: weder Anwendung noch Abweichung', async () => {
     const { service } = build([
       { id: 'i1', companyId: 'o1', subdomain: 'geloescht', status: 'archived', providerRef: null },

@@ -47,6 +47,9 @@ provisioning:
   instanceDomainBase: example.com
   subdomainPattern: "{slug}.{base}"   # {slug} ist Pflicht
   composeSource: https://git.example.com/example/instance-compose.git
+  # Updates: Release-Tags dieser Form gelten als Version (Vorgabe).
+  updates:
+    tagPattern: "^v\\d+\\.\\d+\\.\\d+$"
   instanceEnv:
     INSTANCE_MODE: production
   # Instanz-Vertrag: Pfade, die jede Instanz dieser App bereitstellt. Geschützt durch die

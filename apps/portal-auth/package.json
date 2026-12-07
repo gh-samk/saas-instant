@@ -1,6 +1,6 @@
 {
   "name": "@saas-instant/portal-auth",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "Portal-Anmeldedienst: OIDC-Anbieter (Authorization Code + PKCE, Ed25519-ID-Token) fuer alle Verwaltungen eines Portals.",
   "scripts": {

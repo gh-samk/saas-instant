@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderWithI18n as render } from '../test-support/render-with-i18n';
+import { MemoryRouter } from 'react-router-dom';
 import { ToastProvider } from '@saas-instant/ui';
 import { InstanceCard } from './InstanceCard';
 import type { InstanceDetail } from '../lib/api';
@@ -52,6 +53,7 @@ const BASIS: InstanceDetail = {
   invitationOpen: false,
   configuredAt: null,
   providerCreated: false,
+  version: { deployed: 'v1.0.0', latest: 'v1.0.0', updateAvailable: false, state: 'idle', message: null, startedAt: null },
 };
 
 interface Options {
@@ -175,13 +177,15 @@ function arrangeFetch(options: Options = {}) {
 
 function show() {
   render(
-    <ToastProvider>
-      <InstanceCard
-        companyId={COMPANY_ID}
-        companyName="Musterverein Ostend e. V."
-        totpPossible={false}
-      />
-    </ToastProvider>,
+    <MemoryRouter>
+      <ToastProvider>
+        <InstanceCard
+          companyId={COMPANY_ID}
+          companyName="Musterverein Ostend e. V."
+          totpPossible={false}
+        />
+      </ToastProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -867,14 +871,16 @@ describe('Ein Endzustand behauptet keinen laufenden Vorgang', () => {
 
 function showWithAddress(email: string | null) {
   render(
-    <ToastProvider>
-      <InstanceCard
-        companyId={COMPANY_ID}
-        companyName="Musterverein Ostend e. V."
-        contactEmail={email}
-        totpPossible={false}
-      />
-    </ToastProvider>,
+    <MemoryRouter>
+      <ToastProvider>
+        <InstanceCard
+          companyId={COMPANY_ID}
+          companyName="Musterverein Ostend e. V."
+          contactEmail={email}
+          totpPossible={false}
+        />
+      </ToastProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -974,15 +980,17 @@ describe('Instanz-Karte — Einrichtung, Mailversand, Kennzahlen jetzt', () => {
 describe('Instanz-Karte — von außen angeforderter Anlegen-Dialog', () => {
   function showRequested(handled: () => void) {
     render(
-      <ToastProvider>
-        <InstanceCard
-          companyId={COMPANY_ID}
-          companyName="Musterverein Ostend e. V."
-          totpPossible={false}
-          createRequested
-          onCreateRequestHandled={handled}
-        />
-      </ToastProvider>,
+      <MemoryRouter>
+        <ToastProvider>
+          <InstanceCard
+            companyId={COMPANY_ID}
+            companyName="Musterverein Ostend e. V."
+            totpPossible={false}
+            createRequested
+            onCreateRequestHandled={handled}
+          />
+        </ToastProvider>
+      </MemoryRouter>,
     );
   }
 
@@ -1010,5 +1018,85 @@ describe('Instanz-Karte — von außen angeforderter Anlegen-Dialog', () => {
     await waitFor(() => expect(screen.queryByLabelText('Subdomain *')).toBeNull());
     const create = screen.getByRole('button', { name: 'Instanz anlegen' });
     expect(document.activeElement).toBe(create);
+  });
+});
+
+
+describe('Instanz-Karte — Version und Update', () => {
+  const AVAILABLE = {
+    ...BASIS,
+    version: { deployed: 'v1.0.0', latest: 'v1.1.0', updateAvailable: true, state: 'idle' as const, message: null, startedAt: null },
+  };
+
+  function updateFetch(instance: InstanceDetail, updateResponse?: Response) {
+    const called = arrangeFetch({ instance });
+    const base = called.getMockImplementation()!;
+    called.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/instance/update') && init?.method === 'POST') {
+        return updateResponse ?? new Response(JSON.stringify({ state: 'running', version: 'v1.1.0' }), { status: 202 });
+      }
+      return base(input, init);
+    });
+    return called;
+  }
+
+  it('zeigt „Version A → B verfügbar" und startet das Update nach der Bestätigung', async () => {
+    const called = updateFetch(AVAILABLE);
+    show();
+    expect(await screen.findByText('Version v1.0.0 → v1.1.0 verfügbar')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Jetzt updaten' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/wird auf v1\.1\.0 aktualisiert/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Jetzt updaten' }));
+    await waitFor(() =>
+      expect(called.mock.calls.some(([u, i]) => String(u).endsWith('/instance/update') && i?.method === 'POST')).toBe(true),
+    );
+  });
+
+  it('zeigt bei einem 409 eine lesbare Meldung im Dialog', async () => {
+    updateFetch(
+      AVAILABLE,
+      new Response(JSON.stringify({ error: { code: 'update_running', message: 'Für diese Instanz läuft bereits ein Update.' } }), { status: 409 }),
+    );
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Jetzt updaten' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Jetzt updaten' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Für diese Instanz läuft bereits ein Update.');
+  });
+
+  it('zeigt bei einem 502 die Meldung des Servers', async () => {
+    updateFetch(
+      AVAILABLE,
+      new Response(JSON.stringify({ error: { code: 'release_source_unavailable', message: 'Die Versionsquelle ist nicht erreichbar.' } }), { status: 502 }),
+    );
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Jetzt updaten' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Jetzt updaten' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Die Versionsquelle ist nicht erreichbar.');
+  });
+
+  it('zeigt während des Updates den Fortschritt statt des Knopfs', async () => {
+    updateFetch({ ...AVAILABLE, version: { ...AVAILABLE.version, state: 'running', message: 'Sicherung läuft …' } });
+    show();
+    expect(await screen.findByText('Das Update läuft')).toBeInTheDocument();
+    expect(screen.getByText('Sicherung läuft …')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Jetzt updaten' })).not.toBeInTheDocument();
+  });
+
+  it('zeigt einen Fehlschlag mit Grund und Verweis auf die Sicherungen', async () => {
+    updateFetch({ ...AVAILABLE, version: { ...AVAILABLE.version, state: 'failed', message: 'Gesundheitsprüfung fehlgeschlagen' } });
+    show();
+    expect(await screen.findByText('Das letzte Update ist fehlgeschlagen')).toBeInTheDocument();
+    expect(screen.getByText('Gesundheitsprüfung fehlgeschlagen')).toBeInTheDocument();
+    expect(screen.getByText(/Bereich „Sicherungen“/)).toBeInTheDocument();
+  });
+
+  it('zeigt ohne neuere Version keinen Balken', async () => {
+    updateFetch(BASIS);
+    show();
+    await screen.findByRole('heading', { name: 'Instanz' });
+    expect(screen.queryByRole('button', { name: 'Jetzt updaten' })).not.toBeInTheDocument();
   });
 });

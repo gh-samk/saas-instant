@@ -14,7 +14,7 @@ RUN pnpm --filter @saas-instant/shared build \
 
 FROM node:22-alpine
 # OpenSSL für die Prisma-Engine auf Alpine (sonst libssl-Fehler bei migrate deploy).
-RUN apk add --no-cache openssl
+RUN apk add --no-cache openssl git
 RUN npm install -g pnpm@11.9.0
 # Prisma-CLI global für `migrate deploy` beim Container-Start (als
 # Prod-Dependency liegt nur @prisma/client vor, nicht die CLI).

@@ -737,6 +737,71 @@ describe('Organisations-Detailseite — Kopf und leere Felder', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('wählt bei mehreren Abos die App im Reiter Instanz und schickt sie als ?app= mit', async () => {
+    const called = setFetchReady({
+      company: {
+        subscriptions: [
+          { ...COMPANY.subscriptions[0], id: 's1', appSlug: 'eins', appName: 'Eins' },
+          { ...COMPANY.subscriptions[0], id: 's2', appSlug: 'zwei', appName: 'Zwei' },
+        ],
+      },
+    });
+    window.history.pushState({}, '', `/companies/${IDENTIFIER}?tab=instance&app=zwei`);
+    renderWithI18n(<App />);
+
+    const select = await screen.findByLabelText('App der Instanz');
+    expect(select).toHaveValue('zwei');
+    await waitFor(() =>
+      expect(
+        called.mock.calls.some((c) => /\/instance\?app=zwei$/.test(String(c[0]))),
+      ).toBe(true),
+    );
+    // Ohne `app` in der Adresse gilt das erste Abo.
+    fireEvent.change(select, { target: { value: 'eins' } });
+    await waitFor(() =>
+      expect(called.mock.calls.some((c) => /\/instance\?app=eins$/.test(String(c[0])))).toBe(true),
+    );
+    expect(window.location.search).toContain('app=eins');
+  });
+
+  it('bietet bei mehreren Abos „Instanz anlegen“ für das erste Abo ohne Instanz an', async () => {
+    setFetchReady({
+      company: {
+        subscriptions: [
+          { ...COMPANY.subscriptions[0], id: 's1', appSlug: 'eins', appName: 'Eins', instanceStatus: 'active' },
+          { ...COMPANY.subscriptions[0], id: 's2', appSlug: 'zwei', appName: 'Zwei', instanceStatus: null },
+        ],
+      },
+    });
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Instanz anlegen' }));
+    expect(window.location.search).toContain('tab=instance');
+    expect(window.location.search).toContain('app=zwei');
+    expect(await screen.findByLabelText('App der Instanz')).toHaveValue('zwei');
+  });
+
+  it('fragt bei mehreren Abos nie die Instanz ohne ?app= ab', async () => {
+    const called = setFetchReady({
+      company: {
+        subscriptions: [
+          { ...COMPANY.subscriptions[0], id: 's1', appSlug: 'eins', appName: 'Eins', instanceStatus: 'active' },
+          { ...COMPANY.subscriptions[0], id: 's2', appSlug: 'zwei', appName: 'Zwei', instanceStatus: 'active' },
+        ],
+      },
+    });
+    open();
+    await screen.findByRole('button', { name: 'Rechnung anlegen' });
+    expect(called.mock.calls.some((c) => /\/instance(\?|$)/.test(String(c[0])))).toBe(false);
+  });
+
+  it('zeigt bei genau einem Abo keine App-Auswahl und hängt kein ?app= an', async () => {
+    const called = setFetchReady();
+    open('instance');
+    await screen.findAllByRole('button', { name: 'Instanz anlegen' });
+    expect(screen.queryByLabelText('App der Instanz')).toBeNull();
+    expect(called.mock.calls.some((c) => String(c[0]).includes('/instance?app='))).toBe(false);
+  });
+
   it.each(['inquiry'])(
     'zeigt bei Status %s „Status ändern" als Hauptaktion statt „Instanz anlegen"',
     async (status) => {

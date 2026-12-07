@@ -116,6 +116,13 @@ enum Source {
   event
 }
 
+/// Zustand des Updaters an einer Instanz: `running` ist zugleich die Sperre gegen ein zweites Update.
+enum UpdateState {
+  idle
+  running
+  failed
+}
+
 enum InstanceStatus {
   provisioning
   active
@@ -641,6 +648,15 @@ model Instance {
   /// stille Halbzustand, den der Auftrag ausschliesst. Enthaelt NIEMALS
   /// Geheimnisse; die Texte sind fest im Code formuliert.
   message String?
+
+  /// Git-Tag (`vX.Y.Z`), auf den die Instanz gepinnt ist; `null` = folgt noch dem Standard-Branch (das erste Update pinnt).
+  deployedVersion String?
+  updateState     UpdateState @default(idle)
+  /// Klartext zum letzten Update (Fehlergrund, Verweis auf die Sicherung vor dem Update); nie Geheimnisse.
+  updateMessage   String?
+  updateStartedAt DateTime?
+  /// Beginn einer laufenden Übernahme einer Wiederherstellung (Sperre je Instanz; veraltet nach einer Stunde).
+  adoptingSince   DateTime?
 
   metrics  Metric[]
   backups  Backup[]
@@ -1459,6 +1475,11 @@ model App {
   /// Der Klartext steht nirgends (nicht im Manifest, nicht hier); er erscheint einmal bei Erzeugung/Rotation.
   inquiryKeyHash      String?
   inquiryKeyRotatedAt DateTime?
+  /// Instanzen dieser App nachts automatisch auf die neueste Version bringen (Vorgabe aus).
+  autoUpdate               Boolean   @default(false)
+  /// Höchster Release-Tag im Repository der App (täglich ermittelt); `null` = noch nicht oder nicht ermittelbar.
+  latestVersion            String?
+  latestVersionCheckedAt   DateTime?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   priceList     PriceList?

@@ -305,21 +305,27 @@ export function CompanyDetailPage() {
     void load();
   }, [load]);
 
+  // Bei mehreren Abos steht der Instanzstand in den Abos; eine Abfrage ohne `?app=` wäre ein 409.
+  const multiApp = (company?.subscriptions.length ?? 0) > 1;
+  const companyLoaded = company !== null;
   const checkInstance = useCallback(async () => {
+    if (multiApp) return;
     try {
       // Ohne Instanz antwortet der Server mit `null` ODER mit leerem Körper.
       setInstanceState((await fetchInstance(id)) == null ? 'no' : 'yes');
     } catch {
       setInstanceState('unknown');
     }
-  }, [id]);
+  }, [id, multiApp]);
 
   useEffect(() => {
+    // Erst nach der Organisation: ob mehrere Abos da sind, entscheidet, ob die Abfrage überhaupt gestellt wird.
+    if (!companyLoaded) return;
     setInstanceState('loading');
     setEinvoiceShown(false);
     setIntakeShown(false);
     void checkInstance();
-  }, [checkInstance]);
+  }, [checkInstance, companyLoaded]);
 
   // „+ Instanz" aus der Instanzliste: `?create=instance` öffnet den
   // Anlegen-Dialog im Reiter „Instanz". Der Parameter wird sofort entfernt,
@@ -432,10 +438,29 @@ export function CompanyDetailPage() {
   const setField = (field: keyof Draft) => (value: string) =>
     setDraft((alt) => (alt === null ? alt : { ...alt, [field]: value }));
 
+  // Die App der Instanz-Karte: nur bei mehreren Abos nötig; Vorgabe ist das erste Abo.
+  // Vorgabe: das erste Abo OHNE Instanz (dort steht das Anlegen an), sonst das erste Abo.
+  const firstWithoutInstance = o.subscriptions.find((sub) => sub.instanceStatus === null)?.appSlug;
+  const instanceApp = multiApp
+    ? (o.subscriptions.find((sub) => sub.appSlug === parameter.get('app'))?.appSlug ??
+      firstWithoutInstance ??
+      o.subscriptions[0]?.appSlug)
+    : undefined;
+  // Bei mehreren Abos steht die Antwort schon in den Abos; die Abfrage ohne `?app=` wäre ein 409.
+  const instanceStateShown = multiApp ? (firstWithoutInstance === undefined ? 'yes' : 'no') : instanceState;
+
   const createInvoice = () => navigate(`/companies/${o.id}/invoices/new`);
   const createInstance = () => {
     setInstanceCreateRequested(true);
-    setTab('instance');
+    setParameter(
+      (alt) => {
+        const updated = new URLSearchParams(alt);
+        updated.set('tab', 'instance');
+        if (firstWithoutInstance !== undefined && multiApp) updated.set('app', firstWithoutInstance);
+        return updated;
+      },
+      { replace: true },
+    );
   };
   // Die Hauptaktion folgt dem Status: Solange nur angefragt wurde, gibt es
   // nichts anzulegen (die Instanz kommt erst mit der Testphase) — der nächste
@@ -447,9 +472,9 @@ export function CompanyDetailPage() {
   const changeStatus = () => (o.subscriptions.length > 1 ? setTab('apps') : setStatusOpen(true));
   const primaryAction = statusPrimary
     ? { label: t('organisationen.changeStatus'), run: changeStatus }
-    : instanceState === 'loading'
+    : instanceStateShown === 'loading'
       ? null
-      : instanceState === 'no' && o.status !== 'ended'
+      : instanceStateShown === 'no' && o.status !== 'ended'
         ? { label: t('organisationen.createInstance'), run: createInstance }
         : { label: t('organisationen.createInvoice'), run: createInvoice };
   // Was nicht Hauptaktion ist, steht im Menü: E-Mail nur, wenn es eine
@@ -506,7 +531,7 @@ export function CompanyDetailPage() {
       {/* KOPFKARTE UND REITER BLEIBEN OBEN STEHEN. Wer im Reiter „Verlauf"
           weit unten liest, soll ohne Zurückscrollen wechseln können — und
           immer sehen, in welcher Organisation er ist. */}
-      <div className="sticky top-[58px] z-20 -mx-4 bg-flaeche-2 px-4 pb-1 pt-1 lg:-mx-6 lg:px-6">
+      <div className="-mx-4 bg-flaeche-2 px-4 pb-1 pt-1 lg:sticky lg:top-[58px] lg:z-20 lg:-mx-6 lg:px-6">
         <Card className="p-[18px]">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0">
@@ -592,10 +617,7 @@ export function CompanyDetailPage() {
                   ?.scrollIntoView?.({ block: 'start' });
               }, 0);
             }}
-            onInstance={() => {
-              setInstanceCreateRequested(true);
-              setTab('instance');
-            }}
+            onInstance={createInstance}
             onInvoice={() => navigate(`/companies/${o.id}/invoices/new`)}
           />
         </ErrorBoundary>
@@ -622,9 +644,39 @@ export function CompanyDetailPage() {
         {/* Die Karte stand seit Etappe 2 an dieser Stelle; jetzt wechselt nur
             ihr Inhalt. Sie hält ihren Zustand selbst aktuell — das Anlegen
             dauert Minuten, und der Dialog dafür schließt sofort. */}
+        {/* Mehrere Abos = mehrere Instanzen: Ohne gewählte App antwortet der Server mit 409. Die Wahl steht in der
+            Adresse (`?app=`), damit der Link aus dem Reiter „Apps“ direkt dorthin führt. */}
+        {o.subscriptions.length > 1 && (
+          <div className="mt-6 max-w-sm [&>div]:mb-0">
+          <SelectField
+            id="instanz-app"
+            label={t('organisationen.instanceApp')}
+            value={instanceApp ?? ''}
+            onChange={(slug) =>
+              setParameter(
+                (alt) => {
+                  const updated = new URLSearchParams(alt);
+                  updated.set('app', slug);
+                  return updated;
+                },
+                { replace: true },
+              )
+            }
+          >
+            {o.subscriptions.map((sub) => (
+              <option key={sub.appSlug} value={sub.appSlug}>
+                {sub.appName}
+              </option>
+            ))}
+          </SelectField>
+          </div>
+        )}
         <ErrorBoundary area={t('organisationen.sectionInstance')}>
           <InstanceCard
+            key={instanceApp ?? ''}
             companyId={o.id}
+            app={instanceApp}
+            appName={o.subscriptions.find((sub) => sub.appSlug === instanceApp)?.appName}
             companyName={o.name}
             contactEmail={o.contactEmail}
             totpPossible={totpPossible}

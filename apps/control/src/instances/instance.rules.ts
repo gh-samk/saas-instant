@@ -92,3 +92,16 @@ export const ENVIRONMENT_VARIABLES = [
  * Ergebnis. Unterschieden werden die Instanzen über den Stapelnamen.
  */
 export const DATABASE_NAME = 'instance';
+
+/** Ein Update, das länger als zwei Stunden „läuft“, gilt als abgestürzt; seine Sperre darf übernommen werden. */
+export const UPDATE_STALE_MS = 2 * 60 * 60 * 1000;
+
+/** Eine Übernahme, die länger als eine Stunde „läuft", gilt als abgestürzt; ihre Sperre darf übernommen werden. */
+export const ADOPT_STALE_MS = 60 * 60 * 1000;
+
+/** Läuft gerade ein (nicht abgestürztes) Update oder eine Übernahme an dieser Instanz? */
+export function isBusy(i: { updateState: string; updateStartedAt: Date | null; adoptingSince: Date | null }, now = Date.now()): boolean {
+  const updating = i.updateState === 'running' && i.updateStartedAt !== null && now - i.updateStartedAt.getTime() <= UPDATE_STALE_MS;
+  const adopting = i.adoptingSince !== null && now - i.adoptingSince.getTime() <= ADOPT_STALE_MS;
+  return updating || adopting;
+}

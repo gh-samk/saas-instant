@@ -71,7 +71,7 @@ export class CoolifyHttpClient implements CoolifyClient {
       environment_name: this.coolifyConfig.environmentName,
       private_key_uuid: this.coolifyConfig.deployKeyUuid,
       git_repository: data.source.repository,
-      git_branch: this.coolifyConfig.branch,
+      git_branch: data.version ?? this.coolifyConfig.branch,
       build_pack: 'dockercompose',
       docker_compose_location: data.source.composePath,
       name: data.name,
@@ -107,6 +107,14 @@ export class CoolifyHttpClient implements CoolifyClient {
   async setDomain(uuid: string, fqdn: string): Promise<void> {
     await this.call('PATCH', `/applications/${uuid}`, {
       docker_compose_domains: [{ name: 'web', domain: `https://${fqdn}` }],
+    });
+  }
+
+  async setVersion(uuid: string, version: string | null): Promise<void> {
+    // NICHT GEGEN ECHTES COOLIFY BELEGT: Ein Tag als `git_branch` klont `git clone --branch <tag>`; ob Coolify das
+    // für Compose-Anwendungen so durchreicht, muss einmal echt geprüft werden (Fallback: `git_commit_sha`).
+    await this.call('PATCH', `/applications/${encodeURIComponent(uuid)}`, {
+      git_branch: version ?? this.coolifyConfig.branch,
     });
   }
 

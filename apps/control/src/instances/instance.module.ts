@@ -31,6 +31,10 @@ import { InstanceBackupsController } from './instance-backups.controller';
 import { InstanceRestoreService } from './instance-restore.service';
 import { InternalBackupPlanController } from './internal-backup-plan.controller';
 import { BackupService } from './backup.service';
+import { InstanceUpdateService } from '../updates/instance-update.service';
+import { ReleaseCheckService } from '../updates/release-check.service';
+import { LS_REMOTE, realLsRemote } from '../updates/release-source';
+import { UpdateScheduleService } from '../updates/update-schedule.service';
 import { SETUP_STATUS_FETCH, getSetupStatusViaHttp } from './setup-status';
 
 /**
@@ -65,6 +69,9 @@ import { SETUP_STATUS_FETCH, getSetupStatusViaHttp } from './setup-status';
     InstanceRestoreService,
     SetupStatusService,
     InvitationSendService,
+    InstanceUpdateService,
+    ReleaseCheckService,
+    UpdateScheduleService,
     // DIE DREI AUSWECHSELBAREN FUNKTIONEN, ausdrücklich verdrahtet.
     //
     // Sie sind der Grund, warum die Anwendung in Etappe 3 zunächst nicht
@@ -77,7 +84,9 @@ import { SETUP_STATUS_FETCH, getSetupStatusViaHttp } from './setup-status';
     { provide: METRICS_FETCH, useValue: getViaHttp },
     // Die vierte: die öffentliche Einrichtungsauskunft der Instanz.
     { provide: SETUP_STATUS_FETCH, useValue: getSetupStatusViaHttp },
+    // Die fünfte: `git ls-remote --tags` gegen das öffentliche Repository der App.
+    { provide: LS_REMOTE, useValue: realLsRemote },
   ],
-  exports: [InstanceService, ReconciliationService, MetricsFetchService, InvitationSendService],
+  exports: [InstanceService, ReconciliationService, MetricsFetchService, InvitationSendService, ReleaseCheckService],
 })
 export class InstanceModule {}

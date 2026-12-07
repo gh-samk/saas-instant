@@ -1,8 +1,11 @@
 import { IsBoolean, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 
-/** Einstellungen einer App: Demo an/aus, Dauer neuer Testphasen. Fehlende Felder bleiben, wie sie sind. */
+/** Einstellungen einer App: Demo an/aus, Dauer neuer Testphasen, automatische Updates. Fehlende Felder bleiben, wie sie sind. */
 export class AppSettingsUpdateDto {
   @IsOptional() @IsBoolean() demoEnabled?: boolean;
+
+  /** Instanzen dieser App nachts automatisch auf die neueste Version bringen. */
+  @IsOptional() @IsBoolean() autoUpdate?: boolean;
 
   @IsOptional()
   @IsInt({ message: 'Die Testphase wird in ganzen Tagen angegeben.' })

@@ -3,6 +3,7 @@ import {
   composeProjectFor,
   fillEnvTemplate,
   PROVISIONING_PRESET,
+  UPDATES_PRESET,
 } from './provisioning';
 
 function run(raw: unknown) {
@@ -18,6 +19,12 @@ describe('Manifest-Abschnitt provisioning', () => {
     expect(value.metricsPath).toBeNull();
     expect(value.setupStatusPath).toBeNull();
     expect(value.healthPath).toBe(PROVISIONING_PRESET.healthPath);
+  });
+
+  it('liest das Tag-Muster der Updates und lehnt ein ungültiges ab', () => {
+    expect(run({}).value.updates.tagPattern).toBe(UPDATES_PRESET.tagPattern);
+    expect(run({ updates: { tagPattern: '^v2\\.' } }).value.updates.tagPattern).toBe('^v2\\.');
+    expect(run({ updates: { tagPattern: '(' } }).error.length).toBeGreaterThan(0);
   });
 
   it('liest die Instanz-Vertragspfade', () => {

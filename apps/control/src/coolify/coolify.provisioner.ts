@@ -27,7 +27,7 @@ const logger = new Logger('CoolifyProvisioner');
 /**
  * Der Coolify-Anbieter der Schnittstelle `Provisioner`.
  *
- * Genau fünf Methoden: `create`, `status`, `stop`, `start`, `deleteApplication`. Hilfsfunktionen stehen
+ * Genau sieben Methoden: `create`, `status`, `stop`, `start`, `deploy`, `setDomain`, `deleteApplication`. Hilfsfunktionen stehen
  * ausserhalb der Klasse, damit die Methodenliste prüfbar abschliessend bleibt
  * (`no-delete-path.spec.ts`). Die Logik ist die bisherige des
  * Instanz-Aufbaus, unverändert übernommen: erst ausrollen (Coolify liest dabei
@@ -49,6 +49,7 @@ export class CoolifyProvisioner implements Provisioner {
       name: request.name,
       environment: request.environment,
       source: request.source,
+      version: request.version,
     });
     await hooks.onCreated?.(uuid);
 
@@ -96,6 +97,25 @@ export class CoolifyProvisioner implements Provisioner {
     await this.client.startApplication(ref);
   }
 
+  async deploy(ref: string, version: string | null, hooks: ProvisionHooks = {}): Promise<{ commit: string | null }> {
+    const progress = async (text: string): Promise<void> => {
+      await hooks.onProgress?.(text);
+    };
+    await progress('Version wird umgestellt …');
+    await this.client.setVersion(ref, version);
+    const { commit } = await rollOut(this.client, this.wait, ref, ref, 'neue', progress);
+    await setSourceState(this.client, ref, commit);
+    return { commit };
+  }
+
+  async setDomain(ref: string, host: string): Promise<void> {
+    if (!(await setDomainWithPatience(this.client, this.wait, ref, host))) {
+      throw new ProvisioningFailedError(
+        `Fehlgeschlagen: Coolify nimmt die Domäne ${host} für die Anwendung ${ref} nicht an.`,
+      );
+    }
+  }
+
   async deleteApplication(ref: string, deleteVolumes: boolean): Promise<void> {
     await this.client.deleteApplication(ref, deleteVolumes);
   }
@@ -124,17 +144,22 @@ async function rollOut(
   wait: Wait,
   uuid: string,
   name: string,
-  which: 'erste' | 'zweite',
+  which: 'erste' | 'zweite' | 'neue',
   progress: (text: string) => Promise<void>,
 ): Promise<{ commit: string | null }> {
   await progress(
     which === 'erste'
       ? 'Erstes Ausrollen — dabei liest Coolify die Compose-Datei (einige Minuten) …'
-      : 'Zweites Ausrollen, jetzt mit Domäne und Zertifikat (einige Minuten) …',
+      : which === 'zweite'
+        ? 'Zweites Ausrollen, jetzt mit Domäne und Zertifikat (einige Minuten) …'
+        : 'Ausrollen — die Anwendung wird neu gebaut (einige Minuten) …',
   );
   const { deploymentUuid } = await client.startDeploy(uuid);
   const { status, commit } = await waitOnDeployment(client, wait, deploymentUuid);
   if (status === 'finished') return { commit };
+  if (which === 'neue') {
+    throw new ProvisioningFailedError(`Das Deployment der Anwendung ${name} endete mit „${status}".`);
+  }
   throw new ProvisioningFailedError(
     `Fehlgeschlagen: Das ${which} Deployment endete mit „${status}". Die ` +
       `Anwendung ${name} steht in Coolify — bitte dort ` +

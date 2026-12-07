@@ -25,9 +25,11 @@ vi.mock('../context/AuthContext', () => ({
 
 const EMPTY: BackupSettings = {
   target: null,
+  warnings: { noTarget: true, appsWithoutBackup: [] },
   agent: { configured: true, reachable: true, version: '1.2.0', targetConfigured: false, objectLock: null, ageRecipient: null },
 };
 const CONFIGURED: BackupSettings = {
+  warnings: { noTarget: false, appsWithoutBackup: [] },
   target: {
     type: 's3', endpoint: 'https://s3.example.com', host: null, bucket: 'sicherung', region: 'eu', path: null,
     port: null, username: null, schedule: 'daily', retentionDays: 30,
@@ -57,6 +59,26 @@ async function fillS3() {
   fireEvent.change(screen.getByLabelText('Geheimer Schlüssel'), { target: { value: 'geheim' } });
 }
 
+describe('BackupSettingsCard: Warnungen', () => {
+  it('zeigt fehlendes Ziel und Apps ohne Sicherungsabschnitt', async () => {
+    fetchBackupSettings.mockReset().mockResolvedValue({
+      ...EMPTY,
+      warnings: { noTarget: true, appsWithoutBackup: ['termind', 'kursbuch'] },
+    });
+    renderCard();
+    expect(await screen.findByText(/kein Sicherungsziel eingerichtet\. Ohne Ziel/)).toBeInTheDocument();
+    expect(screen.getByText(/termind, kursbuch/)).toBeInTheDocument();
+  });
+
+  it('zeigt keine Warnung, wenn alles eingerichtet ist', async () => {
+    fetchBackupSettings.mockReset().mockResolvedValue(CONFIGURED);
+    renderCard();
+    await screen.findByText(/Sicherungs-Agent erreichbar/);
+    expect(screen.queryByText(/Ohne Ziel gibt es/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/provisioning\.backup/)).not.toBeInTheDocument();
+  });
+});
+
 describe('BackupSettingsCard', () => {
   beforeEach(() => {
     fetchBackupSettings.mockReset().mockResolvedValue(EMPTY);
@@ -69,7 +91,7 @@ describe('BackupSettingsCard', () => {
     renderCard();
     const secret = await screen.findByLabelText('Geheimer Schlüssel');
     expect(secret).toHaveValue('');
-    expect(secret).toHaveAttribute('placeholder', 'gesetzt – zum Ändern neu eingeben');
+    expect(secret).toHaveAttribute('placeholder', 'gesetzt');
     expect(screen.getByLabelText('Zugangsschlüssel-ID')).toHaveValue('');
     expect(screen.getByLabelText('Bucket')).toHaveValue('sicherung');
   });

@@ -33,6 +33,7 @@ export function RestoreInstanceDialog({
   instanceId,
   subdomain,
   backup,
+  reset = false,
   totpPossible,
   onClose,
   onStarted,
@@ -42,6 +43,8 @@ export function RestoreInstanceDialog({
   /** Der Instanzname der bestehenden Instanz; geht unverändert an den Server. */
   subdomain: string;
   backup: InstanceBackupRow | null;
+  /** „Auf diesen Stand zurücksetzen": ohne eigene Subdomain, der Server nimmt die Zwischenadresse. */
+  reset?: boolean;
   totpPossible: boolean;
   onClose: () => void;
   onStarted: (restore: InstanceRestore) => void;
@@ -71,7 +74,7 @@ export function RestoreInstanceDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const ready = backup !== null && newSubdomain.trim() !== '' && key.trim() !== '';
+  const ready = backup !== null && (reset || newSubdomain.trim() !== '') && key.trim() !== '';
 
   async function readFile(file: File | undefined) {
     setFileError(null);
@@ -97,7 +100,7 @@ export function RestoreInstanceDialog({
         instanceId,
         {
           backupId: backup.id,
-          newSubdomain: newSubdomain.trim(),
+          ...(reset ? {} : { newSubdomain: newSubdomain.trim() }),
           // Dateien enden oft auf einen Zeilenumbruch, und age-Schlüsseldateien
           // können Kommentarzeilen tragen: nur die Schlüsselzeile gilt.
           ageIdentity: keyLine(key),
@@ -119,21 +122,21 @@ export function RestoreInstanceDialog({
     <>
       <Dialog
         open={open && !evidenceState.open}
-        title={t('backup.restoreTitle')}
+        title={reset ? t('backup.resetTitle') : t('backup.restoreTitle')}
         size="sm"
         onClose={onClose}
         footer={
           <>
             <Button variant="ghost" onClick={onClose}>{t('backup.restoreCancel')}</Button>
             <Button disabled={!ready} loading={loading} onClick={() => void submit()}>
-              {newSubdomain.trim() === ''
-                ? t('backup.restoreSubmit')
-                : t('backup.restoreSubmitNamed', { subdomain: newSubdomain.trim() })}
+              {reset ? t('backup.resetSubmit') : t('backup.restoreSubmit')}
             </Button>
           </>
         }
       >
-        <NoticeBar kind="notice" className="mb-4">{t('backup.restoreExisting')}</NoticeBar>
+        <NoticeBar kind="notice" className="mb-4">
+          {reset ? t('backup.resetExplanation') : t('backup.restoreExisting')}
+        </NoticeBar>
         {backup !== null && (
           <p className="mb-4 text-sm text-text">
             <span className="font-medium">{t('backup.restoreBackup')}: </span>
@@ -143,15 +146,17 @@ export function RestoreInstanceDialog({
             })}
           </p>
         )}
-        <InputField
-          id="wiederherstellen-subdomain"
-          label={t('backup.restoreNewSubdomain')}
-          helperText={t('backup.restoreNewSubdomainHint')}
-          value={newSubdomain}
-          onChange={(e) => setNewSubdomain(e.target.value)}
-          autoComplete="off"
-          spellCheck={false}
-        />
+        {!reset && (
+          <InputField
+            id="wiederherstellen-subdomain"
+            label={t('backup.restoreNewSubdomain')}
+            helperText={t('backup.restoreNewSubdomainHint')}
+            value={newSubdomain}
+            onChange={(e) => setNewSubdomain(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        )}
         <div className="mb-4 text-left">
           <label htmlFor="wiederherstellen-schluessel" className="mb-1 block text-sm font-medium text-text">
             {t('backup.restoreKey')}
@@ -183,13 +188,14 @@ export function RestoreInstanceDialog({
             }`}
           >
             <FileKey className="h-5 w-5 shrink-0 text-leise" aria-hidden="true" />
-            <span className="min-w-0 break-words">
+            <span className="min-w-0 break-words" aria-hidden="true">
               {fileName !== null
                 ? t('backup.restoreKeyFileChosen', { name: fileName })
                 : t('backup.restoreKeyDrop')}
             </span>
             <input
               id="wiederherstellen-schluesseldatei"
+              aria-label={fileName !== null ? t('backup.restoreKeyFileChosen', { name: fileName }) : t('backup.restoreKeyDrop')}
               type="file"
               className="sr-only"
               onChange={(e) => {

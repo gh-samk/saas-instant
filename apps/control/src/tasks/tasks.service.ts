@@ -31,6 +31,7 @@ import { instanceStillActive } from './sources/instance-still-active.source';
 import { documentTampered } from './sources/document-tampered.source';
 import { controlBackupMissing } from './sources/control-backup-missing.source';
 import { pauseFailed } from './sources/pause-failed.source';
+import { updateFailed } from './sources/update-failed.source';
 import { purgeFailed } from './sources/purge-failed.source';
 import { registrationReview } from './sources/registration-review.source';
 import { confirmationPending } from './sources/confirmation-pending.source';
@@ -85,6 +86,7 @@ export const Sources: readonly TaskSource[] = [
   // Archivierte Instanz über die Löschfrist hinaus noch da.
   purgeFailed,
   pauseFailed,
+  updateFailed,
   // Registrierung über den öffentlichen Anfrageweg: Freigabe offen / Bestätigung ausstehend.
   registrationReview,
   confirmationPending,

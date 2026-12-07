@@ -454,6 +454,15 @@ export function BackupSettingsCard({ totpPossible = false }: { totpPossible?: bo
       <h2 className="mb-1 text-lg font-semibold text-text">{t('backup.settingsTitle')}</h2>
       <p className="mb-4 text-sm text-leise">{t('backup.settingsIntro')}</p>
 
+      {settings?.warnings.noTarget && (
+        <NoticeBar kind="attention" className="mb-4">{t('backup.warningNoTarget')}</NoticeBar>
+      )}
+      {settings && settings.warnings.appsWithoutBackup.length > 0 && (
+        <NoticeBar kind="attention" className="mb-4">
+          {t('backup.warningAppsWithoutBackup', { apps: settings.warnings.appsWithoutBackup.join(', ') })}
+        </NoticeBar>
+      )}
+
       {agent && !agent.configured ? (
         <NoticeBar kind="problem" className="mb-4">{t('backup.agentNotConfigured')}</NoticeBar>
       ) : agent && !agent.reachable ? (

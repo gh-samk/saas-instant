@@ -130,6 +130,7 @@ const ALLOWED_METHODS = [
   'createApplication',
   'setEnvironmentVariable',
   'setDomain',
+  'setVersion',
   'startDeploy',
   'getDeployment',
   'stopApplication',
@@ -178,7 +179,7 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
     expect(paths).toContain('test-support/provider-mock.ts');
   });
 
-  it('lässt die Schnittstelle nur die elf aufgezählten Methoden zu', () => {
+  it('lässt die Schnittstelle nur die zwölf aufgezählten Methoden zu', () => {
     const mock: CoolifyClient = new CoolifyNotConfiguredClient();
     // Der Typ erzwingt Vollständigkeit, die Liste erzwingt Sparsamkeit.
     expect(Object.keys(mock).length).toBe(0);
@@ -186,7 +187,7 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
     expect(methodsFrom(CoolifyHttpClient)).toEqual(ALLOWED_METHODS);
   });
 
-  it('kennt mindestens den Coolify-Anbieter und prüft JEDEN Provisioner auf die fünf Methoden', () => {
+  it('kennt mindestens den Coolify-Anbieter und prüft JEDEN Provisioner auf die sieben Methoden', () => {
     const files = sourceFiles().filter((d) => d.path.endsWith('.provisioner.ts'));
     expect(files.map((d) => d.path)).toContain('coolify/coolify.provisioner.ts');
     for (const file of files) {
@@ -200,6 +201,8 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
         expect(methodsFrom(klass as new (...args: never[]) => unknown)).toEqual([
           'create',
           'deleteApplication',
+          'deploy',
+          'setDomain',
           'start',
           'status',
           'stop',
@@ -208,10 +211,10 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
     }
   });
 
-  it('lässt die Schnittstelle Provisioner nur create, status, stop, start und deleteApplication zu', () => {
+  it('lässt die Schnittstelle Provisioner nur create, status, stop, start, deploy, setDomain und deleteApplication zu', () => {
     // Die abschliessende Liste der Bereitstellungs-Schnittstelle (R1 als
-    // Eigenschaft): anlegen, Auskunft, stoppen und das eine Löschen.
-    expect(methodsFrom(CoolifyProvisioner)).toEqual(['create', 'deleteApplication', 'start', 'status', 'stop']);
+    // Eigenschaft): anlegen, Auskunft, stoppen, auf eine Version ausrollen, Domäne umstellen und das eine Löschen.
+    expect(methodsFrom(CoolifyProvisioner)).toEqual(['create', 'deleteApplication', 'deploy', 'setDomain', 'start', 'status', 'stop']);
     const source = sourceFiles().find((d) => d.path === 'provisioning/provisioner.ts');
     expect(source).toBeDefined();
     const code = (source as { content: string }).content
@@ -221,7 +224,7 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
       .join('\n');
     const body = code.slice(code.indexOf('export interface Provisioner'), code.indexOf('export class ProvisioningFailedError'));
     const declared = [...body.matchAll(/^\s{2}([a-z][A-Za-z]*)(?:\(|<)/gm)].map((m) => m[1]);
-    expect([...new Set(declared)].sort()).toEqual(['create', 'deleteApplication', 'start', 'status', 'stop']);
+    expect([...new Set(declared)].sort()).toEqual(['create', 'deleteApplication', 'deploy', 'setDomain', 'start', 'status', 'stop']);
   });
 
   it('schickt ein HTTP-DELETE nur in deleteApplication hinaus, gegen /applications/', () => {

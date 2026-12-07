@@ -779,6 +779,8 @@ export type TaskKind =
   | 'purge_failed'
   // Abo pausiert/wieder aktiv, die Instanz steht aber noch anders: Stoppen oder Starten beim Anbieter misslungen.
   | 'pause_failed'
+  // Ein Update einer Instanz ist gescheitert (Grund und Sicherung vor dem Update stehen im Text).
+  | 'update_failed'
   // Zahlende Buchung wartet auf Freigabe / Bestätigungslink abgelaufen.
   | 'registration_review'
   | 'confirmation_pending'
@@ -929,6 +931,12 @@ export interface InstanceListEntry {
   appSlug: string;
   /** Fertig vom Server berechnet (laufende Instanz, Sicherung älter als die Frist oder nie). */
   backupMissing: boolean;
+  /** Release-Tag, auf den die Instanz gepinnt ist; `null` = folgt noch dem Standard-Branch. */
+  deployedVersion: string | null;
+  /** Höchste freigegebene Version ihrer App; `null`, solange keine ermittelt ist. */
+  latestVersion: string | null;
+  /** Fertig vom Server berechnet: laufende Instanz und etwas Neueres da. */
+  updateAvailable: boolean;
 }
 
 /** Gelöschte Instanzen: ausblenden (Vorgabe), mitzeigen oder nur sie. */
@@ -1134,6 +1142,13 @@ export interface AppSettings {
   subscriptionsByPhase: Partial<Record<CompanyStatus, number>>;
   /** Aktive Preisstufen der App; fehlt, solange der Server die Zahl nicht liefert. */
   priceTierCount?: number;
+  /** Instanzen nachts automatisch aktualisieren (wirkt nur mit `CONTROL_AUTO_UPDATE_ENABLED` am Server). */
+  autoUpdate: boolean;
+  /** Höchste freigegebene Version (Git-Tag); `null`, solange keine ermittelt ist. */
+  latestVersion: string | null;
+  latestVersionCheckedAt: string | null;
+  /** Aktive Instanzen, die nicht auf `latestVersion` laufen. */
+  outdatedInstances: number;
   inquiry: {
     method: 'POST';
     path: string;
@@ -1150,11 +1165,26 @@ export function fetchAppSettings(): Promise<AppSettings[]> {
 
 export function saveAppSettings(
   slug: string,
-  change: { demoEnabled?: boolean; trialDays?: number },
+  change: { demoEnabled?: boolean; trialDays?: number; autoUpdate?: boolean },
+  evidence?: SecondFactorEvidence,
 ): Promise<AppSettings> {
   return apiFetch<AppSettings>(`/api/settings/apps/${encodeURIComponent(slug)}`, {
     method: 'PATCH',
-    body: JSON.stringify(change),
+    body: JSON.stringify({ ...change, ...(evidence ?? {}) }),
+  });
+}
+
+/** Antwort von „Jetzt prüfen": alle freigegebenen Versionen (neueste zuerst) und die höchste. */
+export interface ReleaseCheckResult {
+  versions: string[];
+  latest: string | null;
+  checkedAt: string;
+}
+
+/** Fragt das öffentliche Repository der App nach Release-Tags; ändert keine Instanz. */
+export function checkAppVersions(slug: string): Promise<ReleaseCheckResult> {
+  return apiFetch<ReleaseCheckResult>(`/api/settings/apps/${encodeURIComponent(slug)}/versions/check`, {
+    method: 'POST',
   });
 }
 
@@ -1518,6 +1548,14 @@ export async function fetchPaymentDetails(
 }
 
 /**
+ * `?app=<slug>` für die Instanz-Aufrufe einer Organisation: Hat sie mehrere Abos, antwortet der Server ohne die App
+ * mit 409 `subscription_ambiguous`. Bei genau einem Abo bleibt der Parameter weg.
+ */
+function appQuery(app?: string): string {
+  return app ? `?app=${encodeURIComponent(app)}` : '';
+}
+
+/**
  * Holt den Einrichtungslink einer Kundeninstanz — mit zweitem Faktor.
  *
  * POST auch fuers blosse Anzeigen: Der Nachweis steht im Rumpf, ein GET haette
@@ -1526,9 +1564,10 @@ export async function fetchPaymentDetails(
 export function fetchInvitationLink(
   companyId: string,
   evidence?: SecondFactorEvidence,
+  app?: string,
 ): Promise<{ invitationLink: string | null }> {
   return apiFetch<{ invitationLink: string | null }>(
-    `/api/companies/${encodeURIComponent(companyId)}/instance/invitation-link/reveal`,
+    `/api/companies/${encodeURIComponent(companyId)}/instance/invitation-link/reveal${appQuery(app)}`,
     { method: 'POST', body: JSON.stringify(evidence ?? {}) },
   );
 }
@@ -1548,9 +1587,10 @@ export interface InvitationLinkSend {
 export function sendInvitationLink(
   companyId: string,
   evidence?: SecondFactorEvidence,
+  app?: string,
 ): Promise<InvitationLinkSend> {
   return apiFetch<InvitationLinkSend>(
-    `/api/companies/${encodeURIComponent(companyId)}/instance/invitation-link/send`,
+    `/api/companies/${encodeURIComponent(companyId)}/instance/invitation-link/send${appQuery(app)}`,
     { method: 'POST', body: JSON.stringify(evidence ?? {}) },
   );
 }
@@ -1561,9 +1601,10 @@ export function sendInvitationLink(
  */
 export function fetchMetrics(
   companyId: string,
+  app?: string,
 ): Promise<{ successful: boolean; errorKind: string | null } | null> {
   return apiFetch<{ successful: boolean; errorKind: string | null } | null>(
-    `/api/companies/${encodeURIComponent(companyId)}/instance/fetch-metrics`,
+    `/api/companies/${encodeURIComponent(companyId)}/instance/fetch-metrics${appQuery(app)}`,
     { method: 'POST' },
   );
 }
@@ -1631,9 +1672,10 @@ export function showIntakeLink(
  */
 export function checkInstanceReachability(
   companyId: string,
+  app?: string,
 ): Promise<{ erreichbar: boolean }> {
   return apiFetch(
-    `/api/companies/${encodeURIComponent(companyId)}/instance/check-reachability`,
+    `/api/companies/${encodeURIComponent(companyId)}/instance/check-reachability${appQuery(app)}`,
     { method: 'POST' },
   );
 }
@@ -1648,9 +1690,10 @@ export function checkInstanceReachability(
  */
 export function discardInstanceCreation(
   companyId: string,
+  app?: string,
 ): Promise<{ discarded: true }> {
   return apiFetch(
-    `/api/companies/${encodeURIComponent(companyId)}/instance/discard`,
+    `/api/companies/${encodeURIComponent(companyId)}/instance/discard${appQuery(app)}`,
     { method: 'POST' },
   );
 }
@@ -1843,6 +1886,18 @@ export interface InstanceDetail {
    * löschen.
    */
   providerCreated: boolean;
+  /** Version und Stand des Updaters. */
+  version: InstanceVersion;
+}
+
+/** Version und Updater-Stand einer Instanz (`message` = Fortschritt bei `running`, Grund bei `failed`). */
+export interface InstanceVersion {
+  deployed: string | null;
+  latest: string | null;
+  updateAvailable: boolean;
+  state: 'idle' | 'running' | 'failed';
+  message: string | null;
+  startedAt: string | null;
 }
 
 /**
@@ -1868,9 +1923,10 @@ export interface InstancePreview {
 /** `null`, wenn zu dieser Organisation (noch) keine Instanz gehört. */
 export function fetchInstance(
   companyId: string,
+  app?: string,
 ): Promise<InstanceDetail | null> {
   return apiFetch<InstanceDetail | null>(
-    `/api/companies/${encodeURIComponent(companyId)}/instance`,
+    `/api/companies/${encodeURIComponent(companyId)}/instance${appQuery(app)}`,
   );
 }
 
@@ -1910,9 +1966,10 @@ export interface SubdomainCheck {
 export function checkSubdomain(
   companyId: string,
   value: string,
+  app?: string,
 ): Promise<SubdomainCheck> {
   return apiFetch<SubdomainCheck>(
-    `/api/companies/${encodeURIComponent(companyId)}/instance/subdomain-available?value=${encodeURIComponent(value)}`,
+    `/api/companies/${encodeURIComponent(companyId)}/instance/subdomain-available?value=${encodeURIComponent(value)}${app ? `&app=${encodeURIComponent(app)}` : ''}`,
   );
 }
 
@@ -1920,9 +1977,10 @@ export function checkSubdomain(
 export function generateInstancePreview(
   companyId: string,
   subdomain: string,
+  app?: string,
 ): Promise<InstancePreview> {
   return apiFetch<InstancePreview>(
-    `/api/companies/${encodeURIComponent(companyId)}/instance/preview`,
+    `/api/companies/${encodeURIComponent(companyId)}/instance/preview${appQuery(app)}`,
     { method: 'POST', body: JSON.stringify({ subdomain }) },
   );
 }
@@ -1936,10 +1994,11 @@ export function generateInstancePreview(
  */
 export function createInstance(
   companyId: string,
-  data: { subdomain: string },
+  data: { subdomain: string; version?: string },
+  app?: string,
 ): Promise<InstanceDetail> {
   return apiFetch<InstanceDetail>(
-    `/api/companies/${encodeURIComponent(companyId)}/instance`,
+    `/api/companies/${encodeURIComponent(companyId)}/instance${appQuery(app)}`,
     { method: 'POST', body: JSON.stringify(data) },
   );
 }
@@ -1952,10 +2011,28 @@ export function createInstance(
  */
 export function archiveInstance(
   companyId: string,
+  app?: string,
 ): Promise<InstanceDetail> {
   return apiFetch<InstanceDetail>(
-    `/api/companies/${encodeURIComponent(companyId)}/instance/archive`,
+    `/api/companies/${encodeURIComponent(companyId)}/instance/archive${appQuery(app)}`,
     { method: 'POST', body: JSON.stringify({}) },
+  );
+}
+
+/**
+ * Update auf die neueste Version (Sicherung, Ausrollen, Gesundheitsprüfung, Rückweg). Die Antwort (202) kommt,
+ * sobald die Sperre steht; der Rest läuft im Hintergrund und steht in `InstanceDetail.version`.
+ */
+export function updateInstance(
+  companyId: string,
+  evidence?: SecondFactorEvidence,
+  app?: string,
+  /** Nach einem gescheiterten Update verlangt der Server die ausdrückliche Bestätigung (409 sonst). */
+  acknowledgeFailure?: boolean,
+): Promise<{ state: 'running'; version: string }> {
+  return apiFetch<{ state: 'running'; version: string }>(
+    `/api/companies/${encodeURIComponent(companyId)}/instance/update${appQuery(app)}`,
+    { method: 'POST', body: JSON.stringify({ ...(evidence ?? {}), ...(acknowledgeFailure ? { acknowledgeFailure: true } : {}) }) },
   );
 }
 
@@ -3105,8 +3182,16 @@ export interface BackupTargetMeta {
   hostKeyFingerprint: string | null;
 }
 
+/** Ohne Ziel oder ohne `provisioning.backup` einer App gibt es keine automatischen Sicherungen. */
+export interface BackupWarnings {
+  noTarget: boolean;
+  /** Kennungen der Apps ohne Sicherungsabschnitt im Manifest. */
+  appsWithoutBackup: string[];
+}
+
 export interface BackupSettings {
   target: BackupTargetMeta | null;
+  warnings: BackupWarnings;
   agent: {
     configured: boolean;
     reachable: boolean;
@@ -3212,7 +3297,8 @@ export interface InstanceRestore {
 
 export interface RestoreStartInput {
   backupId: string;
-  newSubdomain: string;
+  /** Leer lassen = der Server nimmt die Zwischenadresse `<subdomain>-r<Datum>`. */
+  newSubdomain?: string;
   /** Privater age-Schlüssel: nur im Speicher, geht an den Agent, nie zurück. */
   ageIdentity: string;
   confirmName: string;
