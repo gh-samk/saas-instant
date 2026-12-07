@@ -154,7 +154,7 @@ function taskTarget(task: Task, t: TFunction, staff: boolean): { to?: string; la
   if (task.kind === 'registration_review' && task.subscriptionId && !staff) {
     return { to: `/registrations/${task.subscriptionId}`, label: t('dashboard.reviewRegistration') };
   }
-  if (task.kind === 'pause_failed') {
+  if (task.kind === 'pause_failed' || task.kind === 'update_failed') {
     return { to: `/companies/${task.company.id}?tab=instance`, label: t('dashboard.openInstance') };
   }
   return {};
@@ -290,6 +290,7 @@ function taskGroups(t: TFunction): { value: string; label: string; kinds: TaskKi
         'instance_still_active',
         'purge_failed',
         'pause_failed',
+        'update_failed',
       ],
     },
     { value: 'other', label: t('dashboard.groupOther'), kinds: [] },

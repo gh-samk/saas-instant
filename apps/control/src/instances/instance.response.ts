@@ -1,6 +1,8 @@
 import type { Instance, Metric, Backup } from '.prisma/control-client';
 import { datePlusDays, dateStringFromDate, today } from '@saas-instant/shared';
+import { updateAvailable } from '../updates/release-source';
 import { CONTRACT_PRESET, instanceHost } from './instance-contract.service';
+import { UPDATE_STALE_MS } from './instance.rules';
 import {
   BACKUP_MISSING_AFTER_DAYS,
   COMPARISON_DAYS,
@@ -39,9 +41,12 @@ export function toInstanceDetail(
   hasSetupSecret = false,
   todayDay: string = today(),
   declaration: InstanceMetricDeclaration[] = [],
+  latestVersion: string | null = null,
 ): InstanceDetail {
   const status = instance.status as InstanceStatus;
   const values = status === 'active' ? toMetrics(metrics, todayDay, declaration) : null;
+  const hungUpdate =
+    instance.updateState === 'running' && instance.updateStartedAt !== null && Date.now() - instance.updateStartedAt.getTime() > UPDATE_STALE_MS;
   return {
     id: instance.id,
     subscriptionId: instance.subscriptionId,
@@ -71,6 +76,17 @@ export function toInstanceDetail(
         ? null
         : dateStringFromDate(instance.setupCompletedAt),
     providerCreated: instance.providerRef !== null,
+    version: {
+      deployed: instance.deployedVersion,
+      latest: latestVersion,
+      updateAvailable: status === 'active' && updateAvailable(instance.deployedVersion, latestVersion),
+      // Ein „laufendes“ Update, das länger als die Sperrfrist dauert, ist abgestürzt: als gescheitert zeigen.
+      state: hungUpdate ? 'failed' : instance.updateState,
+      message: hungUpdate
+        ? 'Das Update ist hängen geblieben (keine Rückmeldung seit über zwei Stunden). Bitte den Zustand der Instanz prüfen und das Update neu starten.'
+        : instance.updateMessage,
+      startedAt: instance.updateStartedAt?.toISOString() ?? null,
+    },
   };
 }
 

@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
-import { today } from '@saas-instant/shared';
+import { datePlusDays, today } from '@saas-instant/shared';
 import { AuditService } from '../audit/audit.service';
 import { BackupAgentClient } from '../backup-settings/backup-agent.client';
 import { BackupAgentUnavailableError } from '../backup-settings/backup-agent.errors';
@@ -23,9 +23,12 @@ import type { PurgeService } from './purge.service';
 import { BackupService } from './backup.service';
 import { InstanceBackupService } from './instance-backup.service';
 import { InstanceProvisioningService } from './instance-provisioning.service';
-import { InstanceRestoreService, type RestoreView } from './instance-restore.service';
+import { InstanceRestoreService, withSuffix, type RestoreView } from './instance-restore.service';
 import {
+  AdoptStateUnclearError,
+  AdoptUndoFailedError,
   AdoptStopFailedError,
+  AdoptSwapFailedError,
   BackupNotRestorableError,
   RestoreConfirmationError,
   RestoreInProgressError,
@@ -89,7 +92,7 @@ function suffix(): string {
   return randomUUID().slice(0, 8);
 }
 
-function build() {
+function build(use: ManifestService = manifest) {
   const mock = new ProviderMock();
   const provisioner = registryOf(mockProvisioner(mock));
   const noWait = async () => undefined;
@@ -102,7 +105,7 @@ function build() {
     async () => true,
     crypto,
   );
-  const instances = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, provisioner);
+  const instances = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, provisioner, undefined, {} as never);
   const client = new BackupAgentClient(
     new ConfigService({ BACKUP_AGENT_URL: agentUrl, BACKUP_AGENT_SECRET: AGENT_SECRET }),
   );
@@ -116,9 +119,9 @@ function build() {
     crypto,
     instances,
     client,
-    manifest,
+    use,
   );
-  const backups = new InstanceBackupService(prisma, audit, client, manifest);
+  const backups = new InstanceBackupService(prisma, audit, client, use);
   return { mock, restores, backups, client };
 }
 
@@ -390,6 +393,69 @@ describe('Wiederherstellung als NEUE Instanz', () => {
     expect(row.message).not.toMatch(/AGE-SECRET/);
   });
 
+  it('nimmt ohne Angaben die jüngste Sicherung und die Zwischenadresse <subdomain>-r<Datum> („auf letzte Nacht zurücksetzen")', async () => {
+    const { mock, restores } = build();
+    const { instance, backup } = await withInstanceAndBackup(mock);
+    // Eine ältere Sicherung daneben: die jüngste gewinnt.
+    await new BackupService(prisma, audit).report(
+      { subdomain: instance.subdomain, kind: 'instance', date: datePlusDays(today(), -3), sizeBytes: 1, objectKey: `si/instances/${instance.subdomain}/alt.dump.age`, sha256: 'd'.repeat(64) },
+      null,
+    );
+
+    const started = await restores.start(
+      instance.id,
+      { ageIdentity: AGE_IDENTITY, confirmName: instance.subdomain } as RestoreStartDto,
+      ACTOR,
+      SOURCE,
+    );
+
+    expect(started.backupId).toBe(backup.id);
+    expect(started.newSubdomain).toMatch(new RegExp(`^${instance.subdomain}-r${today().replace(/-/g, '')}\\d{6}$`));
+    await waitUntil(
+      async () => (await prisma.instanceRestore.findUniqueOrThrow({ where: { id: started.id } })).status === 'ready',
+      'Wiederherstellung bereit (Vorgaben)',
+    );
+    // Die Umgebung kennt schon die Original-Adresse, die Domain ist die Zwischenadresse.
+    const created = mock.applicationsList.find((a) => a.name.endsWith(started.newSubdomain));
+    expect(created?.domains).toEqual([`${started.newSubdomain}.example.com`]);
+    expect(mock.environment.get(created?.uuid as string)?.['APP_URL']).toBe(`https://${instance.subdomain}.example.com`);
+  });
+
+  it('erlaubt zwei Zurücksetzungen am selben Tag: die Zwischenadresse ist jedes Mal eine andere', async () => {
+    const { mock, restores } = build();
+    const { instance } = await withInstanceAndBackup(mock);
+    const body = { ageIdentity: AGE_IDENTITY, confirmName: instance.subdomain } as RestoreStartDto;
+    const first = await restores.start(instance.id, body, ACTOR, SOURCE);
+    await waitUntil(
+      async () => (await prisma.instanceRestore.findUniqueOrThrow({ where: { id: first.id } })).status === 'ready',
+      'erste Wiederherstellung bereit',
+    );
+    // Nur die Uhr springt (zwei Sekunden), alles andere läuft echt.
+    jest.useFakeTimers({ now: Date.now() + 2_000, doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'hrtime', 'performance'] });
+    try {
+      const second = await restores.start(instance.id, body, ACTOR, SOURCE);
+      expect(second.newSubdomain).not.toBe(first.newSubdomain);
+      jest.useRealTimers();
+      // Der Hintergrundlauf der zweiten Wiederherstellung muss fertig sein, bevor der Test endet (sonst läuft er in spätere Tests hinein).
+      await waitUntil(
+        async () => (await prisma.instanceRestore.findUniqueOrThrow({ where: { id: second.id } })).status === 'ready',
+        'zweite Wiederherstellung bereit',
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('meldet „keine Sicherung", wenn es ohne Angabe nichts Wiederherstellbares gibt', async () => {
+    const { mock, restores } = build();
+    const { instance, backup } = await withInstanceAndBackup(mock);
+    await prisma.backup.update({ where: { id: backup.id }, data: { sha256: null } });
+    await expect(
+      restores.start(instance.id, { ageIdentity: AGE_IDENTITY, confirmName: instance.subdomain } as RestoreStartDto, ACTOR, SOURCE),
+    ).rejects.toMatchObject({ errorCode: 'backup_not_found' });
+    expect(mock.calls.filter((c) => c === 'createApplication')).toHaveLength(0);
+  });
+
   it('eine Sicherung ohne gemeldete Prüfsumme lässt sich nicht wiederherstellen — nichts wird angelegt', async () => {
     const { mock, restores } = build();
     const { instance, backup } = await withInstanceAndBackup(mock);
@@ -474,7 +540,7 @@ describe('Wiederherstellung als NEUE Instanz', () => {
     const provisioner = registryOf(mockProvisioner(mock));
     const noWait = async () => undefined;
     const provisioning = new InstanceProvisioningService(prisma, audit, instanceContract, provisioner, noWait, async () => true, crypto);
-    const instances = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, provisioner);
+    const instances = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, provisioner, undefined, {} as never);
     const restores = new InstanceRestoreService(
       prisma, audit, instanceContract, provisioner, noWait, async () => true, crypto, instances, deadClient, manifest,
     );
@@ -501,7 +567,7 @@ describe('Übernahme', () => {
     return { ...ctx, ...base, restore };
   }
 
-  it('stoppt die alte Instanz, stellt Subdomain und Anwendungs-ID atomar um und löscht NICHTS', async () => {
+  it('stoppt die alte Instanz, hängt die Adresse um, stellt die Anwendungs-ID atomar um und löscht NICHTS', async () => {
     const { mock, restores, instance, old, restore, company } = await readyRestore();
     const instancesBefore = await prisma.instance.count();
     const backupsBefore = await prisma.backup.count({ where: { instanceId: instance.id } });
@@ -512,13 +578,18 @@ describe('Übernahme', () => {
     expect(adopted.status).toBe('adopted');
     expect(adopted.adoptedAt).not.toBeNull();
 
-    // Alte Instanz GESTOPPT (nicht gelöscht):
+    // Alte Instanz GESTOPPT (nicht gelöscht) und unter neuer Domain:
     expect(mock.stopped).toEqual([old.uuid]);
-    expect(mock.applicationsList.some((a) => a.uuid === old.uuid)).toBe(true);
-    // Zeile umgestellt:
+    expect(mock.deleted).toEqual([]);
+    const renamed = mock.applicationsList.find((a) => a.uuid === old.uuid)?.domains[0];
+    expect(renamed).toMatch(new RegExp(`^${instance.subdomain}-alt-\\d{14}\\.example\\.com$`));
+    // Die wiederhergestellte Anwendung trägt die Original-Adresse und wurde neu ausgerollt:
+    expect(mock.applicationsList.find((a) => a.uuid === restore.providerRef)?.domains).toEqual([`${instance.subdomain}.example.com`]);
+    expect(mock.versionsSet.map((v) => v.uuid)).toEqual([restore.providerRef]);
+    // Zeile umgestellt — die Subdomain BLEIBT:
     const row = await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } });
     expect(row).toMatchObject({
-      subdomain: restore.newSubdomain,
+      subdomain: instance.subdomain,
       providerRef: restore.providerRef,
       status: 'active',
     });
@@ -537,13 +608,97 @@ describe('Übernahme', () => {
       where: { action: 'instance.restore_adopted', objectId: instance.id },
     });
     expect(trail.beforeValue).toMatchObject({ subdomain: instance.subdomain, providerRef: old.uuid });
-    expect(trail.afterValue).toMatchObject({ subdomain: restore.newSubdomain });
+    expect(trail.afterValue).toMatchObject({
+      subdomain: instance.subdomain,
+      providerRef: restore.providerRef,
+      oldDomain: renamed,
+      interimSubdomain: restore.newSubdomain,
+    });
     const notes = await prisma.note.findMany({ where: { companyId: company.id, bySystem: true } });
-    expect(notes.some((n) => n.text.includes('gestoppt, NICHT gelöscht'))).toBe(true);
+    expect(notes.some((n) => n.text.includes('gestoppt, ihre Domain in') && n.text.includes('NICHT gelöscht'))).toBe(true);
+  });
+
+  it('stellt die alte Instanz unter ihre Adresse zurück und startet sie, wenn das Umhängen scheitert', async () => {
+    const { mock, restores, instance, old, restore } = await readyRestore();
+    // Das Ausrollen der neuen Anwendung schlägt fehl — NACH dem Umbenennen der alten Domain.
+    mock.failsAt = 'setVersion';
+
+    await expect(restores.adopt(instance.id, restore.id, ACTOR, SOURCE)).rejects.toBeInstanceOf(AdoptSwapFailedError);
+    mock.failsAt = null;
+
+    expect(mock.started).toEqual([old.uuid]);
+    expect(mock.stopped).toEqual([old.uuid, restore.providerRef]);
+    expect(mock.deleted).toEqual([]);
+    expect(mock.applicationsList.find((a) => a.uuid === old.uuid)?.domains).toEqual([`${instance.subdomain}.example.com`]);
+    expect(mock.applicationsList.find((a) => a.uuid === restore.providerRef)?.domains).toEqual([`${restore.newSubdomain}.example.com`]);
+    // Die Zeile ist unberührt, die Wiederherstellung bleibt übernehmbar.
+    const row = await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } });
+    expect(row).toMatchObject({ subdomain: instance.subdomain, providerRef: old.uuid });
+    expect((await prisma.instanceRestore.findUniqueOrThrow({ where: { id: restore.id } })).status).toBe('ready');
+  });
+
+  it('stellt die alte Instanz zurück, wenn die Datenbank NACH dem Umhängen scheitert', async () => {
+    const { mock, restores, instance, old, restore } = await readyRestore();
+    const spy = jest.spyOn(prisma, '$transaction').mockRejectedValueOnce(new Error('Datenbank weg'));
+
+    await expect(restores.adopt(instance.id, restore.id, ACTOR, SOURCE)).rejects.toThrow('Datenbank weg');
+    spy.mockRestore();
+
+    expect(mock.started).toEqual([old.uuid]);
+    expect(mock.deleted).toEqual([]);
+    expect(mock.applicationsList.find((a) => a.uuid === old.uuid)?.domains).toEqual([`${instance.subdomain}.example.com`]);
+    expect(mock.applicationsList.find((a) => a.uuid === restore.providerRef)?.domains).toEqual([`${restore.newSubdomain}.example.com`]);
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).providerRef).toBe(old.uuid);
+    expect((await prisma.instanceRestore.findUniqueOrThrow({ where: { id: restore.id } })).status).toBe('ready');
+  });
+
+  it('kürzt den Stamm, damit Zwischenadresse und umbenannte Domain höchstens 63 Zeichen haben', () => {
+    const long = `${'a'.repeat(61)}-b`;
+    expect(withSuffix(long, '-r20261206')).toHaveLength(63);
+    expect(withSuffix(long, '-alt-20261206').length).toBeLessThanOrEqual(63);
+    expect(withSuffix(`${'a'.repeat(49)}-b`, '-alt-20261206')).toBe(`${'a'.repeat(49)}-alt-20261206`);
+    expect(withSuffix('kurz', '-r20261206')).toBe('kurz-r20261206');
+  });
+
+  it('behält bei einem Sicherungsplan nach {subdomain} den bisherigen Weg: Übernahme unter der Zwischenadresse', async () => {
+    const legacy = {
+      provisioning: { backup: { ...provisioning.backup, composeProjectPattern: '{subdomain}' } },
+    };
+    const ctx = build({ provisioning: legacy.provisioning, app: () => legacy } as unknown as ManifestService);
+    const base = await withInstanceAndBackup(ctx.mock);
+    const started = await ctx.restores.start(base.instance.id, dto(base.backup.id, base.instance.subdomain), ACTOR, SOURCE);
+    await waitUntil(
+      async () => (await prisma.instanceRestore.findUniqueOrThrow({ where: { id: started.id } })).status === 'ready',
+      'Wiederherstellung bereit (alter Weg)',
+    );
+    const restore = await prisma.instanceRestore.findUniqueOrThrow({ where: { id: started.id } });
+    const setDomainBefore = ctx.mock.calls.filter((c) => c === 'setDomain').length;
+
+    await ctx.restores.adopt(base.instance.id, restore.id, ACTOR, SOURCE);
+
+    expect(ctx.mock.calls.filter((c) => c === 'setDomain').length).toBe(setDomainBefore);
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: base.instance.id } })).subdomain).toBe(restore.newSubdomain);
+  });
+
+  it('startet ohne Adress-Erhalt die gestoppte alte Instanz wieder, wenn die Transaktion scheitert', async () => {
+    const legacy = { provisioning: { backup: { ...provisioning.backup, composeProjectPattern: '{subdomain}' } } };
+    const ctx = build({ provisioning: legacy.provisioning, app: () => legacy } as unknown as ManifestService);
+    const base = await withInstanceAndBackup(ctx.mock);
+    const started = await ctx.restores.start(base.instance.id, dto(base.backup.id, base.instance.subdomain), ACTOR, SOURCE);
+    await waitUntil(
+      async () => (await prisma.instanceRestore.findUniqueOrThrow({ where: { id: started.id } })).status === 'ready',
+      'Wiederherstellung bereit (alter Weg, Fehlerfall)',
+    );
+    const spy = jest.spyOn(prisma, '$transaction').mockRejectedValueOnce(new Error('Datenbank weg'));
+    await expect(ctx.restores.adopt(base.instance.id, started.id, ACTOR, SOURCE)).rejects.toThrow('Datenbank weg');
+    spy.mockRestore();
+    expect(ctx.mock.stopped).toEqual([base.old.uuid]);
+    expect(ctx.mock.started).toEqual([base.old.uuid]);
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: base.instance.id } })).adoptingSince).toBeNull();
   });
 
   it('übernimmt bei zwei GLEICHZEITIGEN Aufrufen genau einmal', async () => {
-    const { restores, instance, restore } = await readyRestore();
+    const { mock, restores, instance, restore } = await readyRestore();
     const results = await Promise.allSettled([
       restores.adopt(instance.id, restore.id, ACTOR, SOURCE),
       restores.adopt(instance.id, restore.id, ACTOR, SOURCE),
@@ -553,6 +708,142 @@ describe('Übernahme', () => {
     expect(rejected.reason).toBeInstanceOf(RestoreNotAdoptableError);
     const audits = await prisma.auditLog.count({ where: { action: 'instance.restore_adopted', objectId: instance.id } });
     expect(audits).toBe(1);
+    // Der Verlierer hat den Anbieter nie angefasst: die alte Anwendung wurde genau einmal gestoppt.
+    expect(mock.stopped).toHaveLength(1);
+  });
+
+  it('lässt den Verlierer den Anbieter nie anfassen, solange eine Übernahme der Instanz läuft', async () => {
+    const { mock, restores, instance, old, restore } = await readyRestore();
+    await prisma.instance.update({ where: { id: instance.id }, data: { adoptingSince: new Date() } });
+    const callsBefore = [...mock.calls];
+
+    await expect(restores.adopt(instance.id, restore.id, ACTOR, SOURCE)).rejects.toBeInstanceOf(RestoreNotAdoptableError);
+
+    expect(mock.calls).toEqual(callsBefore);
+    expect(mock.stopped).toEqual([]);
+    expect(mock.applicationsList.find((a) => a.uuid === old.uuid)?.domains).toEqual([`${instance.subdomain}.example.com`]);
+  });
+
+  it('übernimmt nicht, wenn die Wiederherstellung schon die Anwendung der Instanz ist, und gibt die Sperre frei', async () => {
+    const { mock, restores, instance, old, restore } = await readyRestore();
+    await prisma.instanceRestore.update({ where: { id: restore.id }, data: { providerRef: old.uuid } });
+    const callsBefore = [...mock.calls];
+    await expect(restores.adopt(instance.id, restore.id, ACTOR, SOURCE)).rejects.toBeInstanceOf(RestoreNotAdoptableError);
+    expect(mock.calls).toEqual(callsBefore);
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).adoptingSince).toBeNull();
+  });
+
+  it('übernimmt eine verwaiste Übernahme-Sperre nach einer Stunde', async () => {
+    const { restores, instance, restore } = await readyRestore();
+    await prisma.instance.update({ where: { id: instance.id }, data: { adoptingSince: new Date(Date.now() - 61 * 60 * 1000) } });
+    await expect(restores.adopt(instance.id, restore.id, ACTOR, SOURCE)).resolves.toMatchObject({ status: 'adopted' });
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).adoptingSince).toBeNull();
+  });
+
+  it('lässt zwei verschiedene Wiederherstellungen derselben Instanz nicht parallel übernehmen', async () => {
+    const { mock, restores, instance, restore } = await readyRestore();
+    const second = await prisma.instanceRestore.create({
+      data: {
+        instanceId: instance.id,
+        backupId: restore.backupId,
+        newSubdomain: `${restore.newSubdomain}-2`,
+        providerRef: restore.providerRef,
+        environmentEncrypted: restore.environmentEncrypted,
+        status: 'ready',
+      },
+    });
+    const results = await Promise.allSettled([
+      restores.adopt(instance.id, restore.id, ACTOR, SOURCE),
+      restores.adopt(instance.id, second.id, ACTOR, SOURCE),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(mock.stopped).toHaveLength(1);
+    expect(await prisma.auditLog.count({ where: { action: 'instance.restore_adopted', objectId: instance.id } })).toBe(1);
+  });
+
+  it('übernimmt nicht, solange ein Update der Instanz läuft', async () => {
+    const { mock, restores, instance, restore } = await readyRestore();
+    await prisma.instance.update({ where: { id: instance.id }, data: { updateState: 'running', updateStartedAt: new Date() } });
+    const callsBefore = [...mock.calls];
+    await expect(restores.adopt(instance.id, restore.id, ACTOR, SOURCE)).rejects.toBeInstanceOf(RestoreNotAdoptableError);
+    expect(mock.calls).toEqual(callsBefore);
+  });
+
+  it('meldet einen gescheiterten Rückweg nach einem Datenbankfehler und gibt die Sperre nicht frei', async () => {
+    const { mock, restores, instance, restore } = await readyRestore();
+    const spy = jest.spyOn(prisma, '$transaction').mockImplementationOnce((async () => {
+      mock.failsAt = 'stopApplication';
+      throw new Error('Datenbank weg');
+    }) as never);
+    await expect(restores.adopt(instance.id, restore.id, ACTOR, SOURCE)).rejects.toBeInstanceOf(AdoptUndoFailedError);
+    spy.mockRestore();
+    mock.failsAt = null;
+    expect(await prisma.auditLog.count({ where: { action: 'instance.restore_unclear', objectId: instance.id } })).toBe(1);
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).adoptingSince).not.toBeNull();
+  });
+
+  it('versucht beim Rückweg jeden Schritt einzeln und meldet „Rückweg gescheitert“, wenn das Umhängen UND der Domain-Tausch scheitern', async () => {
+    const { mock, restores, instance, old, restore } = await readyRestore();
+    mock.failsAt = 'setDomain';
+    await expect(restores.adopt(instance.id, restore.id, ACTOR, SOURCE)).rejects.toBeInstanceOf(AdoptUndoFailedError);
+    mock.failsAt = null;
+    // Trotz des Fehlers im Domain-Tausch wurde die alte Anwendung wieder gestartet.
+    expect(mock.started).toEqual([old.uuid]);
+    expect(await prisma.auditLog.count({ where: { action: 'instance.restore_unclear', objectId: instance.id } })).toBe(1);
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).adoptingSince).not.toBeNull();
+  });
+
+  it('gibt nur die EIGENE Übernahme-Sperre frei', async () => {
+    const { restores, instance, restore } = await readyRestore();
+    const foreign = new Date(Date.now() + 5_000);
+    const spy = jest.spyOn(prisma, '$transaction').mockImplementationOnce((async () => {
+      await prisma.instance.update({ where: { id: instance.id }, data: { adoptingSince: foreign } });
+      throw new Error('Datenbank weg');
+    }) as never);
+    await expect(restores.adopt(instance.id, restore.id, ACTOR, SOURCE)).rejects.toThrow('Datenbank weg');
+    spy.mockRestore();
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).adoptingSince?.getTime()).toBe(foreign.getTime());
+  });
+
+  it('lässt bei unlesbarem Stand nach der Transaktion alles stehen und meldet „Zustand unklar“', async () => {
+    const { mock, restores, instance, restore } = await readyRestore();
+    const tx = jest.spyOn(prisma, '$transaction').mockRejectedValueOnce(new Error('Verbindung weg'));
+    // Das erste Lesen (erneute Prüfung nach dem Anspruch) geht durch, erst das Nachlesen nach dem Fehler scheitert.
+    const realFind = prisma.instanceRestore.findUnique.bind(prisma.instanceRestore) as (a: unknown) => Promise<unknown>;
+    const read = jest
+      .spyOn(prisma.instanceRestore, 'findUnique')
+      .mockImplementationOnce(realFind as never)
+      .mockRejectedValueOnce(new Error('Verbindung weg'));
+    const startedBefore = [...mock.started];
+
+    await expect(restores.adopt(instance.id, restore.id, ACTOR, SOURCE)).rejects.toBeInstanceOf(AdoptStateUnclearError);
+    tx.mockRestore();
+    read.mockRestore();
+
+    expect(mock.started).toEqual(startedBefore);
+    expect(await prisma.auditLog.count({ where: { action: 'instance.restore_unclear', objectId: instance.id } })).toBe(1);
+    // Die Sperre bleibt, bis sie abläuft.
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).adoptingSince).not.toBeNull();
+  });
+
+  it('gibt den Anspruch frei, wenn das Umhängen scheitert, und zählt nach unklarem COMMIT den Stand der Datenbank', async () => {
+    const { mock, restores, instance, restore } = await readyRestore();
+    mock.failsAt = 'setVersion';
+    await expect(restores.adopt(instance.id, restore.id, ACTOR, SOURCE)).rejects.toBeInstanceOf(AdoptSwapFailedError);
+    mock.failsAt = null;
+    expect((await prisma.instanceRestore.findUniqueOrThrow({ where: { id: restore.id } })).status).toBe('ready');
+
+    // COMMIT ging durch, der Aufrufer sieht trotzdem einen Fehler: nichts wird zurückgestellt.
+    const real = prisma.$transaction.bind(prisma) as (...a: unknown[]) => Promise<unknown>;
+    const spy = jest.spyOn(prisma, '$transaction').mockImplementationOnce((async (...a: unknown[]) => {
+      await real(...a);
+      throw new Error('Zeitüberschreitung nach COMMIT');
+    }) as never);
+    const startedBefore = [...mock.started];
+    const view = await restores.adopt(instance.id, restore.id, ACTOR, SOURCE);
+    spy.mockRestore();
+    expect(view.status).toBe('adopted');
+    expect(mock.started).toEqual(startedBefore);
   });
 
   it('stellt NICHTS um, wenn die alte Instanz sich nicht stoppen lässt', async () => {

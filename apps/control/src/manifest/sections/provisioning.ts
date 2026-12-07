@@ -111,6 +111,28 @@ function checkBackup(raw: unknown, error: ErrorList): BackupManifest | null {
   };
 }
 
+/** Release-Tags einer App (Abschnitt `provisioning.updates`, OPTIONAL). */
+export interface UpdatesManifest {
+  /** Regulärer Ausdruck (ganzer Tag), der einen freigegebenen Release-Tag erkennt. */
+  tagPattern: string;
+}
+
+export const UPDATES_PRESET: UpdatesManifest = { tagPattern: '^v\\d+\\.\\d+\\.\\d+$' };
+
+function checkUpdates(raw: unknown, error: ErrorList): UpdatesManifest {
+  if (raw === undefined || raw === null) return UPDATES_PRESET;
+  const where = 'provisioning.updates';
+  const o = sectionAsObject(raw, where, error);
+  const tagPattern = textField(o, 'tagPattern', where, UPDATES_PRESET.tagPattern, error, { notEmpty: true });
+  try {
+    new RegExp(tagPattern);
+  } catch {
+    error.push(`${where}.tagPattern: ist kein gültiger regulärer Ausdruck`);
+    return UPDATES_PRESET;
+  }
+  return { tagPattern };
+}
+
 export interface ProvisioningManifest {
   /** Basisdomain der Instanzen, z. B. "example.com". */
   instanceDomainBase: string;
@@ -148,6 +170,8 @@ export interface ProvisioningManifest {
   composePath: string;
   /** Optional: wo die Sicherung die Daten einer Instanz findet; null = kein Sicherungsplan. */
   backup: BackupManifest | null;
+  /** Welche Git-Tags als Version gelten (Instanz-Updater). */
+  updates: UpdatesManifest;
   /**
    * Instanz-Vertrag, optional: die App fordert die Angaben der Registrierung an. Dann bekommt die Instanz
    * `SETUP_EMAIL` (E-Mail-Adresse der Ansprechperson) und `SETUP_NAME` (ihr Name, falls bekannt) als Umgebungsvariablen
@@ -169,6 +193,7 @@ export const PROVISIONING_PRESET: ProvisioningManifest = {
   repository: '',
   composePath: '/docker-compose.coolify.yml',
   backup: null,
+  updates: UPDATES_PRESET,
   passRegistrationData: false,
 };
 
@@ -274,6 +299,7 @@ export function checkProvisioning(raw: unknown, error: ErrorList): ProvisioningM
       notEmpty: true,
     }),
     backup: checkBackup(o['backup'], error),
+    updates: checkUpdates(o['updates'], error),
     passRegistrationData: passRegistrationData(o, error),
   };
 }

@@ -72,6 +72,8 @@ export interface ApplicationCreate {
   environment: Record<string, string>;
   /** Compose-Quelle der App dieser Instanz (je App verschieden). */
   source: { repository: string; composePath: string };
+  /** Release-Tag, der gebaut werden soll; fehlt er, gilt der Standard-Branch. */
+  version?: string | null;
 }
 
 export interface CoolifyClient {
@@ -96,6 +98,9 @@ export interface CoolifyClient {
 
   /** SCHREIBVORGANG 1c: hängt die Domäne an den Dienst `web`. */
   setDomain(uuid: string, fqdn: string): Promise<void>;
+
+  /** SCHREIBVORGANG 4 (Updater): stellt die Quelle auf einen Release-Tag um (`null` = Standard-Branch); löst kein Ausrollen aus. */
+  setVersion(uuid: string, version: string | null): Promise<void>;
 
   /** SCHREIBVORGANG 1d: stösst das Deployment an. */
   startDeploy(uuid: string): Promise<{ deploymentUuid: string }>;

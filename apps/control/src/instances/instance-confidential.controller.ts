@@ -14,9 +14,11 @@ import type { SessionUser } from '../auth/session.service';
 import { sourceFrom } from '../common/inquiry-source';
 import { LoggedInUser } from '../common/decorators/logged-in-user.decorator';
 import { SessionGuard } from '../common/guards/session.guard';
+import { RoleGuard } from '../common/guards/role.guard';
+import { RequireAdmin } from '../common/decorators/require-role.decorator';
 import { SecondFactorGuard } from '../common/guards/second-factor.guard';
 import { EvidenceAlways } from '../common/decorators/evidence-always.decorator';
-import { EvidenceDto } from '../companies/dto/company.dto';
+import { EvidenceDto, UpdateInstanceDto } from '../companies/dto/company.dto';
 import { asActor } from '../companies/company.controller';
 import {
   InvitationSendService,
@@ -25,6 +27,7 @@ import {
 import { SubscriptionService } from '../subscriptions/subscription.service';
 import { InstanceNotFoundError } from './instance.errors';
 import { InstanceService } from './instance.service';
+import { InstanceUpdateService } from '../updates/instance-update.service';
 
 /**
  * DER EINRICHTUNGSLINK EINER KUNDENINSTANZ — hinter dem `SecondFactorGuard`.
@@ -48,12 +51,13 @@ import { InstanceService } from './instance.service';
  * Oberfläche braucht sie, um den Knopf überhaupt anzubieten.
  */
 @Controller('companies')
-@UseGuards(SessionGuard, SecondFactorGuard)
+@UseGuards(SessionGuard, RoleGuard, SecondFactorGuard)
 export class InstanceConfidentialController {
   constructor(
     private readonly instances: InstanceService,
     private readonly sender: InvitationSendService,
     private readonly subscriptions: SubscriptionService,
+    private readonly updates: InstanceUpdateService,
   ) {}
 
   @Post(':id/instance/invitation-link/reveal')
@@ -110,5 +114,26 @@ export class InstanceConfidentialController {
     const subscription = await this.subscriptions.resolve(id, app, false);
     if (subscription === null) throw new InstanceNotFoundError();
     return this.sender.send(subscription, asActor(user), sourceFrom(req));
+  }
+
+  /**
+   * Instanz-Updater: die Instanz auf die neueste Version der App bringen (Sicherung, Ausrollen, Gesundheitsprüfung,
+   * Rückweg bei Fehlschlag). Die Antwort kommt, sobald die Sperre steht; der Rest läuft im Hintergrund und ist über
+   * `GET :id/instance` (`version.state`, `version.message`) verfolgbar. Ein zweiter Aufruf während des Laufs: 409.
+   */
+  @RequireAdmin()
+  @Post(':id/instance/update')
+  @HttpCode(202)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async update(
+    @LoggedInUser() user: SessionUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateInstanceDto,
+    @Req() req: Request,
+    @Query('app') app?: string,
+  ): Promise<{ state: 'running'; version: string }> {
+    const subscription = await this.subscriptions.resolve(id, app, false);
+    if (subscription === null) throw new InstanceNotFoundError();
+    return this.updates.start(subscription, asActor(user), sourceFrom(req), dto.acknowledgeFailure === true);
   }
 }

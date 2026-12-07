@@ -1,7 +1,8 @@
-import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import type { SessionUser } from '../auth/session.service';
 import { BusinessError } from '../common/errors/business-error';
+import { ManifestService } from '../manifest/manifest.service';
 import type { InquirySource } from '../common/inquiry-source';
 import { PrismaService } from '../prisma/prisma.service';
 import { BackupAgentClient, scrub } from './backup-agent.client';
@@ -46,8 +47,17 @@ export interface BackupTargetMeta {
   hostKeyFingerprint: string | null;
 }
 
+/** Ohne Sicherungsziel UND ohne `provisioning.backup` der App gibt es keine automatischen Sicherungen (auch kein Zurücksetzen). */
+export interface BackupWarnings {
+  /** Es ist kein Sicherungsziel eingerichtet. */
+  noTarget: boolean;
+  /** Apps (Kennungen), deren Manifest keinen Abschnitt `provisioning.backup` hat: ihre Instanzen stehen nicht im Sicherungsplan. */
+  appsWithoutBackup: string[];
+}
+
 export interface BackupSettingsResponse {
   target: BackupTargetMeta | null;
+  warnings: BackupWarnings;
   agent: {
     configured: boolean;
     reachable: boolean;
@@ -87,11 +97,21 @@ export class BackupSettingsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly agent: BackupAgentClient,
+    /** Ohne ihn (Prüfläufe) entfällt die Warnung zu den Apps. */
+    @Optional() private readonly manifest?: ManifestService,
   ) {}
 
   async get(): Promise<BackupSettingsResponse> {
     const { agent, target } = await this.agentStatus();
-    return { target: await this.readTarget(target), agent };
+    const meta = await this.readTarget(target);
+    return { target: meta, warnings: this.warnings(meta), agent };
+  }
+
+  private warnings(target: BackupTargetMeta | null): BackupWarnings {
+    return {
+      noTarget: target === null,
+      appsWithoutBackup: (this.manifest?.apps ?? []).filter((app) => app.provisioning.backup === null).map((app) => app.product.slug),
+    };
   }
 
   async update(
@@ -142,8 +162,10 @@ export class BackupSettingsService {
     });
 
     const status = await this.agentStatus();
+    const current = await this.readTarget(status.target);
     const response: BackupSettingsResponse = {
-      target: await this.readTarget(status.target),
+      target: current,
+      warnings: this.warnings(current),
       agent: status.agent,
     };
     if (typeof result.ageIdentity === 'string' && result.ageIdentity !== '') {

@@ -31,6 +31,7 @@ import { formatDate } from '../utils/date';
 export function InstanceArchiveDialog({
   open,
   companyId,
+  app,
   companyName,
   subdomain,
   onClose,
@@ -38,6 +39,7 @@ export function InstanceArchiveDialog({
 }: {
   open: boolean;
   companyId: string;
+  app?: string;
   companyName: string;
   subdomain: string;
   onClose: () => void;
@@ -60,7 +62,7 @@ export function InstanceArchiveDialog({
     setLoading(true);
     setError(null);
     try {
-      onArchived(await archiveInstance(companyId));
+      onArchived(await archiveInstance(companyId, app));
     } catch (f) {
       setError(errorText(f, t('components.instanceArchiveDialog.text')));
     } finally {

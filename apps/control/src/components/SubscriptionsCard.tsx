@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { LayoutGrid, Plus } from 'lucide-react';
 import { Button, Card, EmptyState, Skeleton, useToast } from '@saas-instant/ui';
 import {
@@ -6,11 +7,13 @@ import {
   fetchInstances,
   fetchSubscriptions,
   type AppSettings,
+  type InstanceListEntry,
   type Subscription,
 } from '../lib/api';
 import { COMPANY_STATUS, PAYMENT_INTERVAL_LABEL } from '../lib/company-status';
 import { daysUntil } from '../utils/due-date';
 import { formatDate } from '../utils/date';
+import { LINK_BUTTON } from '../lib/styles';
 import { useT, type TFunction } from '../i18n';
 import { AppIcon } from './AppIcon';
 import { CompanyStatusBadge } from './CompanyStatusBadge';
@@ -54,6 +57,24 @@ function PhaseDetails({ subscription: s, t }: { subscription: Subscription; t: T
   );
 }
 
+/** Laufende Version der Instanz und, wenn es etwas Neueres gibt, der Hinweis darauf. */
+function VersionLines({ entry, t }: { entry: InstanceListEntry | undefined; t: TFunction }) {
+  if (!entry || (entry.deployedVersion === null && !entry.updateAvailable)) return null;
+  return (
+    <p className="mt-1 text-leise">
+      {entry.deployedVersion !== null
+        ? t('apps.runningVersion', { version: entry.deployedVersion })
+        : t('apps.runningVersionUnpinned')}
+      {entry.updateAvailable && entry.latestVersion !== null && (
+        <span className="font-medium text-bedenken-text">
+          {' · '}
+          {t('apps.updateAvailableHint', { version: entry.latestVersion })}
+        </span>
+      )}
+    </p>
+  );
+}
+
 /** Reiter „Apps" der Organisation: ihre Abos mit Phase, Preisstufe, Instanz und den Handlungen dazu. */
 export function SubscriptionsCard({ companyId, onChanged }: { companyId: string; onChanged?: () => void }) {
   const t = useT();
@@ -62,8 +83,8 @@ export function SubscriptionsCard({ companyId, onChanged }: { companyId: string;
   const [failed, setFailed] = useState(false);
   /** Icons, Demo-Schalter und Testdauer je App; scheitert der Abruf, bleibt die Liste ohne Icons nutzbar. */
   const [apps, setApps] = useState<AppSettings[]>([]);
-  /** Volle Adresse je App (Slug); die Abo-Antwort kennt nur die Subdomain. Ohne Abruf bleibt die Subdomain. */
-  const [urls, setUrls] = useState<Record<string, string>>({});
+  /** Instanz je App (Slug): volle Adresse und Version; die Abo-Antwort kennt nur die Subdomain. Ohne Abruf bleibt die Subdomain. */
+  const [entries, setEntries] = useState<Record<string, InstanceListEntry>>({});
   const [dialog, setDialog] = useState<Dialogs | null>(null);
 
   const load = useCallback(() => {
@@ -77,7 +98,7 @@ export function SubscriptionsCard({ companyId, onChanged }: { companyId: string;
   useEffect(() => {
     if (subs === null) return;
     fetchInstances('exclude', companyId).then(
-      (list) => setUrls(Object.fromEntries(list.map((i) => [i.appSlug, i.url.replace(/^https?:\/\//, '')]))),
+      (list) => setEntries(Object.fromEntries(list.map((i) => [i.appSlug, i]))),
       () => undefined,
     );
   }, [companyId, subs]);
@@ -129,11 +150,11 @@ export function SubscriptionsCard({ companyId, onChanged }: { companyId: string;
             return (
               <li
                 key={s.id}
-                className="grid gap-x-4 gap-y-3 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(9rem,1.2fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(15rem,1.6fr)_auto] lg:items-start"
+                className="grid gap-x-4 gap-y-3 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(11rem,1.5fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(15rem,1.6fr)_auto] lg:items-start"
               >
                 <div className="flex items-center gap-3">
                   <AppIcon name={s.appName} iconUrl={app?.iconUrl} size="sm" />
-                  <span className="min-w-0 break-words font-semibold text-text">{s.appName}</span>
+                  <span className="min-w-0 break-words font-semibold text-text [hyphens:auto]" lang="de">{s.appName}</span>
                 </div>
                 <div>
                   <CompanyStatusBadge status={s.phase} />
@@ -156,7 +177,7 @@ export function SubscriptionsCard({ companyId, onChanged }: { companyId: string;
                       {s.instanceSubdomain !== null && (
                         <p className="mb-1 break-words text-text">
                           {/* Umbruch nur an Punkten, damit „.com“ nicht zerrissen wird. */}
-                          {(urls[s.appSlug] ?? s.instanceSubdomain).split('.').map((part, i) => (
+                          {(entries[s.appSlug]?.url.replace(/^https?:\/\//, '') ?? s.instanceSubdomain).split('.').map((part, i) => (
                             <span key={i}>
                               {i > 0 && <>.<wbr /></>}
                               {part}
@@ -165,6 +186,7 @@ export function SubscriptionsCard({ companyId, onChanged }: { companyId: string;
                         </p>
                       )}
                       <InstanceStatusBadge status={s.instanceStatus} />
+                      <VersionLines entry={entries[s.appSlug]} t={t} />
                     </>
                   ) : (
                     <p className="text-leise">{t('apps.noInstance')}</p>
@@ -181,6 +203,15 @@ export function SubscriptionsCard({ companyId, onChanged }: { companyId: string;
                   >
                     {t('apps.changePhase')}
                   </Button>
+                  {s.instanceStatus && !s.instanceDeletedAt && (
+                    <Link
+                      to={{ pathname: `/companies/${companyId}`, search: `?tab=instance&app=${encodeURIComponent(s.appSlug)}` }}
+                      className={`${LINK_BUTTON} min-h-11 lg:min-h-8`}
+                      aria-label={t('apps.openInstanceFor', { name: s.appName })}
+                    >
+                      {t('apps.openInstance')}
+                    </Link>
+                  )}
                   {s.phase === 'trial' && s.trialEndsAt && (
                     <Button
                       variant="secondary"

@@ -19,6 +19,13 @@ export interface AppSettingsResponse {
   name: string;
   demoEnabled: boolean;
   trialDays: number;
+  /** Instanzen nachts automatisch aktualisieren (Vorgabe aus; wirkt nur mit `CONTROL_AUTO_UPDATE_ENABLED=ja`). */
+  autoUpdate: boolean;
+  /** Höchste freigegebene Version (Git-Tag); `null`, solange keine ermittelt ist. */
+  latestVersion: string | null;
+  latestVersionCheckedAt: string | null;
+  /** Aktive Instanzen dieser App, die nicht auf `latestVersion` laufen. */
+  outdatedInstances: number;
   /** Adresse des App-Icons (`GET`, mit Sitzung); `null`, solange die App kein Icon im Manifest hat. */
   iconUrl: string | null;
   /** Abos dieser App ohne `ended`, insgesamt und je Phase (nur Phasen mit mindestens einem Abo). */
@@ -47,6 +54,9 @@ const SELECT = {
   name: true,
   demoEnabled: true,
   trialDays: true,
+  autoUpdate: true,
+  latestVersion: true,
+  latestVersionCheckedAt: true,
   inquiryKeyHash: true,
   inquiryKeyRotatedAt: true,
   _count: { select: { priceTiers: { where: { archivedAt: null } } } },
@@ -86,11 +96,15 @@ export class AppSettingsService {
     name: string;
     demoEnabled: boolean;
     trialDays: number;
+    autoUpdate: boolean;
+    latestVersion: string | null;
+    latestVersionCheckedAt: Date | null;
     inquiryKeyHash: string | null;
     inquiryKeyRotatedAt: Date | null;
     _count: { priceTiers: number };
   },
     byPhase: Partial<Record<SubscriptionPhase, number>> = {},
+    outdatedInstances = 0,
   ): AppSettingsResponse {
     const path = `/api/public/apps/${encodeURIComponent(row.slug)}/inquiry`;
     return {
@@ -99,6 +113,10 @@ export class AppSettingsService {
       name: row.name,
       demoEnabled: row.demoEnabled,
       trialDays: row.trialDays,
+      autoUpdate: row.autoUpdate,
+      latestVersion: row.latestVersion,
+      latestVersionCheckedAt: row.latestVersionCheckedAt?.toISOString() ?? null,
+      outdatedInstances,
       iconUrl: this.manifest?.iconUrl(row.slug) ?? null,
       priceTierCount: row._count.priceTiers,
       subscriptionCount: Object.values(byPhase).reduce((sum, n) => sum + (n ?? 0), 0),
@@ -114,6 +132,26 @@ export class AppSettingsService {
     };
   }
 
+  /** Aktive Instanzen je App, die nicht auf der neuesten Version laufen (`deployedVersion = null` zählt als veraltet). */
+  private async outdated(db: DbClient, apps: { id: string; latestVersion: string | null }[]): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    for (const app of apps) {
+      if (app.latestVersion === null) continue;
+      counts.set(
+        app.id,
+        await db.instance.count({
+          where: {
+            status: 'active',
+            deletedAt: null,
+            subscription: { appId: app.id },
+            OR: [{ deployedVersion: null }, { deployedVersion: { not: app.latestVersion } }],
+          },
+        }),
+      );
+    }
+    return counts;
+  }
+
   async list(): Promise<AppSettingsResponse[]> {
     const rows = await this.prisma.app.findMany({
       where: { active: true },
@@ -121,7 +159,8 @@ export class AppSettingsService {
       select: SELECT,
     });
     const counts = await this.phaseCounts(this.prisma);
-    return rows.map((row) => this.shown(row, counts.get(row.id)));
+    const outdated = await this.outdated(this.prisma, rows);
+    return rows.map((row) => this.shown(row, counts.get(row.id), outdated.get(row.id)));
   }
 
   async update(
@@ -140,9 +179,13 @@ export class AppSettingsService {
         ...(dto.trialDays !== undefined && dto.trialDays !== before.trialDays
           ? { trialDays: dto.trialDays }
           : {}),
+        ...(dto.autoUpdate !== undefined && dto.autoUpdate !== before.autoUpdate
+          ? { autoUpdate: dto.autoUpdate }
+          : {}),
       };
       const byPhase = (await this.phaseCounts(tx, before.id)).get(before.id);
-      if (Object.keys(data).length === 0) return this.shown(before, byPhase);
+      const outdated = (await this.outdated(tx, [before])).get(before.id);
+      if (Object.keys(data).length === 0) return this.shown(before, byPhase, outdated);
       const after = await tx.app.update({ where: { id: before.id }, data, select: SELECT });
       const changed = Object.keys(data) as (keyof typeof data)[];
       await this.audit.log(
@@ -159,7 +202,7 @@ export class AppSettingsService {
         },
         tx,
       );
-      return this.shown(after, byPhase);
+      return this.shown(after, byPhase, outdated);
     });
   }
 }

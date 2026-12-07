@@ -33,6 +33,8 @@ export class ProviderMock implements CoolifyClient {
   readonly applicationsList: CoolifyApplication[] = [];
   /** Zustand je Deployment. Vorgabe: sofort fertig. */
   readonly deployments = new Map<string, string>();
+  /** Ergebnisse der nächsten Deployments der Reihe nach (z. B. `['failed', 'finished']`); leer = Vorgabe. */
+  readonly deployOutcomes: string[] = [];
   /** Der Commit, den jedes Deployment meldet; `null` = Coolify nennt keinen. */
   commit: string | null = MOCK_COMMIT;
   /** Mitschrift aller Aufrufe — damit ein Test die REIHENFOLGE prüfen kann. */
@@ -41,6 +43,9 @@ export class ProviderMock implements CoolifyClient {
   readonly environment = new Map<string, Record<string, string>>();
   /** Compose-Quelle je angelegter Anwendung (Prüfung: richtige App-Quelle). */
   readonly sources = new Map<string, { repository: string; composePath: string }>();
+  /** Release-Tag je Anwendung (`null` = Standard-Branch); Reihenfolge der Umstellungen steht in `versionsSet`. */
+  readonly versions = new Map<string, string | null>();
+  readonly versionsSet: { uuid: string; version: string | null }[] = [];
   /** Gestoppte Anwendungen. */
   readonly stopped: string[] = [];
   /** Wieder gestartete Anwendungen (nach einer Pause). */
@@ -112,6 +117,7 @@ export class ProviderMock implements CoolifyClient {
     });
     this.environment.set(uuid, { ...store.environment });
     this.sources.set(uuid, { ...store.source });
+    this.versions.set(uuid, store.version ?? null);
     return { uuid };
   }
 
@@ -145,10 +151,16 @@ export class ProviderMock implements CoolifyClient {
     if (application !== undefined) application.domains = [fqdn];
   }
 
+  async setVersion(uuid: string, version: string | null): Promise<void> {
+    this.book('setVersion');
+    this.versions.set(uuid, version);
+    this.versionsSet.push({ uuid, version });
+  }
+
   async startDeploy(uuid: string): Promise<{ deploymentUuid: string }> {
     this.book('startDeploy');
     const deploymentUuid = `attrappe-deploy-${uuid}`;
-    this.deployments.set(deploymentUuid, this.deployments.get(deploymentUuid) ?? 'finished');
+    this.deployments.set(deploymentUuid, this.deployOutcomes.shift() ?? this.deployments.get(deploymentUuid) ?? 'finished');
     const application = this.applicationsList.find((a) => a.uuid === uuid);
     if (application !== undefined) application.status = 'running';
     if (this.composeWhenDeploy) this.composeRead.add(uuid);

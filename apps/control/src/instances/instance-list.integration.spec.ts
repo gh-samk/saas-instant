@@ -45,7 +45,7 @@ function build(): InstanceService {
     async () => true,
     crypto,
   );
-  return new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)));
+  return new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)), undefined, {} as never);
 }
 
 afterAll(async () => {
@@ -121,10 +121,13 @@ describe('Die Übersicht aller Instanzen', () => {
         'company',
         'createdAt',
         'deletedAt',
+        'deployedVersion',
         'id',
         'lastBackupAt',
+        'latestVersion',
         'status',
         'subdomain',
+        'updateAvailable',
         'url',
       ].sort(),
     );

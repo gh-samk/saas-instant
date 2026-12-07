@@ -153,6 +153,18 @@ describe('BackupSettingsService', () => {
     for (const secret of SECRETS) expect(JSON.stringify(result)).not.toContain(secret);
   });
 
+  it('GET warnt, solange kein Ziel eingerichtet ist, und nennt Apps ohne Sicherung', async () => {
+    const withManifest = new BackupSettingsService(
+      prisma as never,
+      audit as never,
+      new BackupAgentClient(new ConfigService({ BACKUP_AGENT_URL: 'http://127.0.0.1:1', BACKUP_AGENT_SECRET: SECRET })),
+      { apps: [{ product: { slug: 'ohne' }, provisioning: { backup: null } }, { product: { slug: 'mit' }, provisioning: { backup: {} } }] } as never,
+    );
+    expect((await withManifest.get()).warnings).toEqual({ noTarget: true, appsWithoutBackup: ['ohne'] });
+    await service.update(dtoOf(s3Body()), USER, SOURCE);
+    expect((await service.get()).warnings.noTarget).toBe(false);
+  });
+
   it('GET bleibt lesbar, wenn der Agent fehlt', async () => {
     await agent.stop();
     const result = await service.get();

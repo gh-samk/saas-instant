@@ -128,6 +128,7 @@ Wie Instanzen einer App angelegt, benannt und angesprochen werden (App-Manifest;
 |---|---|---|---|
 | `instanceDomainBase` | Domain | `example.com` | Basisdomain der Instanzen. Überschreibbar mit `CONTROL_INSTANCE_BASE_DOMAIN` (gilt dann für alle Apps). |
 | `subdomainPattern` | Text, muss `{slug}` enthalten; nur `{slug}` und `{base}` erlaubt | `{slug}.{base}` | Hostname der Instanz; `{slug}` = gewählte Subdomain, `{base}` = `instanceDomainBase`. |
+| `updates.tagPattern` | Text (Regex) | `^v\d+\.\d+\.\d+$` | Welche Git-Tags der App als Release gelten (Instanz-Updater). Vorabversionen und fremde Tags zählen nie; die Quelle ist `repository` bzw. `composeSource` und muss eine öffentliche https-Adresse ohne Zugangsdaten sein. |
 | `composeSource` | Text | leer | Compose-Quelle: eine Git-URL (wirkt wie `repository`) oder ein Dateipfad (wirkt wie `composePath`). `repository` und `composePath` haben Vorrang, wenn beides angegeben ist. |
 | `repository` | Text | leer | Git-URL des Repositories mit der Instanz-Compose (Coolify-Quelle). Gilt je App; ohne Repository (und ohne Git-URL in `composeSource`) lässt sich keine Instanz der App anlegen. |
 | `composePath` | Text, nicht leer | `/docker-compose.coolify.yml` | Pfad der Compose-Datei im Repository. |

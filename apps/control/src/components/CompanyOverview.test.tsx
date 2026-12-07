@@ -26,6 +26,7 @@ const NEW_COMPANY = {
   id: 'c1',
   name: 'Neue Organisation',
   status: 'trial',
+  subscriptions: [],
   priceTier: null,
   paymentInterval: null,
   instanceStartDate: null,
@@ -165,6 +166,33 @@ describe('CompanyOverview: geführter Überblick', () => {
     await screen.findByRole('button', { name: 'Vertrag festlegen' });
     expect(screen.queryByRole('button', { name: 'Instanz anlegen' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Erste Rechnung anlegen' })).toBeNull();
+  });
+
+  it('fragt bei mehreren Abos nicht ab (409) und leitet den Instanzschritt aus den Abos ab', async () => {
+    const handlers = show({
+      ...NEW_COMPANY,
+      subscriptions: [
+        { id: 's1', appSlug: 'eins', instanceStatus: 'active' },
+        { id: 's2', appSlug: 'zwei', appName: 'zwei', instanceStatus: null },
+      ],
+    } as unknown as Company);
+    expect(await screen.findByText('Für 1 von 2 Apps gibt es eine Instanz. Noch offen: zwei.')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Instanz anlegen' }));
+    expect(handlers.onInstance).toHaveBeenCalledTimes(1);
+    expect(fetchInstance).not.toHaveBeenCalled();
+  });
+
+  it('zeigt bei mehreren Abos den Instanzschritt als erledigt, wenn jedes eine Instanz hat', async () => {
+    show({
+      ...NEW_COMPANY,
+      subscriptions: [
+        { id: 's1', appSlug: 'eins', instanceStatus: 'active' },
+        { id: 's2', appSlug: 'zwei', instanceStatus: 'active' },
+      ],
+    } as unknown as Company);
+    await screen.findByRole('button', { name: 'Vertrag festlegen' });
+    expect(screen.queryByRole('button', { name: 'Instanz anlegen' })).toBeNull();
+    expect(fetchInstance).not.toHaveBeenCalled();
   });
 
   it('zeigt bei einer Anfrage keinen Knopf „Instanz anlegen"', async () => {

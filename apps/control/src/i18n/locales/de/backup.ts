@@ -50,7 +50,7 @@ export default {
   boxAuthPassword: 'Passwort',
   boxPrivateKey: 'Privater SSH-Schlüssel',
   boxPassword: 'Passwort',
-  secretSetPlaceholder: 'gesetzt – zum Ändern neu eingeben',
+  secretSetPlaceholder: 'gesetzt',
   secretRequiredHint:
     'Geheimnisse werden nirgends gespeichert und nie angezeigt. Zum Speichern gibst du sie bitte erneut ein; sie gehen direkt an den Sicherungs-Agent.',
   secretKeepHint:
@@ -153,7 +153,7 @@ export default {
   // --- Wiederherstellen-Dialog --------------------------------------------
   restoreTitle: 'Als neue Instanz wiederherstellen',
   restoreExisting:
-    'Die bestehende Instanz bleibt unverändert. Die Sicherung wird als zusätzliche, neue Instanz eingespielt. Erst wenn du sie danach übernimmst (Umschalten), wird die alte Instanz gestoppt; gelöscht wird nichts.',
+    'Die bestehende Instanz bleibt unverändert. Die Sicherung wird als zusätzliche, neue Instanz eingespielt. Erst wenn du sie danach übernimmst, wird die alte Instanz gestoppt; gelöscht wird nichts.',
   restoreBackup: 'Gewählte Sicherung',
   restoreBackupValue: '{date} · {size}',
   restoreNewSubdomain: 'Neue Subdomain',
@@ -166,7 +166,6 @@ export default {
   restoreKeyFileFailed: 'Die Datei ließ sich nicht lesen.',
   restoreKeyFileTooBig: 'Die Datei ist zu groß für einen Schlüssel. Wähle die Schlüsseldatei aus der Einrichtung.',
   restoreSubmit: 'Wiederherstellung starten',
-  restoreSubmitNamed: 'Als „{subdomain}“ wiederherstellen',
   restoreCancel: 'Abbrechen',
   restoreStartFailed: 'Die Wiederherstellung ließ sich nicht starten.',
   restoreEvidenceTitle: 'Wiederherstellung starten',
@@ -193,4 +192,24 @@ export default {
     'Die Übernahme schaltet die Kundeninstanz um. Deshalb fragen wir noch einmal nach, wer hier sitzt.',
   adoptFailed: 'Die Übernahme ließ sich nicht durchführen. Es wurde nichts umgestellt.',
   adoptDone: 'Die wiederhergestellte Instanz ist übernommen. Die alte Instanz ist gestoppt, aber nicht gelöscht.',
+
+  // --- Warnungen in den Einstellungen -------------------------------------
+  warningNoTarget: 'Es ist kein Sicherungsziel eingerichtet. Ohne Ziel gibt es keine automatischen Sicherungen.',
+  warningAppsWithoutBackup: 'Für diese Apps fehlen Sicherungsangaben im Manifest, ihre Instanzen stehen nicht im Sicherungsplan: {apps}.',
+
+  // --- Sicherungsziel und Zurücksetzen an der Instanz ---------------------
+  targetLine: 'Sicherungsziel: {target}, {schedule}, {days} Tage Aufbewahrung.',
+  targetS3: 'S3 ({bucket})',
+  targetStoragebox: 'Storage Box ({host})',
+  targetDaily: 'täglich',
+  targetTwiceDaily: 'zweimal täglich',
+  targetNone: 'Es ist kein Sicherungsziel eingerichtet.',
+  targetUnknown: 'Das Sicherungsziel steht in den Einstellungen.',
+  targetLink: 'Einstellungen › Sicherung',
+  resetRow: 'Auf diesen Stand zurücksetzen',
+  resetRowLabel: 'Auf diesen Stand zurücksetzen (Sicherung vom {date})',
+  resetTitle: 'Auf diesen Stand zurücksetzen',
+  resetExplanation:
+    'Die Sicherung wird zuerst neben der alten Instanz wiederhergestellt, unter einer Zwischenadresse. Die alte Instanz läuft weiter. Erst wenn du die wiederhergestellte Instanz geprüft hast, übernimmst du sie; dann wird die alte gestoppt (nicht gelöscht) und die Adresse bleibt, soweit möglich, wie sie ist.',
+  resetSubmit: 'Zurücksetzen vorbereiten',
 } as const;

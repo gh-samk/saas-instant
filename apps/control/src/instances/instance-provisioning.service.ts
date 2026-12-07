@@ -128,6 +128,8 @@ export class InstanceProvisioningService {
     appSlug?: string,
     /** Angaben der Registrierung; gehen nur an die Instanz, wenn das App-Manifest sie anfordert. */
     registration?: { email: string | null; name: string | null },
+    /** Release-Tag, auf dem die Anwendung entsteht; fehlt er, gilt der Standard-Branch. */
+    version?: string | null,
   ): Promise<void> {
     if (appSlug === undefined) {
       await this.fail(instanceId, 'Der Aufbau kennt die App der Instanz nicht.');
@@ -163,6 +165,7 @@ export class InstanceProvisioningService {
           host,
           environment,
           source: this.instanceContract.source(appSlug),
+          version,
         },
         {
           onProgress: (text) => this.report(instanceId, text),

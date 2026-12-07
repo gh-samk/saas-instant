@@ -166,6 +166,8 @@ Geheimnisse, die die Verwaltung später braucht (TOTP-Geheimnisse, Setup- und Ke
 | täglich 03:15 | Löschung archivierter Instanzen 14 Tage nach der Archivierung, samt Warnmails (7 und 1 Tag vorher) | `CONTROL_PURGE_ENABLED=nein` |
 | täglich 04:00 | Kennzahlen aller aktiven Instanzen abrufen (nur wenn `metricsPath` deklariert) | `CONTROL_METRICS_FETCH_ENABLED=nein` |
 | täglich 04:30 | Abgleich mit Coolify; Abweichungen erscheinen in der Aufgabenliste | `CONTROL_RECONCILIATION_ENABLED=nein` |
+| täglich 03:45 | Versionsprüfung: neueste Release-Tags (`vX.Y.Z`) je App per `git ls-remote` gegen das öffentliche https-Repo | nicht abschaltbar |
+| täglich 05:00 | Update-Automatik: Instanzen von Apps mit „Automatisch aktualisieren“ nacheinander, je Instanz erst Sicherung, dann Ausrollen und Gesundheitsprüfung; bei Fehlschlag Rückweg auf den alten Stand, Aufgabe „Update fehlgeschlagen“, Stopp für diese App | `CONTROL_AUTO_UPDATE_ENABLED=ja` (Vorgabe aus) |
 | minütlich | Versand der Rundmail-Warteschlange | `CONTROL_BROADCAST_ENABLED` |
 | stündlich | Prüfung des Postausgangs; Aufräumen unbestätigter Einwilligungen | `CONTROL_OUTBOX_PROBE_ENABLED`, `CONTROL_CONSENT_CLEANUP` |
 | täglich 02:40 | Integritätslauf der festgeschriebenen Rechnungen (Prüfsummen, Nummernkreis); Befunde im Audit-Log und als Aufgabe | nicht abschaltbar |

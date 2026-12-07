@@ -20,6 +20,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { REACHABILITY_PENDING, InstanceProvisioningService } from './instance-provisioning.service';
 import { invitationLinkFrom, toInstanceDetail, toMetrics } from './instance.response';
 import {
+  InstanceBusyError,
   InstanceExistsAlreadyError,
   InstanceNotFoundError,
   InstanceStatusMismatchError,
@@ -29,6 +30,9 @@ import {
   SubdomainTakenError,
   DiscardNotPossibleError,
 } from './instance.errors';
+import { UnknownVersionError } from '../updates/instance-update.errors';
+import { ReleaseCheckService } from '../updates/release-check.service';
+import { updateAvailable } from '../updates/release-source';
 import { consumePreview } from './instance.preview';
 import type { InstanceListenEntry } from './instance.types';
 import {
@@ -36,6 +40,9 @@ import {
   ENVIRONMENT_VARIABLES,
   PREVIEW_VALID_MINUTES,
   BACKUP_MISSING_AFTER_DAYS,
+  ADOPT_STALE_MS,
+  UPDATE_STALE_MS,
+  isBusy,
 } from './instance.rules';
 import type { InstanceDetail, InstancePreviewResponse,
   InstanceStatus,
@@ -74,7 +81,8 @@ export class InstanceService {
     private readonly instanceContract: InstanceContractService,
     private readonly provisioning: InstanceProvisioningService,
     private readonly provisioners: ProvisionerRegistry,
-    @Optional() private readonly manifest?: ManifestService,
+    @Optional() private readonly manifest: ManifestService | undefined,
+    private readonly releases: ReleaseCheckService,
   ) {}
 
   private hostFor(subdomain: string, appSlug?: string): string {
@@ -92,7 +100,7 @@ export class InstanceService {
       include: {
         metrics: { orderBy: { date: 'desc' }, take: 60 },
         backups: { orderBy: { date: 'desc' }, take: 1 },
-        subscription: { select: { app: { select: { slug: true } } } },
+        subscription: { select: { app: { select: { slug: true, latestVersion: true } } } },
       },
     });
     if (instance === null) return null;
@@ -104,6 +112,7 @@ export class InstanceService {
       instance.setupTokenEncrypted !== null,
       undefined,
       this.manifest?.app(instance.subscription.app.slug)?.app.metrics,
+      instance.subscription.app.latestVersion,
     );
   }
 
@@ -383,6 +392,8 @@ export class InstanceService {
     source?: InquirySource,
     /** Läuft in der Transaktion der Zeile, direkt davor (Grenzen, die mit dem Anlegen gesperrt werden müssen). */
     beforeCreate?: (tx: DbClient) => Promise<void>,
+    /** Release-Tag, auf dem die Instanz entsteht; fehlt er, gilt die neueste bekannte Version (sonst der Standard-Branch). */
+    version?: string,
   ): Promise<InstanceDetail> {
     const subdomain = normalizeSubdomain(value);
     const reason = subdomainError(subdomain);
@@ -393,13 +404,18 @@ export class InstanceService {
       select: {
         companyId: true,
         awaitingApproval: true,
-        app: { select: { slug: true } },
+        app: { select: { slug: true, latestVersion: true } },
         company: { select: { contactEmail: true, contactName: true } },
         instance: { select: { id: true, subdomain: true, deletedAt: true } },
       },
     });
     if (subscription === null) throw new SubscriptionNotFoundError();
     if (subscription.awaitingApproval) throw new AwaitingApprovalError();
+    // Eine gewünschte Version muss es als Release-Tag der App wirklich geben (frisch von der Quelle).
+    if (version !== undefined) {
+      const known = await this.releases.check(subscription.app.slug);
+      if (!known.versions.includes(version)) throw new UnknownVersionError(version);
+    }
     if (subscription.instance !== null && subscription.instance.deletedAt === null) {
       throw new InstanceExistsAlreadyError(subscription.instance.subdomain);
     }
@@ -436,6 +452,11 @@ export class InstanceService {
         // diesen Variablen, geht an Coolify und ist danach weg.
         metricsTokenEncrypted: this.crypto.encrypt(metricsToken),
         setupTokenEncrypted: this.crypto.encrypt(setupToken),
+        // Die Instanz entsteht gepinnt; ohne bekannte Version folgt sie dem Standard-Branch.
+        deployedVersion: version ?? subscription.app.latestVersion,
+        updateState: 'idle' as const,
+        updateMessage: null,
+        updateStartedAt: null,
       };
       const make = () =>
         revived === null
@@ -485,6 +506,7 @@ export class InstanceService {
         instance.provider,
         subscription.app.slug,
         { email: subscription.company.contactEmail, name: subscription.company.contactName },
+        instance.deployedVersion,
       )
       .catch((exception: unknown) => {
         const text = exception instanceof Error ? exception.message : String(exception);
@@ -522,6 +544,8 @@ export class InstanceService {
     if (instance.status !== 'active' && instance.status !== 'paused') {
       throw new InstanceStatusMismatchError(instance.status, 'active');
     }
+    // Ein laufendes Update oder eine Übernahme würde die Anwendung nach dem Stoppen wieder starten.
+    if (isBusy(instance)) throw new InstanceBusyError();
 
     // Bedingter Schreibvorgang: Wer zweimal klickt oder zwei Fenster offen
     // hat, löst den Coolify-Aufruf trotzdem nur einmal aus.
@@ -533,7 +557,15 @@ export class InstanceService {
     // `instance-provisioning.service.ts`; hier stand vorübergehend eine Sperre, die
     // das Symptom behandelt hätte und nicht die Ursache.
     const adopted = await this.prisma.instance.updateMany({
-      where: { id: instance.id, status: instance.status },
+      where: {
+        id: instance.id,
+        status: instance.status,
+        // Atomar zur Vorprüfung oben: kein Stoppen unter einem Update oder einer Übernahme hindurch.
+        AND: [
+          { OR: [{ updateState: { not: 'running' } }, { updateStartedAt: { lt: new Date(Date.now() - UPDATE_STALE_MS) } }] },
+          { OR: [{ adoptingSince: null }, { adoptingSince: { lt: new Date(Date.now() - ADOPT_STALE_MS) } }] },
+        ],
+      },
       // [H7]: „und gesichert" stand hier und war falsch — dieser Weg stösst
       // KEINE Sicherung an, er stoppt nur. Der Text geht in die Oberfläche;
       // wer ihn liest, verliesse sich auf eine Sicherung, die es nicht gibt.
@@ -789,8 +821,9 @@ export class InstanceService {
         archivedAt: true,
         deletedAt: true,
         appVersion: true,
+        deployedVersion: true,
         subscription: {
-          select: { company: { select: { id: true, name: true } }, app: { select: { slug: true } } },
+          select: { company: { select: { id: true, name: true } }, app: { select: { slug: true, latestVersion: true } } },
         },
       },
     });
@@ -847,6 +880,9 @@ export class InstanceService {
         company: row.subscription.company,
         appSlug: row.subscription.app.slug,
         appVersion: row.appVersion,
+        deployedVersion: row.deployedVersion,
+        latestVersion: row.subscription.app.latestVersion,
+        updateAvailable: active && updateAvailable(row.deployedVersion, row.subscription.app.latestVersion),
         activePersons: active ? (persons.get(row.id) ?? null) : null,
         lastBackupAt,
         // Dieselbe Aussage wie `toBackup` und die Aufgabe „Sicherung

@@ -77,6 +77,10 @@ const app = (slug: string, name: string, over: Partial<AppSettings> = {}): AppSe
   demoEnabled: true,
   trialDays: 30,
   iconUrl: null,
+  autoUpdate: false,
+  latestVersion: null,
+  latestVersionCheckedAt: null,
+  outdatedInstances: 0,
   inquiry: { method: 'POST', path: '', url: '', keyHeader: 'x-inquiry-key', keySet: false, keyRotatedAt: null },
   ...over,
 });
@@ -135,6 +139,16 @@ describe('SubscriptionsCard', () => {
     renderCard();
     expect(await screen.findByText((_, el) => el?.tagName === 'P' && el.textContent === 'solawi-rheintal.example.org')).toBeInTheDocument();
     expect(screen.getAllByText('Aktiv').length).toBeGreaterThan(0);
+  });
+
+  it('zeigt die laufende Version und den Hinweis auf eine neuere', async () => {
+    fetchInstances.mockResolvedValue([
+      { appSlug: 'soziolog', url: 'https://solawi-rheintal.example.org', deployedVersion: 'v1.0.0', latestVersion: 'v1.1.0', updateAvailable: true },
+    ]);
+    const { container } = renderCard();
+    expect(await screen.findByText(/Läuft auf v1\.0\.0/)).toBeInTheDocument();
+    expect(screen.getByText(/v1\.1\.0 verfügbar/)).toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
   });
 
   it('fällt auf die Subdomain zurück, wenn die Adressen nicht ladbar sind', async () => {

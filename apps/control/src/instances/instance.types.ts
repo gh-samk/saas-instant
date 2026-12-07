@@ -41,6 +41,20 @@ export interface InstanceBackup {
   missing: boolean;
 }
 
+/** Version und Updater-Stand einer Instanz. */
+export interface InstanceVersion {
+  /** Release-Tag, auf den die Instanz gepinnt ist; `null` = folgt noch dem Standard-Branch (das erste Update pinnt). */
+  deployed: string | null;
+  /** Höchste freigegebene Version der App; `null`, solange keine ermittelt ist. */
+  latest: string | null;
+  /** Fertig berechnet: gibt es etwas Neueres, und ist die Instanz im Zustand, es einzuspielen? */
+  updateAvailable: boolean;
+  state: 'idle' | 'running' | 'failed';
+  /** Fortschritt während `running`, Grund und Verweis auf die Sicherung bei `failed`; sonst `null`. */
+  message: string | null;
+  startedAt: string | null;
+}
+
 export interface InstanceDetail {
   id: string;
   subscriptionId: string;
@@ -83,6 +97,7 @@ export interface InstanceDetail {
    * dem Knopf „dort ist nichts entstanden" — auch wenn dort etwas stand.
    */
   providerCreated: boolean;
+  version: InstanceVersion;
 }
 
 /**
@@ -109,6 +124,12 @@ export interface InstanceListenEntry {
   appSlug: string;
   /** Zuletzt gemeldete Version; `null`, solange keine bekannt ist. */
   appVersion: string | null;
+  /** Release-Tag, auf den die Instanz gepinnt ist (`null` = folgt dem Standard-Branch). */
+  deployedVersion: string | null;
+  /** Höchste freigegebene Version ihrer App. */
+  latestVersion: string | null;
+  /** Nur laufende Instanzen können ein Update bekommen; Grundlage des Filters „Update verfügbar". */
+  updateAvailable: boolean;
   /**
    * Aktive Personen laut letzter ERFOLGREICHER Kennzahlenabfrage; `null` bei
    * nicht laufenden Instanzen und solange nie eine Zahl ankam.

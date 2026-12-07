@@ -15,6 +15,7 @@ expect.extend(matchers);
 const fetchAppSettings = vi.fn();
 const saveAppSettings = vi.fn();
 const rotateInquiryKey = vi.fn();
+const checkAppVersions = vi.fn();
 const fetchPrices = vi.fn();
 const savePrices = vi.fn();
 const fetchAppMails = vi.fn();
@@ -22,6 +23,7 @@ vi.mock('../lib/api', () => ({
   fetchAppSettings: (...a: unknown[]) => fetchAppSettings(...a),
   saveAppSettings: (...a: unknown[]) => saveAppSettings(...a),
   rotateInquiryKey: (...a: unknown[]) => rotateInquiryKey(...a),
+  checkAppVersions: (...a: unknown[]) => checkAppVersions(...a),
   fetchPrices: (...a: unknown[]) => fetchPrices(...a),
   savePrices: (...a: unknown[]) => savePrices(...a),
   fetchAppMails: (...a: unknown[]) => fetchAppMails(...a),
@@ -39,6 +41,10 @@ const TERMIND: AppSettings = {
   demoEnabled: true,
   trialDays: 30,
   iconUrl: '/api/apps/termind/icon',
+  autoUpdate: false,
+  latestVersion: 'v1.3.0',
+  latestVersionCheckedAt: '2026-12-05T04:00:00.000Z',
+  outdatedInstances: 2,
   inquiry: {
     method: 'POST',
     path: '/api/public/apps/termind/inquiry',
@@ -156,8 +162,39 @@ describe('App-Detailseite', () => {
   it('hat „Mails“ als letzten Reiter', async () => {
     renderDetail();
     const tabs = await screen.findAllByRole('tab');
-    expect(tabs.map((x) => x.textContent)).toEqual(['Preise', 'Ablauf', 'Zugangswege', 'Mails']);
+    expect(tabs.map((x) => x.textContent)).toEqual(['Preise', 'Ablauf', 'Updates', 'Zugangswege', 'Mails']);
     expect(fetchAppMails).toHaveBeenCalledWith('termind');
+  });
+
+  it('Updates: zeigt Version und veraltete Instanzen, prüft auf Knopfdruck', async () => {
+    const { container } = renderDetail();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Updates' }));
+    expect(screen.getByText('v1.3.0')).toBeInTheDocument();
+    expect(screen.getByText('2 Instanzen')).toBeInTheDocument();
+    expect(screen.getByText(/Automatik auf dem Server eingeschaltet sein/)).toBeInTheDocument();
+    checkAppVersions.mockResolvedValue({ versions: ['v1.4.0', 'v1.3.0'], latest: 'v1.4.0', checkedAt: '2026-12-06T10:00:00.000Z' });
+    fetchAppSettings.mockResolvedValue([{ ...TERMIND, latestVersion: 'v1.4.0', outdatedInstances: 3 }, KURSBUCH]);
+    fireEvent.click(screen.getByRole('button', { name: 'Jetzt prüfen' }));
+    expect(await screen.findByText('v1.4.0')).toBeInTheDocument();
+    expect(screen.getByText('3 Instanzen')).toBeInTheDocument();
+    expect(checkAppVersions).toHaveBeenCalledWith('termind');
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('Updates: Schalter speichert autoUpdate; ein Fehler bleibt sichtbar', async () => {
+    renderDetail();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Updates' }));
+    const toggle = screen.getByRole('switch', { name: 'Automatisch nachts aktualisieren' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    saveAppSettings.mockRejectedValueOnce(new Error('x'));
+    fireEvent.click(toggle);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Die Einstellung ließ sich nicht speichern.');
+    saveAppSettings.mockResolvedValueOnce({ ...TERMIND, autoUpdate: true });
+    fireEvent.click(screen.getByRole('switch', { name: 'Automatisch nachts aktualisieren' }));
+    await waitFor(() => expect(saveAppSettings).toHaveBeenLastCalledWith('termind', { autoUpdate: true }, undefined));
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: 'Automatisch nachts aktualisieren' })).toHaveAttribute('aria-checked', 'true'),
+    );
   });
 
   it('meldet einen Ladefehler der Preise', async () => {
@@ -182,7 +219,7 @@ describe('App-Detailseite', () => {
     saveAppSettings.mockResolvedValue({ ...TERMIND, demoEnabled: false, trialDays: 21 });
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
     await waitFor(() =>
-      expect(saveAppSettings).toHaveBeenCalledWith('termind', { demoEnabled: false, trialDays: 21 }),
+      expect(saveAppSettings).toHaveBeenCalledWith('termind', { demoEnabled: false, trialDays: 21 }, undefined),
     );
   });
 

@@ -56,7 +56,7 @@ async function createWith(subdomain: string, commit: string | null) {
     async () => true,
     crypto,
   );
-  const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)));
+  const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)), undefined, {} as never);
   const company = await createCompany(PREFIX);
   await service.createPreview(company.subscriptionId, subdomain, ACTOR, SOURCE);
   await service.create(company.subscriptionId, subdomain, ACTOR, SOURCE);

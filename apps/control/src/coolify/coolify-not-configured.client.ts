@@ -32,6 +32,9 @@ export class CoolifyNotConfiguredClient implements CoolifyClient {
   setDomain(): Promise<void> {
     throw new CoolifyNotConfiguredError();
   }
+  setVersion(): Promise<void> {
+    throw new CoolifyNotConfiguredError();
+  }
   startDeploy(): Promise<{ deploymentUuid: string }> {
     throw new CoolifyNotConfiguredError();
   }

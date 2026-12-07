@@ -66,6 +66,13 @@ describe('Einstellungen je App', () => {
     ).toBe(1);
   });
 
+  it('schaltet die Update-Automatik je App und protokolliert es', async () => {
+    const result = await service.update(SLUG, { autoUpdate: true }, user, SOURCE);
+    expect(result).toMatchObject({ slug: SLUG, autoUpdate: true, latestVersion: null, outdatedInstances: 0 });
+    expect((await prisma.app.findUniqueOrThrow({ where: { slug: SLUG } })).autoUpdate).toBe(true);
+    await service.update(SLUG, { autoUpdate: false }, user, SOURCE);
+  });
+
   it('lässt laufende Testphasen unberührt (trialEndsAt bleibt)', async () => {
     const app = await prisma.app.findUniqueOrThrow({ where: { slug: SLUG } });
     const company = await prisma.company.create({ data: { name: `${PREFIX} Lauf` } });

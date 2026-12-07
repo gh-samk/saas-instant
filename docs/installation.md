@@ -200,6 +200,7 @@ Auswahl der im Code gelesenen Variablen, die nicht Teil der Pflichtwerte sind:
 |---|---|
 | `APP_TIMEZONE` | Zeitzone des Containers (Vorgabe `Europe/Berlin`); bestimmt, welcher Kalendertag „heute“ ist |
 | `CONTROL_SCHEDULE_ENABLED` | `nein` schaltet den täglichen Zeitplan (03:00) ab |
+| `CONTROL_AUTO_UPDATE_ENABLED` | `ja` schaltet die nächtliche Update-Automatik (05:00) ein; Vorgabe `nein`. Die Versionsprüfung (03:45) läuft immer |
 | `CONTROL_PURGE_ENABLED` | `nein` schaltet die automatische Löschung archivierter Instanzen (03:15, 14 Tage nach der Archivierung) ab; Vorgabe `ja` |
 | `CONTROL_OUTBOX_PROBE_ENABLED` | `nein` schaltet die stündliche Probe des Postausgangs ab (Beim Start läuft sie ebenfalls) |
 | `CONTROL_INQUIRY_KEY`, `CONTROL_INQUIRY_RECIPIENT` | Schlüssel des Newsletter-Weges (der Anfrageweg je App hat einen eigenen Schlüssel je App) und Empfängeradresse (alternativ `mail.inquiryTo`) |

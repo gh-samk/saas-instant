@@ -171,7 +171,8 @@ export class InstanceController {
     @Param('id') id: string,
     @Query() query: SubdomainQueryDto,
   ): Promise<{ available: boolean }> {
-    return this.instances.checkSubdomain(query.value, id);
+    // `:id` ist die ORGANISATION; geprüft wird gegen die App des Abos (sonst gegen die falsche App).
+    return this.instances.checkSubdomain(query.value, (await this.subscriptionOf(id, query.app)) ?? undefined);
   }
 
   /**
@@ -221,6 +222,8 @@ export class InstanceController {
       dto.subdomain,
       { userId: user.id, name: user.username },
       sourceFrom(req),
+      undefined,
+      dto.version,
     );
   }
 

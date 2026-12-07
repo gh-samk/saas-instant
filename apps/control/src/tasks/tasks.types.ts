@@ -63,6 +63,8 @@ export const TASKS_KINDS = [
   'purge_failed',
   // Abo und Instanz widersprechen sich: Pausieren oder Wiederanlaufen beim Anbieter ist misslungen.
   'pause_failed',
+  // Instanz-Updater: ein Update ist gescheitert (Grund und Sicherung vor dem Update stehen im Text).
+  'update_failed',
   // Zahlende Buchung wartet auf Freigabe; Bestätigungslink einer Registrierung ist abgelaufen.
   'registration_review',
   'confirmation_pending',

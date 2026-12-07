@@ -2,13 +2,15 @@
  * DIE SCHNITTSTELLE ZUR BEREITSTELLUNG VON INSTANZEN (Provisioner).
  *
  * Die Verwaltung weiss nicht, WIE eine Instanz entsteht — nur, dass es einen
- * Anbieter gibt, der fünf Dinge kann: anlegen, Auskunft geben, stoppen, wieder starten, löschen.
+ * Anbieter gibt, der sieben Dinge kann: anlegen, Auskunft geben, stoppen, wieder starten, auf eine Version
+ * umstellen und ausrollen, die Domäne umstellen, löschen.
  * Welcher Anbieter eine Instanz betreibt, steht an der Instanz (`provider`);
  * die `ProvisionerRegistry` liefert den passenden. Ein weiterer Anbieter hinge
  * an derselben Schnittstelle.
  *
  * REGEL R1 ALS EIGENSCHAFT DER SCHNITTSTELLE: Es gibt "Instanz anlegen",
- * "Instanz stoppen" und, seit 1.2.0, das Löschen 90 Tage nach der Archivierung
+ * "Instanz stoppen", seit 2.1.0 "auf eine Version ausrollen" und "Domäne umstellen" (beides ändert nur die
+ * Anwendung, nie ihre Daten) und, seit 1.2.0, das Löschen 90 Tage nach der Archivierung
  * (`deleteApplication`, nur vom `PurgeService` gerufen) — sonst KEINE Methode
  * zum Entfernen, Zerstören oder Zurücksetzen. Was hier nicht steht, lässt sich
  * nirgends aufrufen; das Datenvolumen einer Instanz überlebt jedes `stop`. `no-delete-path.spec.ts`
@@ -42,6 +44,8 @@ export interface ProvisionRequest {
   environment: Record<string, string>;
   /** Compose-Quelle der App der Instanz (Git-Adresse und Pfad der Compose-Datei). */
   source: { repository: string; composePath: string };
+  /** Release-Tag (`vX.Y.Z`), den die Anwendung bauen soll; fehlt er, gilt der Standard-Branch. */
+  version?: string | null;
 }
 
 /** Rückmeldungen während des (minutenlangen) Anlegens. */
@@ -65,6 +69,15 @@ export interface Provisioner {
    * Scheitert es, wirft sie `ProvisioningFailedError` mit lesbarem Grund.
    */
   create(request: ProvisionRequest, hooks?: ProvisionHooks): Promise<ProvisionResult>;
+
+  /**
+   * Eine bestehende Instanz auf eine Version (Release-Tag) umstellen und neu ausrollen; `null` = zurück auf den
+   * Standard-Branch. Die Daten bleiben (R1). Scheitert das Ausrollen, wirft sie `ProvisioningFailedError`.
+   */
+  deploy(ref: string, version: string | null, hooks?: ProvisionHooks): Promise<{ commit: string | null }>;
+
+  /** Die Domäne einer Instanz umstellen (Hostname ohne Schema). Rollt NICHT aus; die Anwendung läuft oder steht, wie sie war. */
+  setDomain(ref: string, host: string): Promise<void>;
 
   /** Alle dem Anbieter bekannten Instanzen. Wirft bei Ausfall (kein Ausfall = "leer"). */
   status(): Promise<ProvisionedInstance[]>;

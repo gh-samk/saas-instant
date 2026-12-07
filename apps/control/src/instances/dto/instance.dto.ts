@@ -23,6 +23,12 @@ export class SubdomainDto {
     message: `Die Subdomain darf höchstens ${SUBDOMAIN_MAX} Zeichen haben.`,
   })
   subdomain!: string;
+
+  /** Nur beim Anlegen: Release-Tag, auf dem die Instanz entsteht (Vorgabe: die neueste Version der App). */
+  @IsOptional()
+  @IsString()
+  @Matches(/^v\d+\.\d+\.\d+$/, { message: 'Die Version muss die Form vX.Y.Z haben.' })
+  version?: string;
 }
 
 /** Abfrage der Verfügbarkeit. */
@@ -31,6 +37,11 @@ export class SubdomainQueryDto {
   @IsNotEmpty({ message: 'Die Subdomain fehlt.' })
   @MaxLength(SUBDOMAIN_MAX)
   value!: string;
+
+  /** App der Abo-Auflösung (Slug); ohne Angabe gilt das einzige Abo der Organisation. */
+  @IsOptional()
+  @IsString()
+  app?: string;
 }
 
 /**

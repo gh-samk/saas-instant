@@ -177,23 +177,27 @@ export class ReconciliationService {
     // ist nicht verwaist. Nach der Löschung gibt es sie nicht mehr.
     const archived = await this.prisma.instance.findMany({
       where: { status: 'archived', deletedAt: null },
-      select: { subdomain: true },
+      select: { subdomain: true, providerRef: true },
     });
-    const knownSubdomains = new Set(
-      [...instances, ...archived].map((i) => i.subdomain),
-    );
+    // Subdomain -> Anbieterkennung der Zeile. Nach einer Übernahme mit gleicher Adresse trägt die alte, gestoppte
+    // Anwendung noch den Namen der Instanz, aber nicht mehr deren Kennung: Sie ist verwaist und wird gemeldet.
+    const knownRefs = new Map([...instances, ...archived].map((i) => [i.subdomain, i.providerRef] as const));
     const candidates = applications
       .filter((a) => !assigned.has(a.ref))
       .filter((a) => prefixes.some((p) => a.name.startsWith(p)));
     const hidden = candidates.filter((a) => own.has(a.name)).length;
+    const subdomainOf = (name: string) => name.slice((prefixes.find((p) => name.startsWith(p)) ?? '').length);
     const orphaned: OrphanedApplication[] = candidates
       .filter((a) => !own.has(a.name))
+      .filter((a) => {
+        const known = knownRefs.get(subdomainOf(a.name));
+        return known === undefined || (known !== null && known !== a.ref);
+      })
       .map((a) => ({
-        subdomain: a.name.slice((prefixes.find((p) => a.name.startsWith(p)) ?? '').length),
+        subdomain: subdomainOf(a.name),
         providerUrl: a.domains[0] ? `https://${a.domains[0]}` : null,
         detectedAt: todayDay,
-      }))
-      .filter((a) => !knownSubdomains.has(a.subdomain));
+      }));
 
     const result: ReconciliationResult = {
       successful: true,

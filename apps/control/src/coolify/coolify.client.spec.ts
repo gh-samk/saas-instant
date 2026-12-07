@@ -40,6 +40,31 @@ describe('listFrom — welche Antwortformen als Liste gelten ([K2])', () => {
   });
 });
 
+describe('setVersion() — Release-Tag als Quelle', () => {
+  const oldFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = oldFetch;
+  });
+
+  it('setzt den Tag als Branch per PATCH; null heißt der Standard-Branch', async () => {
+    const client = withResponse(200, {});
+    await client.setVersion('u1', 'v1.2.0');
+    await client.setVersion('u1', null);
+    const calls = (globalThis.fetch as jest.Mock).mock.calls as [string, { method: string; body: string }][];
+    expect(calls[0]?.[0]).toBe('https://coolify.test/api/v1/applications/u1');
+    expect(calls[0]?.[1].method).toBe('PATCH');
+    expect(JSON.parse(calls[0]?.[1].body ?? '{}')).toEqual({ git_branch: 'v1.2.0' });
+    expect(JSON.parse(calls[1]?.[1].body ?? '{}')).toEqual({ git_branch: 'main' });
+  });
+
+  it('legt neue Anwendungen auf dem Tag an', async () => {
+    const client = withResponse(201, { uuid: 'neu' });
+    await client.createApplication({ name: 'n', environment: {}, source: { repository: 'r', composePath: '/c.yml' }, version: 'v2.0.0' });
+    const body = JSON.parse(((globalThis.fetch as jest.Mock).mock.calls[0] as [string, { body: string }])[1].body) as Record<string, unknown>;
+    expect(body['git_branch']).toBe('v2.0.0');
+  });
+});
+
 describe('applications() — eine unerwartete Form ist kein leerer Bestand', () => {
   const oldFetch = globalThis.fetch;
   afterEach(() => {

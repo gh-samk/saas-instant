@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Button, Skeleton, StatusPill, Table, useToast } from '@saas-instant/ui';
 import {
   adoptInstanceRestore,
   fetchBackupJob,
+  fetchBackupSettings,
   fetchInstanceBackups,
   fetchInstanceRestores,
   startInstanceBackup,
   type BackupJobView,
+  type BackupTargetMeta,
   type InstanceBackupRow,
   type InstanceRestore,
   type SecondFactorEvidence,
@@ -14,9 +17,12 @@ import {
 import { errorText } from '../lib/api-client';
 import { useSecondFactorEvidence } from '../lib/second-factor';
 import { tableRow, tableText } from '../lib/density';
+import { TEXT_BUTTON } from '../lib/styles';
 import { formatDate } from '../utils/date';
 import { formatSize } from '../utils/size';
 import { useT } from '../i18n';
+import { CardList, CardListItem } from './CardList';
+import { useMediaQuery } from '../lib/use-media-query';
 import { RestoreInstanceDialog } from './RestoreInstanceDialog';
 import { RestoreStatus } from './RestoreStatus';
 import { SecondFactorEvidenceDialog } from './SecondFactorEvidenceDialog';
@@ -56,7 +62,9 @@ export function InstanceBackups({
   const [jobMessage, setJobMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [restoreFor, setRestoreFor] = useState<InstanceBackupRow | null>(null);
+  const [restoreFor, setRestoreFor] = useState<{ backup: InstanceBackupRow; reset: boolean } | null>(null);
+  /** Sicherungsziel aus den Einstellungen: `undefined` = lädt noch, `'unknown'` = nicht abrufbar (z. B. ohne Recht). */
+  const [target, setTarget] = useState<BackupTargetMeta | null | 'unknown' | undefined>(undefined);
   const [adoptFor, setAdoptFor] = useState<InstanceRestore | null>(null);
   const [adoptError, setAdoptError] = useState<string | null>(null);
   const [adoptLoading, setAdoptLoading] = useState(false);
@@ -90,6 +98,10 @@ export function InstanceBackups({
     lives.current = true;
     void loadBackups();
     void loadRestores();
+    fetchBackupSettings().then(
+      (settings) => lives.current && setTarget(settings.target ?? null),
+      () => lives.current && setTarget('unknown'),
+    );
     return () => {
       lives.current = false;
     };
@@ -174,6 +186,42 @@ export function InstanceBackups({
               ? t('backup.jobFailedWithMessage', { message: job.message })
               : t('backup.jobFailed');
 
+  const wide = useMediaQuery('(min-width: 640px)');
+
+  const verifiedMark = (b: InstanceBackupRow) =>
+    b.verified ? (
+      <StatusPill kind="confirmed">{t('backup.verifiedYes')}</StatusPill>
+    ) : (
+      <>
+        <span aria-hidden="true">—</span>
+        <span className="sr-only">{t('backup.verifiedNo')}</span>
+      </>
+    );
+
+  const rowActions = (b: InstanceBackupRow) =>
+    b.restorable ? (
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-label={t('backup.resetRowLabel', { date: formatDate(b.date) })}
+          onClick={() => setRestoreFor({ backup: b, reset: true })}
+        >
+          {t('backup.resetRow')}
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-label={t('backup.restoreRowLabel', { date: formatDate(b.date) })}
+          onClick={() => setRestoreFor({ backup: b, reset: false })}
+        >
+          {t('backup.restoreRow')}
+        </Button>
+      </div>
+    ) : (
+      <span className={tableText.compact.secondary}>{t('backup.notRestorable')}</span>
+    );
+
   const columns = [
     t('backup.columnDate'),
     t('backup.columnSize'),
@@ -192,6 +240,26 @@ export function InstanceBackups({
         </Button>
       </div>
 
+      {target !== undefined && (
+        <p className="mb-3 text-sm text-leise">
+          {target === null
+            ? t('backup.targetNone')
+            : target === 'unknown'
+              ? t('backup.targetUnknown')
+              : t('backup.targetLine', {
+                  target:
+                    target.type === 's3'
+                      ? t('backup.targetS3', { bucket: target.bucket ?? '—' })
+                      : t('backup.targetStoragebox', { host: target.host ?? '—' }),
+                  schedule: target.schedule === 'twice_daily' ? t('backup.targetTwiceDaily') : t('backup.targetDaily'),
+                  days: target.retentionDays,
+                })}{' '}
+          <Link to="/settings?tab=backup" className={TEXT_BUTTON}>
+            {t('backup.targetLink')}
+          </Link>
+        </p>
+      )}
+
       {jobText !== null && (
         <p role="status" className={`mb-3 text-sm ${job?.status === 'failed' ? 'text-gefahr' : 'text-text'}`}>
           {jobText}
@@ -207,38 +275,36 @@ export function InstanceBackups({
       ) : backups.length === 0 ? (
         <p className="text-sm text-leise">{t('backup.instanceEmpty')}</p>
       ) : (
-        <Table columns={columns} label={t('backup.tableCaption')}>
-          {backups.map((b) => (
-            <tr key={b.id} className="transition-colors hover:bg-flaeche-3">
-              <td className={`${tableRow.compact} ${tableText.compact.primary}`}>{formatDate(b.date)}</td>
-              <td className={`${tableRow.compact} ziffern-tabellarisch ${tableText.compact.data}`}>{formatSize(b.sizeBytes)}</td>
-              <td className={`${tableRow.compact} ${tableText.compact.secondary}`}>
-                {b.verified ? (
-                  <StatusPill kind="confirmed">{t('backup.verifiedYes')}</StatusPill>
-                ) : (
-                  <>
-                    <span aria-hidden="true">—</span>
-                    <span className="sr-only">{t('backup.verifiedNo')}</span>
-                  </>
-                )}
-              </td>
-              <td className={tableRow.compact}>
-                {b.restorable ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    aria-label={t('backup.restoreRowLabel', { date: formatDate(b.date) })}
-                    onClick={() => setRestoreFor(b)}
-                  >
-                    {t('backup.restoreRow')}
-                  </Button>
-                ) : (
-                  <span className={tableText.compact.secondary}>{t('backup.notRestorable')}</span>
-                )}
-              </td>
-            </tr>
-          ))}
-        </Table>
+        wide ? (
+          <Table columns={columns} label={t('backup.tableCaption')}>
+            {backups.map((b) => (
+              <tr key={b.id} className="transition-colors hover:bg-flaeche-3">
+                <td className={`${tableRow.compact} ${tableText.compact.primary}`}>{formatDate(b.date)}</td>
+                <td className={`${tableRow.compact} ziffern-tabellarisch ${tableText.compact.data}`}>{formatSize(b.sizeBytes)}</td>
+                <td className={`${tableRow.compact} ${tableText.compact.secondary}`}>{verifiedMark(b)}</td>
+                <td className={tableRow.compact}>{rowActions(b)}</td>
+              </tr>
+            ))}
+          </Table>
+        ) : (
+          // Unter 640 px stünden die Aktionen außerhalb des sichtbaren Bereichs: eine Karte je Sicherung.
+          <CardList label={t('backup.tableCaption')}>
+            {backups.map((b) => (
+              <CardListItem key={b.id}>
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text">
+                    <span className="font-semibold">{formatDate(b.date)}</span>
+                    <span className="ziffern-tabellarisch">{formatSize(b.sizeBytes)}</span>
+                    <span className="text-leise">
+                      {t('backup.columnVerified')}: {verifiedMark(b)}
+                    </span>
+                  </p>
+                  <div className="mt-2">{rowActions(b)}</div>
+                </div>
+              </CardListItem>
+            ))}
+          </CardList>
+        )
       )}
 
       {restoreLoadError !== null && <p role="alert" className="mt-3 text-sm text-gefahr">{restoreLoadError}</p>}
@@ -264,7 +330,8 @@ export function InstanceBackups({
         open={restoreFor !== null}
         instanceId={instanceId}
         subdomain={subdomain}
-        backup={restoreFor}
+        backup={restoreFor?.backup ?? null}
+        reset={restoreFor?.reset ?? false}
         totpPossible={totpPossible}
         onClose={() => setRestoreFor(null)}
         onStarted={(restore) => {

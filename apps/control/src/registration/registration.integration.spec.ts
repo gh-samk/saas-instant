@@ -108,7 +108,7 @@ function build() {
     crypto,
     invitation,
   );
-  const instances = new InstanceService(prisma, audit, crypto, contract, provisioning, registryOf(mockProvisioner(mock)));
+  const instances = new InstanceService(prisma, audit, crypto, contract, provisioning, registryOf(mockProvisioner(mock)), undefined, {} as never);
   const subscriptions = new SubscriptionService(prisma, audit, {} as IntakeSendService, apps);
   const accesses = new IntakeAccessService(prisma, audit);
   const hook = new IntakeCompletionHook();

@@ -344,7 +344,7 @@ aus (bei eingerichtetem Ziel), erzeugt die Verwaltung die Aufgabe „Sicherung d
 Abschnitt 2). Prüfen Sie zusätzlich ab und zu selbst, dass im Sicherungsziel unter
 `control/` täglich ein neuer Satz steht.
 
-## 6. Wiederherstellung in eine NEUE Instanz
+## 6. Wiederherstellung in eine NEUE Instanz und Zurücksetzen mit Erhalt der Adresse
 
 **Es gibt keinen Weg, eine laufende Instanz zu überschreiben.** Eine
 Wiederherstellung entsteht immer als **neue** Anwendung neben der alten. Das ist
@@ -359,10 +359,13 @@ den **privaten Schlüssel** (Abschnitt 4) zur Hand.
 **Ablauf** (an der Instanz im Bereich „Sicherungen“, Knopf „Als neue Instanz
 wiederherstellen“; `POST /api/instances/:id/restores`):
 
-1. Sie wählen die Sicherung und geben eine **neue Subdomain** ein (sie muss in der
-   Verwaltung und in Coolify frei sein), fügen den **privaten Schlüssel** ein, tippen
+1. Sie wählen die Sicherung (ohne Angabe gilt die **jüngste wiederherstellbare**, also
+   in der Regel die der letzten Nacht) und geben eine **Zwischenadresse** ein (sie muss
+   in der Verwaltung und in Coolify frei sein; ohne Angabe heißt sie
+   `<subdomain>-r<JJJJMMTT>`), fügen den **privaten Schlüssel** ein, tippen
    zur Bestätigung den **Namen der Instanz** (die Subdomain der bestehenden Instanz)
-   ein und weisen sich mit dem zweiten Faktor aus.
+   ein und weisen sich mit dem zweiten Faktor aus. Das ist der Knopf **„Auf Sicherung
+   zurücksetzen“**: derselbe Aufruf, nur mit den Vorgaben.
 2. Die Verwaltung legt über den Provisioner (nur `create`) eine **neue Anwendung** in
    Coolify an, mit denselben Geheimnissen wie die alte, aber ohne eine neue
    Instanz-Zeile. Status `provisioning`.
@@ -408,28 +411,70 @@ Er vertraut dem signierten Aufruf nicht blind. Er lehnt ab, wenn
   (`note`), im Log des Agents und im Hinweis der Wiederherstellung. Sicherungen ohne
   Uploads sind davon nicht betroffen.
 
-**Prüfen Sie die neue Instanz**, bevor Sie übernehmen: unter der neuen Subdomain
+**Prüfen Sie die neue Instanz**, bevor Sie übernehmen: unter der Zwischenadresse
 anmelden, Stichproben ansehen, das Datum der Sicherung bedenken (alles danach fehlt).
 
 ### Übernahme
 
 Erst ein Mensch löst die Übernahme aus
-(`POST /api/instances/:id/restores/:restoreId/adopt`, nur im Status `ready`):
+(`POST /api/instances/:id/restores/:restoreId/adopt`, nur im Status `ready`, mit dem
+zweiten Faktor):
 
 1. Die **alte** Anwendung wird per Provisioner **gestoppt, nie gelöscht**. Schlägt das
    Stoppen fehl, bleibt alles unverändert.
-2. In einer Transaktion stellt die Verwaltung Subdomain und Coolify-Kennungen der
-   Instanz-Zeile auf die wiederhergestellte Anwendung um. Die **alten Werte stehen im
-   Audit-Log**.
-3. Die alte Anwendung und ihre Daten bleiben in Coolify bestehen. **Löschen Sie sie
-   von Hand und erst, wenn die wiederhergestellte Instanz mindestens eine Woche
-   unauffällig läuft.** Die Software tut das nie.
+2. **Die Adresse bleibt.** Die alte Anwendung bekommt die Domain
+   `<subdomain>-alt-<JJJJMMTT>`, die wiederhergestellte Anwendung bekommt die
+   **Original-Subdomain** und wird neu ausgerollt (`setDomain`, `deploy`); danach prüft die
+   Verwaltung die Gesundheit unter der Original-Adresse. Die Kundschaft behält ihre
+   Adresse. Scheitert ein Schritt, kommt die alte Anwendung unter ihre Domain zurück
+   und läuft wieder (die wiederhergestellte wird dafür gestoppt); es ändert sich nichts,
+   und die Übernahme lässt sich wiederholen.
+3. In einer Transaktion stellt die Verwaltung die Coolify-Kennungen der Instanz-Zeile auf
+   die wiederhergestellte Anwendung um; die Subdomain der Instanz bleibt. Die **alten
+   Werte (Subdomain, Kennung, Domain) stehen im Audit-Log.**
+   Auch ein Fehler beim Schreiben in die Datenbank nach dem Umhängen stellt die alte
+   Anwendung zurück.
+   Je Instanz läuft höchstens eine Übernahme, und nie zugleich mit einem Update (Sperre
+   `adoptingSince`, nach einer Stunde als abgestürzt übernehmbar). Lässt sich nach einem
+   Datenbankfehler der Stand nicht mehr lesen, stellt die Verwaltung nichts zurück,
+   schreibt `instance.restore_unclear` ins Audit-Log und meldet „Zustand unklar“: dann
+   beim Anbieter nachsehen, welche Anwendung die Adresse trägt.
+4. Die alte Anwendung und ihre Daten bleiben gestoppt in Coolify bestehen, unter der
+   Domain `<subdomain>-alt-<JJJJMMTT>`. Die Verwaltung führt sie nicht mehr: Die
+   automatische Löschung (Abschnitt 8) erfasst sie **nicht**, denn die Instanz-Zeile zeigt
+   nun auf die wiederhergestellte Anwendung. **Löschen Sie die alte Anwendung von Hand in
+   Coolify**, erst wenn die wiederhergestellte Instanz mindestens eine Woche unauffällig
+   läuft. Ihre Kennung steht im Audit-Log (`instance.restore_adopted`, alter Wert
+   `providerRef`). Die Software tut das nie.
 
-**Danach manuell prüfen:** Adresse und Zertifikat der Instanz (die Subdomain
-hat sich geändert, ein früher bekannter Link zeigt auf die alte, gestoppte
-Anwendung), Weiterleitungen und DNS beim Betreiber, Einträge in der Buchhaltung oder bei
-der Kundschaft, die die alte Adresse enthalten. Notieren Sie Anlass, Datum der
-zurückgespielten Sicherung und Verlust in einer Notiz an der Organisation.
+**Ausnahme: Sicherungsplan nach `{subdomain}`.** Hängt `composeProjectPattern` der App
+an der Subdomain (Vorgabe `{subdomain}`), bliebe der Sicherungsplan nach dem Umhängen auf
+die alte, gestoppte Anwendung gerichtet. Dann bleibt es beim bisherigen Weg: Die
+Übernahme stellt die Instanz auf die **Zwischenadresse** um, die Adresse ändert sich.
+Der Erhalt der Adresse gilt nur für Muster mit `{applicationId}` und ohne `{subdomain}`.
+
+**Danach manuell prüfen:** Zertifikat der Instanz, Weiterleitungen und DNS beim Betreiber
+und bei Instanzen mit geänderter Adresse (siehe Ausnahme) auch Einträge in der
+Buchhaltung oder bei der Kundschaft, die die alte Adresse enthalten. Notieren Sie Anlass,
+Datum der zurückgespielten Sicherung und Verlust in einer Notiz an der Organisation.
+
+**Warnung bei fehlender Einrichtung.** `GET /api/settings/backup` meldet unter
+`warnings`, wenn kein Sicherungsziel eingerichtet ist (`noTarget`) oder das Manifest
+einer App den Abschnitt `provisioning.backup` nicht hat (`appsWithoutBackup`). Ohne beides
+gibt es keine automatischen Sicherungen und nichts, was sich zurücksetzen ließe.
+
+**Nach einem fehlgeschlagenen Update** (Instanz-Updater, siehe
+[../architecture.md](../architecture.md)) verweist die Aufgabe „Update fehlgeschlagen“ auf
+die Sicherung, die unmittelbar vor dem Update entstanden ist. Hat die neue Version die
+Datenbank schon umgebaut und der alte Stand kommt damit nicht zurecht, setzen Sie die
+Instanz mit genau dieser Sicherung zurück (wählen Sie sie statt der jüngsten aus).
+
+**Achtung, eine Sicherung je Instanz und Tag:** Eine weitere Sicherung am selben Tag
+(auch die vor einem erneuten Update) kann die vor dem gescheiterten Update überschreiben,
+auch bei „zweimal täglich“, wenn beide Läufe am selben Tag liegen. Deshalb verlangt die
+Verwaltung nach einem gescheiterten Update eine ausdrückliche Bestätigung (Häkchen im
+Dialog, `acknowledgeFailure`), bevor ein neues Update gestartet wird. Sichern Sie die
+Datei der Sicherung vorher bei Bedarf selbst. Die Nachtautomatik übergeht solche Instanzen.
 
 Jeder Schritt (Start, Ergebnis, Übernahme) steht im Audit-Log.
 

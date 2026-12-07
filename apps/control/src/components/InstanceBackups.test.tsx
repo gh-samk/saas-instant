@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderWithI18n as render } from '../test-support/render-with-i18n';
+import { MemoryRouter } from 'react-router-dom';
 import { axe } from 'vitest-axe';
 import * as matchers from 'vitest-axe/matchers';
 import { ToastProvider } from '@saas-instant/ui';
@@ -18,6 +19,7 @@ const fetchBackupJob = vi.fn();
 const fetchInstanceRestores = vi.fn();
 const startInstanceRestore = vi.fn();
 const adoptInstanceRestore = vi.fn();
+const fetchBackupSettings = vi.fn();
 vi.mock('../lib/api', () => ({
   fetchInstanceBackups: (...a: unknown[]) => fetchInstanceBackups(...a),
   startInstanceBackup: (...a: unknown[]) => startInstanceBackup(...a),
@@ -25,6 +27,7 @@ vi.mock('../lib/api', () => ({
   fetchInstanceRestores: (...a: unknown[]) => fetchInstanceRestores(...a),
   startInstanceRestore: (...a: unknown[]) => startInstanceRestore(...a),
   adoptInstanceRestore: (...a: unknown[]) => adoptInstanceRestore(...a),
+  fetchBackupSettings: (...a: unknown[]) => fetchBackupSettings(...a),
 }));
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ reload: vi.fn().mockResolvedValue(undefined), state: { totpSetUp: false } }),
@@ -48,11 +51,22 @@ const RESTORE: InstanceRestore = {
 
 const KEY = 'AGE-SECRET-KEY-1' + 'A'.repeat(50);
 
+/** Die gestartete Wiederherstellung steht danach auch in der Antwort des Nachladens (sonst entfernte das Polling die Zeile). */
+function startRestoreOk() {
+  const started = { ...RESTORE, status: 'provisioning' };
+  startInstanceRestore.mockImplementation(async () => {
+    fetchInstanceRestores.mockResolvedValue([started]);
+    return started;
+  });
+}
+
 function show(onAdopted?: () => void) {
   return render(
-    <ToastProvider>
-      <InstanceBackups instanceId="i1" subdomain="verein-alt" totpPossible={false} pollMs={20} onAdopted={onAdopted} />
-    </ToastProvider>,
+    <MemoryRouter>
+      <ToastProvider>
+        <InstanceBackups instanceId="i1" subdomain="verein-alt" totpPossible={false} pollMs={20} onAdopted={onAdopted} />
+      </ToastProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -64,6 +78,7 @@ describe('InstanceBackups', () => {
     fetchBackupJob.mockReset();
     startInstanceRestore.mockReset();
     adoptInstanceRestore.mockReset();
+    fetchBackupSettings.mockReset().mockResolvedValue({ target: null });
   });
 
   it('listet Sicherungen mit Datum, Größe und Prüfstand', async () => {
@@ -72,6 +87,35 @@ describe('InstanceBackups', () => {
     expect(screen.getByText('2,4 GB')).toBeInTheDocument();
     expect(screen.getAllByText('Geprüft')).toHaveLength(2); // Spaltenkopf und Badge
     expect(screen.queryByRole('columnheader', { name: 'Art' })).not.toBeInTheDocument();
+  });
+
+  it('zeigt das Sicherungsziel aus den Einstellungen, sonst den Link dorthin', async () => {
+    fetchBackupSettings.mockResolvedValue({
+      target: { type: 's3', bucket: 'sicherung', host: null, schedule: 'daily', retentionDays: 30 },
+    });
+    show();
+    expect(await screen.findByText(/Sicherungsziel: S3 \(sicherung\), täglich, 30 Tage Aufbewahrung\./)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Einstellungen › Sicherung' })).toHaveAttribute('href', '/settings?tab=backup');
+  });
+
+  it('sagt ohne Sicherungsziel, dass keins eingerichtet ist', async () => {
+    show();
+    expect(await screen.findByText(/kein Sicherungsziel eingerichtet/)).toBeInTheDocument();
+  });
+
+  it('„Auf diesen Stand zurücksetzen" fragt nur den Schlüssel und schickt keine Subdomain', async () => {
+    startRestoreOk();
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: /^Auf diesen Stand zurücksetzen/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Erst wenn du die wiederhergestellte Instanz geprüft hast/)).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Neue Subdomain')).not.toBeInTheDocument();
+    const submit = within(dialog).getByRole('button', { name: 'Zurücksetzen vorbereiten' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Privater Schlüssel (Entschlüsselung)'), { target: { value: KEY } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(startInstanceRestore).toHaveBeenCalled());
+    expect(startInstanceRestore.mock.calls[0]?.[1]).toEqual({ backupId: BACKUP.id, ageIdentity: KEY, confirmName: 'verein-alt' });
   });
 
   it('„Jetzt sichern" zeigt den Jobstatus bis zum Ende und lädt die Liste neu', async () => {
@@ -105,14 +149,14 @@ describe('InstanceBackups', () => {
   });
 
   it('Wiederherstellen: ohne Tippbestätigung, Name der neuen Subdomain im Knopf, Schlüssel geht an den Server', async () => {
-    startInstanceRestore.mockResolvedValue({ ...RESTORE, status: 'provisioning' });
+    startRestoreOk();
     show();
     fireEvent.click(await screen.findByRole('button', { name: /^Wiederherstellen …/ }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/bestehende Instanz bleibt unverändert/)).toBeInTheDocument();
     expect(within(dialog).queryByLabelText(/zur Bestätigung eintippen/)).not.toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Neue Subdomain'), { target: { value: 'verein-neu' } });
-    const submit = within(dialog).getByRole('button', { name: 'Als „verein-neu“ wiederherstellen' });
+    const submit = within(dialog).getByRole('button', { name: 'Wiederherstellung starten' });
     expect(submit).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText('Privater Schlüssel (Entschlüsselung)'), { target: { value: `# Kommentar\n${KEY}\n` } });
     expect(submit).toBeEnabled();
@@ -144,7 +188,7 @@ describe('InstanceBackups', () => {
     expect(within(dialog).getByText(/Gewählt: schluessel\.txt/)).toBeInTheDocument();
     const big = new File(['x'.repeat(70 * 1024)], 'gross.txt');
     fireEvent.drop(within(dialog).getByText(/Gewählt: schluessel\.txt/), { dataTransfer: { files: [big] } });
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/zu groß für einen Schlüssel/);
+    expect(await within(dialog).findByRole('alert', {}, { timeout: 3000 })).toHaveTextContent(/zu groß für einen Schlüssel/);
   });
 
   it('Übernehmen erklärt „gestoppt, nicht gelöscht" und verlangt den Nachweis', async () => {

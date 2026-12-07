@@ -103,7 +103,20 @@ function BackupCell({ entry }: { entry: InstanceListEntry }) {
   );
 }
 
-type Filter = 'all' | 'problems';
+type Filter = 'all' | 'problems' | 'updates';
+
+/** Gemeldete Version der App; darunter, wenn es etwas Neueres gibt, die Zielversion. */
+function VersionCell({ entry }: { entry: InstanceListEntry }) {
+  const t = useT();
+  return (
+    <>
+      {entry.appVersion ?? <span className="text-leise">{t('instanzen.unknown')}</span>}
+      {entry.updateAvailable && entry.latestVersion !== null && (
+        <span className="block text-bedenken-text">{t('instanzen.updateAvailable', { version: entry.latestVersion })}</span>
+      )}
+    </>
+  );
+}
 
 /**
  * Gelöschte Instanzen: nur noch Eckdaten, ohne Daten und ohne Aktionen
@@ -248,7 +261,13 @@ export function InstancesPage() {
   const active = list?.filter((i) => !i.deletedAt) ?? [];
   const gone = list?.filter((i) => !!i.deletedAt) ?? [];
   const problemCount = active.filter((i) => i.backupMissing).length;
-  const shown = filter === 'problems' ? active.filter((i) => i.backupMissing) : active;
+  const updateCount = active.filter((i) => i.updateAvailable).length;
+  const shown =
+    filter === 'problems'
+      ? active.filter((i) => i.backupMissing)
+      : filter === 'updates'
+        ? active.filter((i) => i.updateAvailable)
+        : active;
 
   return (
     <section aria-labelledby="instances-title" className="space-y-6">
@@ -262,6 +281,8 @@ export function InstancesPage() {
         </Button>
       </div>
 
+      <div>
+      <p className="mb-1.5 text-sm font-medium text-leise">{t('instanzen.deletedFilterLabel')}</p>
       <FilterChips
         label={t('instanzen.deletedFilterLabel')}
         active={deleted}
@@ -272,6 +293,7 @@ export function InstancesPage() {
           { value: 'include', label: t('instanzen.deletedAll') },
         ]}
       />
+      </div>
 
       {loadError !== null ? (
         <Card className="p-6">
@@ -303,6 +325,8 @@ export function InstancesPage() {
       ) : (
         <>
           {active.length > 0 && (
+            <div>
+            <p className="mb-1.5 text-sm font-medium text-leise">{t('instanzen.filterLabel')}</p>
             <FilterChips
               label={t('instanzen.filterLabel')}
               active={filter}
@@ -310,12 +334,16 @@ export function InstancesPage() {
               chips={[
                 { value: 'all', label: t('instanzen.filterAll'), count: active.length },
                 { value: 'problems', label: t('instanzen.filterProblems'), count: problemCount },
+                { value: 'updates', label: t('instanzen.filterUpdates'), count: updateCount },
               ]}
             />
+            </div>
           )}
           {active.length === 0 ? null : shown.length === 0 ? (
             <Card>
-              <p className="p-6 text-sm text-leise">{t('instanzen.noProblems')}</p>
+              <p className="p-6 text-sm text-leise">
+                {filter === 'updates' ? t('instanzen.noUpdates') : t('instanzen.noProblems')}
+              </p>
             </Card>
           ) : wide ? (
             <Table
@@ -337,7 +365,7 @@ export function InstancesPage() {
             >
               {shown.map((i) => (
                 <tr key={i.id} className="relative transition-colors">
-                  <td className={`${tableRow.compact} min-w-0`}>
+                  <td className={`${tableRow.compact} min-w-[15rem]`}>
                     {/* Gestreckter Link wie in der Organisationsliste: die ganze
                         Zeile ist Klickziel und bleibt doch ein echter,
                         tastaturerreichbarer Link. Er führt DIREKT in den Reiter
@@ -373,8 +401,8 @@ export function InstancesPage() {
                   <td className={`${tableRow.compact} min-w-0 break-words ${tableText.compact.primary}`}>
                     {i.company.name}
                   </td>
-                  <td className={`${tableRow.compact} whitespace-nowrap ${tableText.compact.data}`}>
-                    {i.appVersion ?? <span className="text-leise">{t('instanzen.unknown')}</span>}
+                  <td className={`${tableRow.compact} ${tableText.compact.data}`}>
+                    <VersionCell entry={i} />
                   </td>
                   <td className={`${tableRow.compact} whitespace-nowrap ziffern-tabellarisch ${tableText.compact.data}`}>
                     {i.activePersons ?? <span className="text-leise">{t('instanzen.unknown')}</span>}
@@ -423,7 +451,9 @@ export function InstancesPage() {
                     <dl className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-text">
                       <div className="flex gap-1.5">
                         <dt className="text-leise">{t('instanzen.columnVersion')}</dt>
-                        <dd>{i.appVersion ?? t('instanzen.unknown')}</dd>
+                        <dd>
+                          <VersionCell entry={i} />
+                        </dd>
                       </div>
                       <div className="flex gap-1.5">
                         <dt className="text-leise">{t('instanzen.columnPersons')}</dt>

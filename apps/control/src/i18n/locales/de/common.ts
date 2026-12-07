@@ -67,6 +67,7 @@ export default {
   'api.nameAfterContactDataDeletion': 'Kontaktdaten gelöscht',
   'tasks.inquiryUnanswered': 'Anfragen ohne Reaktion',
   'tasks.pauseFailed': 'Pausieren oder Wiederaufnehmen fehlgeschlagen',
+  'tasks.updateFailed': 'Update fehlgeschlagen',
   'tasks.purgeFailed': 'Löschung archivierter Instanzen fehlgeschlagen',
   'tasks.registrationReview': 'Registrierung prüfen',
   'tasks.confirmationPending': 'Bestätigung ausstehend',
