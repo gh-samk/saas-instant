@@ -1,4 +1,4 @@
-# Eigene Allowlist fuer den docker-socket-proxy (Image tecnativa/docker-socket-proxy:0.3.0).
+# Eigene Allowlist fuer den docker-socket-proxy (Image tecnativa/docker-socket-proxy:v0.5.0).
 #
 # WARUM EINE EIGENE DATEI: Die Schalter des Images (POST=1 zusammen mit CONTAINERS=1) lassen
 # jeden POST und jedes DELETE unter /containers zu, also auch /containers/create (neuer
@@ -17,7 +17,7 @@
 # Nicht ueber haproxy filterbar bleibt der Inhalt von POST .../exec: Wer den Agenten steuern kann,
 # kann in jedem Container Befehle ausfuehren. Das schuetzt die HMAC-Signatur der internen API.
 #
-# Das Image ersetzt ${BIND_CONFIG} beim Start (sed) und liest LOG_LEVEL und SOCKET_PATH
+# Das Image ersetzt ${BIND_CONFIG} beim Start (sed, Ausgabe /tmp/haproxy.cfg) und liest LOG_LEVEL und SOCKET_PATH
 # aus seiner Umgebung. Bei einer neueren Image-Version die Vorlage des Images vergleichen.
 
 global

@@ -30,12 +30,12 @@ services:
 
   docker-socket-proxy:
     # Allowlist wie im Haupt-Compose (docker-compose.yml): dieselbe Vorlage ops/docker-proxy/haproxy.cfg.template.
-    image: tecnativa/docker-socket-proxy:0.3.0
+    image: tecnativa/docker-socket-proxy:v0.5.0
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ../../../ops/docker-proxy/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template:ro
-    # Ohne read_only: Das Entrypoint des Images (0.3.0) schreibt /usr/local/etc/haproxy/haproxy.cfg
-    # ("Read-only file system", Container beendet sich mit Exit 1). cap_drop/no-new-privileges bleiben.
+    # Bewusst ohne read_only (nicht geprueft): Das Entrypoint des Images schreibt beim Start die
+    # Config (seit v0.5.0 nach /tmp/haproxy.cfg, tmpfs; bis 0.3.0 nach /usr/local/etc/haproxy).
     tmpfs:
       - /run
       - /tmp

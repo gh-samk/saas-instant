@@ -1,7 +1,7 @@
 # Docker-Socket-Proxy mit eigener Allowlist, eingebacken statt eingehängt.
 # Gebraucht für Coolify (reference/docker-compose.control.coolify.yml): Dort zeigt ein
 # relativer Bind-Mount nicht auf die Repo-Dateien, der Proxy liefe ohne Allowlist.
-# Die Version muss zu docker-compose.yml passen (tecnativa/docker-socket-proxy:0.3.0).
+# Die Version muss zu docker-compose.yml passen (tecnativa/docker-socket-proxy:v0.5.0).
 #
 # PROXY_UNIX_SOCKET (nur Coolify-Vorlage): Coolify hängt jeden Dienst an das Netz der
 # Ressource, ein TCP-Port 2375 ohne Anmeldung wäre dort für alle Dienste erreichbar. Ist das
@@ -10,7 +10,7 @@
 # UID 10002 des Backup-Agents ginge nicht). Zugriff hat, wer das benannte Volume einhängt;
 # das sind nur Proxy und Agent. Die Allowlist bleibt unverändert,
 # ersetzt wird nur die `bind`-Zeile der Vorlage. Leer = unverändert (wie docker-compose.yml).
-FROM tecnativa/docker-socket-proxy:0.3.0
+FROM tecnativa/docker-socket-proxy:v0.5.0
 ARG PROXY_UNIX_SOCKET=
 COPY haproxy.cfg.template /usr/local/etc/haproxy/haproxy.cfg.template
 RUN set -e; f=/usr/local/etc/haproxy/haproxy.cfg.template; \
