@@ -155,6 +155,7 @@ Schritt für Schritt, mit TLS und Proxy-Hinweisen: [docs/installation.md](docs/i
 | [docs/operations/backup-and-recovery.md](docs/operations/backup-and-recovery.md) | Backup-Agent, Einrichtung, Wiederherstellung und Übernahme |
 | [docs/operations/gobd.md](docs/operations/gobd.md) | GoBD: technische Umsetzung, Vorlage für die Verfahrensdokumentation |
 | [docs/operations/emergency-access.md](docs/operations/emergency-access.md) | Notfallzugang (Kommandos im Container) |
+| [docs/operations/import-soziolog.md](docs/operations/import-soziolog.md) | Übernahme der alten SozioLog-Verwaltung (Trockenlauf, echter Lauf) |
 | [docs/operations/coolify-setup.md](docs/operations/coolify-setup.md) | Coolify einrichten, bekannte Fallen |
 | [docs/operations/billing.md](docs/operations/billing.md) | Rechnungen, SEPA-Mandat, Mailabsender |
 | [docs/operations/invoice-legal-requirements.md](docs/operations/invoice-legal-requirements.md) | Pflichtangaben auf Rechnungen je Rechtsform |

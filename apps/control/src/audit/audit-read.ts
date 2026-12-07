@@ -177,6 +177,7 @@ export const SECURITY_TEXTS: Record<string, string> = {
   'vault.passphrase.removed': 'Passphrase entzogen',
   'vault.recovery.regenerated': 'Wiederherstellungsschlüssel neu erzeugt',
   'vault.encrypt_existing': 'Bestehende Daten verschlüsselt',
+  'data.imported': 'Daten aus der alten Verwaltung übernommen',
 };
 
 /**
