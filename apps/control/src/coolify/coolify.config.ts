@@ -7,9 +7,10 @@ import { sanitize } from '../instances/instance-contract.service';
  * damit „ist das konfiguriert?" eine einzige Antwort hat.
  *
  * Rangfolge je Wert: Umgebungsvariable, dann Manifest (Abschnitt
- * `provisioning`), dann neutrale Vorgabe. Projekt, Server und Deploy-Key
- * gehören zur Coolify-Installation des Betreibers und haben deshalb KEINE
- * Vorgabe; ohne sie scheitert das Anlegen einer Instanz sichtbar in Coolify.
+ * `provisioning`), dann neutrale Vorgabe. Projekt und Server gehören zur
+ * Coolify-Installation des Betreibers und haben deshalb KEINE Vorgabe; ohne
+ * sie scheitert das Anlegen einer Instanz sichtbar in Coolify. Der Deploy-Key
+ * ist nur für private Repositories (git@/ssh) nötig.
  * Der anbieterunabhängige Instanz-Vertrag (Domäne, Pfade, Versanddaten) steht
  * in `instances/instance-contract.service.ts`.
  */
@@ -26,7 +27,8 @@ export interface CoolifyConfig {
 export const PRESETS = {
   apiUrl: 'http://localhost:8000/api/v1',
   // Projekt, Server und Deploy-Key gehören zur Coolify-Installation des
-  // Betreibers: keine Vorgabe (leer = nicht gesetzt).
+  // Betreibers: keine Vorgabe (leer = nicht gesetzt). Der Deploy-Key wird nur
+  // für private Repositories (git@/ssh) gebraucht.
   projectUuid: '',
   serverUuid: '',
   deployKeyUuid: '',
@@ -134,7 +136,6 @@ export class CoolifyConfigService {
       [
         ['PROJECT_UUID', this.value('PROJECT_UUID')],
         ['SERVER_UUID', this.value('SERVER_UUID')],
-        ['DEPLOY_KEY_UUID', this.value('DEPLOY_KEY_UUID')],
       ] as const
     )
       .filter(([, value]) => value === undefined)
@@ -143,6 +144,13 @@ export class CoolifyConfigService {
       this.logger.warn(
         `Nicht gesetzt: ${missing.join(', ')}. Ohne diese Werte lehnt Coolify ` +
           'das Anlegen einer Instanz ab.',
+      );
+    }
+
+    if (this.value('DEPLOY_KEY_UUID') === undefined) {
+      this.logger.log(
+        'CONTROL_COOLIFY_DEPLOY_KEY_UUID ist nicht gesetzt — nur für private ' +
+          'Repositories (git@/ssh) nötig, https-Repositories brauchen ihn nicht.',
       );
     }
 

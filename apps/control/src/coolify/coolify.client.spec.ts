@@ -65,6 +65,57 @@ describe('setVersion() — Release-Tag als Quelle', () => {
   });
 });
 
+describe('createApplication() — öffentlich oder mit Deploy-Key', () => {
+  const oldFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = oldFetch;
+  });
+
+  const create = (repository: string, deployKeyUuid = 'k') => {
+    withResponse(201, { uuid: 'neu' });
+    return new CoolifyHttpClient({ ...CONFIG, deployKeyUuid }).createApplication({
+      name: 'n',
+      environment: {},
+      source: { repository, composePath: '/c.yml' },
+    });
+  };
+  const lastCall = () => (globalThis.fetch as jest.Mock).mock.calls[0] as [string, { body: string }];
+
+  it('legt ein https-Repository über /applications/public ohne private_key_uuid an', async () => {
+    await create('https://github.com/org/x.git');
+    const [url, init] = lastCall();
+    expect(url).toBe('https://coolify.test/api/v1/applications/public');
+    expect(JSON.parse(init.body)).toEqual({
+      project_uuid: 'p',
+      server_uuid: 's',
+      environment_name: 'production',
+      git_repository: 'https://github.com/org/x.git',
+      git_branch: 'main',
+      build_pack: 'dockercompose',
+      docker_compose_location: '/c.yml',
+      name: 'n',
+      instant_deploy: false,
+    });
+  });
+
+  it('nimmt für git@ weiter /applications/private-deploy-key mit private_key_uuid', async () => {
+    await create('git@github.com:org/x.git');
+    const [url, init] = lastCall();
+    expect(url).toBe('https://coolify.test/api/v1/applications/private-deploy-key');
+    expect((JSON.parse(init.body) as Record<string, unknown>)['private_key_uuid']).toBe('k');
+  });
+
+  it('wirft für git@ ohne Deploy-Key, bevor Coolify gerufen wird', async () => {
+    await expect(create('git@github.com:org/x.git', '')).rejects.toThrow('CONTROL_COOLIFY_DEPLOY_KEY_UUID');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it('behandelt https mit Zugangsdaten als privat: ohne Deploy-Key kein Aufruf', async () => {
+    await expect(create('https://user:pw@github.com/org/x.git', '')).rejects.toThrow('CONTROL_COOLIFY_DEPLOY_KEY_UUID');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('applications() — eine unerwartete Form ist kein leerer Bestand', () => {
   const oldFetch = globalThis.fetch;
   afterEach(() => {

@@ -62,6 +62,13 @@ describe('Der Praefix COOLIFY_ gehoert Coolify', () => {
   });
 });
 
+describe('Der Deploy-Key ist nur für private Repositories nötig', () => {
+  it('liefert die Konfiguration auch ohne DEPLOY_KEY_UUID', () => {
+    const k = coolifyConfig({ COOLIFY_TOKEN: 't' });
+    expect(k.read()?.deployKeyUuid).toBe('');
+  });
+});
+
 describe('Die Coolify-Falle bleibt gefangen', () => {
   /**
    * Coolify legt fuer JEDE in der Compose-Datei erwaehnte Variable einen

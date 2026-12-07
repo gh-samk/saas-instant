@@ -1,6 +1,6 @@
 // Mock-Coolify für die Suite "backup": bildet genau die Endpunkte nach, die der CoolifyProvisioner
 // für create/status/stop aufruft (siehe apps/control/src/coolify/coolify.client.ts).
-//  - 'create' (POST /applications/private-deploy-key) liefert eine UUID und markiert die Anwendung;
+//  - 'create' (POST /applications/public oder /applications/private-deploy-key) liefert eine UUID und markiert die Anwendung;
 //  - ein Ausrollen (POST /deploy) setzt sie auf "running" ("Instanz läuft", Gesundheit antwortet 200);
 //  - 'stop' wird mitgeschrieben;
 //  - JEDER DELETE wird abgelehnt (405) UND als Verstoß gegen Regel R1 festgehalten (forbiddenDelete).
@@ -67,7 +67,7 @@ export function startMockCoolify({ port = 13091, seed = [] } = {}) {
         const a = apps.get(m[1]);
         return a ? send(200, view(a)) : send(404, { message: 'Not found' });
       }
-      if (req.method === 'POST' && path === '/applications/private-deploy-key') {
+      if (req.method === 'POST' && (path === '/applications/public' || path === '/applications/private-deploy-key')) {
         const uuid = `mock-${randomBytes(6).toString('hex')}`;
         apps.set(uuid, { uuid, name: String(body?.name ?? ''), status: 'exited', domains: [], env: [], created: true });
         return send(201, { uuid });
