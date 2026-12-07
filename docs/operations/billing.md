@@ -226,8 +226,9 @@ Deshalb gilt für die Absenderadressen:
   Codepfad, getrennt vom werblichen Versand (Regel R3). Eine Abmeldung vom
   Newsletter verhindert keine Rechnung.
 - Ein gestörter Postausgang meldet sich **nicht** auf der Anmeldeseite, sondern
-  unter `GET /api/health` (`status: "beeintraechtigt"`) und als Aufgabe
-  „Postausgang gestört“. `SMTP_TLS_ERZWINGEN=0` ist nur für lokale Entwicklung
+  als Aufgabe „Der Postausgang … ist gestört“ unter „Heute“, im Log
+  („Postausgang (<rolle>) gestört“) und angemeldet unter `GET /api/access/outbox`;
+  `GET /api/health` meldet nur den Zustand des Tresors. `SMTP_TLS_ERZWINGEN=0` ist nur für lokale Entwicklung
   erlaubt, in Produktion startet die Anwendung damit nicht.
 
 ## 7. Nicht gebaut
