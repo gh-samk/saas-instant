@@ -1,0 +1,5 @@
+# Einmalauftrag control-db-roles mit der SQL-Datei im Image statt als Bind-Mount.
+# Gebraucht für Coolify (reference/docker-compose.control.coolify.yml): Dort zeigt ein
+# relativer Bind-Mount nicht auf die Repo-Dateien. Das Image muss zu control-db passen.
+FROM postgres:16-alpine
+COPY backup-agent-role.sql /roles/backup-agent-role.sql

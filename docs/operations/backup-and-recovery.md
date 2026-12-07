@@ -577,7 +577,9 @@ Gelöst ist das so, mit begrenztem Schaden:
 - Der Agent spricht nie mit `docker.sock`, sondern mit dem Dienst
   **`docker-socket-proxy`** (`tcp://docker-socket-proxy:2375`). Nur dieser Dienst
   mountet den Socket (lesend gemountet) und lauscht nur im internen Netz
-  `docker-api`, an dem sonst nur der Agent hängt.
+  `docker-api`, an dem sonst nur der Agent hängt. Unter Coolify lauscht der Proxy
+  stattdessen nur auf einem Unix-Socket ohne TCP-Port (siehe
+  [coolify-setup.md](coolify-setup.md), Abschnitt 8).
 - Die Allowlist steht in `ops/docker-proxy/haproxy.cfg.template` (eigene Regeln, nicht die
   Schalter des Images: `POST=1` mit `CONTAINERS=1` erlaubte auch `/containers/create` und
   `DELETE`). Erlaubt sind genau sieben Aufrufe: `GET /containers/json`,
