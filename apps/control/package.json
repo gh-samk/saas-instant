@@ -20,6 +20,7 @@
     "emergency:enrollment": "node dist/cli/emergency.js enrollment",
     "emergency:password": "node dist/cli/emergency.js password",
     "emergency:unlock": "node dist/cli/emergency.js unlock",
+    "import:soziolog": "node dist/cli/import-soziolog.js",
     "fonts": "node scripts/copy-fonts.mjs"
   },
   "prisma": {

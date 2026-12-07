@@ -426,6 +426,9 @@ export const AUDIT_ACTION = {
   vaultRecoveryRegenerated: 'vault.recovery.regenerated',
   /** Einmal-Lauf nach dem Entsperren: nur Anzahl je Tabelle. */
   vaultEncryptExisting: 'vault.encrypt_existing',
+
+  /** Übernahme aus der alten SozioLog-Verwaltung (CLI): nur Anzahl je Tabelle. */
+  dataImported: 'data.imported',
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTION)[keyof typeof AUDIT_ACTION];

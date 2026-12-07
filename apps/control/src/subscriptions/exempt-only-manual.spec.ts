@@ -45,6 +45,8 @@ const WRITERS: Record<string, { ops: string[]; rawSelect?: boolean }> = {
   'public/public.service.ts': { ops: ['create', 'updateMany'] },
   'intake/intake.service.ts': { ops: ['updateMany'] },
   'prisma/demo-seed.ts': { ops: ['create'] },
+  // Einmal-Import der alten Verwaltung: schreibt `phase` (in `subscriptionData`, nicht im Aufruf), die Abbildung kennt kein `exempt`.
+  'cli/import-soziolog.ts': { ops: ['create'] },
   // Nur die Zeilensperre vor der Prüfung „läuft noch ein Abo?" (gleiche Reihenfolge wie der Phasenwechsel).
   'instances/purge.service.ts': { ops: [], rawSelect: true },
 };
@@ -138,12 +140,18 @@ describe('exempt wird nur von Hand gesetzt', () => {
     // `test-support` ist Prüfhilfe und wird nicht ins Image gebaut (build-content.spec.ts).
     const writers = scanWrites(files.filter((f) => !f.path.startsWith('test-support/')));
     expect(writers.outside).toEqual([]);
+    // `cli/import-soziolog.ts` steht hier nicht: `phase` steht in `subscriptionData()`, nicht im `create`-Aufruf. Die Gegenprüfung
+    // unten sichert nur diese eine Zeile; dass der Importer nie `exempt` schreibt, sichert der erste Test (jede quotierte
+    // exempt-Nennung im Importer), und ein `phase` im `create`-Aufruf fiele hier über die erwartete Liste auf.
     expect(writers.withPhase.sort()).toEqual([
       'companies/status-change.ts:updateMany',
       'prisma/demo-seed.ts:create',
       'public/public.service.ts:create',
       'subscriptions/subscription.service.ts:create',
     ]);
+    const importer = files.find((f) => f.path === 'cli/import-soziolog.ts')!.content;
+    expect(importer).toMatch(/phase: mapped\('Organisation', o\.id, PHASE, o\.status\)/);
+    expect(importer).not.toMatch(/exempt/);
     // Die Anlage im Abo-Dienst kennt nur Anfrage und Demo.
     const service = files.find((f) => f.path === 'subscriptions/subscription.service.ts')!.content;
     expect(service).toContain("phase !== 'inquiry' && phase !== 'demo'");
