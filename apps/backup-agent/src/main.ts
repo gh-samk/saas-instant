@@ -37,7 +37,7 @@ async function main(): Promise<void> {
     extraOwnProjects: cfg.extraOwnProjects,
     deniedProjects: cfg.deniedProjects,
     jobTimeoutMs: cfg.jobTimeoutMs,
-    docker: new DockerodeClient(dockerFromEnv(cfg.dockerHost)),
+    docker: new DockerodeClient(dockerFromEnv(cfg.dockerHost), { log, redactor }),
     control,
     store,
     storageFactory: defaultStorageFactory,

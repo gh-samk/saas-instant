@@ -231,7 +231,7 @@ type SenderKind = 'admin' | 'invoice';
  *
  * Sichtbar wird ein kaputter Postausgang stattdessen an drei Stellen, die alle
  * nicht anonym sind: im Anwendungslog, im Audit-Log und unter
- * `GET /api/zugang/postausgang` (hinter der Sitzung, und nur als Fehlerklasse).
+ * `GET /api/access/outbox` (hinter der Sitzung, und nur als Fehlerklasse).
  *
  * Geworfen wird sie weiterhin auf den Routen, die aus einer SITZUNG heraus
  * versenden (`faktoren/email-code/einrichten`) — dort gibt es keine Existenz

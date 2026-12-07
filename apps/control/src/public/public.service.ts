@@ -80,7 +80,7 @@ export class PublicService {
    *    kein zweites.
    * 3. DIE ANFRAGE GEHT NICHT VERLOREN. Erst wird gespeichert, dann verschickt.
    *    Scheitert der Versand, bleibt die Organisation stehen und der Fehler
-   *    wird gemeldet (Log, Audit-Log, `GET /api/zugang/postausgang`).
+   *    wird gemeldet (Log, Audit-Log, `GET /api/access/outbox`).
    */
   async inquiry(
     appSlug: string,
@@ -731,7 +731,7 @@ export class PublicService {
    *
    * OHNE den Wortlaut der Relay-Meldung: darin steht bei einer Empfängerabsage
    * die Zieladresse im Klartext. Der volle Wortlaut steht im Anwendungslog,
-   * die Klasse unter `GET /api/zugang/postausgang`.
+   * die Klasse unter `GET /api/access/outbox`.
    */
   private async reportMailError(
     companyId: string,

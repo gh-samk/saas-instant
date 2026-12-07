@@ -4,6 +4,7 @@ import { newKeyPair } from '../src/age.js';
 import { ResilientControlClient } from '../src/control-cache.js';
 import { HttpControlClient, type ControlClient } from '../src/control-client.js';
 import { ControlHttpError, ControlLockedError } from '../src/errors.js';
+import { DockerodeClient } from '../src/docker/dockerode.js';
 import { JobQueue } from '../src/jobs/queue.js';
 import { Redactor, createLogger } from '../src/log.js';
 import { StateStore } from '../src/state.js';
@@ -25,6 +26,7 @@ async function backupAndIdentity(opts: Parameters<typeof startHarness>[0] = {}) 
   h = await startHarness(opts);
   const r = await h.call('PUT', '/v1/target', s3Body());
   const identity: string = r.json.ageIdentity;
+  h.control.plan = [instance()];
   h.docker.add({ id: 'src-db', project: 'coolify-kunde1', service: 'db', running: true, db: 'DUMP-KUNDE1' });
   h.docker.add({ id: 'src-web', project: 'coolify-kunde1', service: 'web', running: true, uploads: 'UP-KUNDE1' });
   h.docker.add({ id: 'new-db', project: 'coolify-neu', service: 'db', running: true, db: 'LEER' });
@@ -85,6 +87,92 @@ describe('M4: Restore nur mit passendem Schluessel und nur in neue Stacks', () =
     const j = await restore({ objectKey: backup.result.objectKey, sha256: backup.result.sha256, ageIdentity: identity, target: instance({ composeProject: 'coolify-neu' }) });
     expect(j.status).toBe('succeeded');
     expect(h!.docker.containers.find((c) => c.id === 'new-db')!.db).toBe('DUMP-KUNDE1');
+  });
+});
+
+describe('F1: Sicherung nur fuer Instanzen aus dem Sicherungsplan', () => {
+  async function backupJob(spec = instance(), opts: Parameters<typeof startHarness>[0] = {}) {
+    h = await startHarness(opts);
+    await h.call('PUT', '/v1/target', s3Body());
+    h.docker.add({ id: 'src-db', project: spec.composeProject, service: 'db', running: true, db: 'DUMP' });
+    h.docker.add({ id: 'src-web', project: spec.composeProject, service: 'web', running: true, uploads: 'UP' });
+    h.docker.add({ id: 'evil', project: spec.composeProject, service: 'evil', running: true, uploads: 'GEHEIM' });
+    h.control.plan = [instance({ composeProject: spec.composeProject })];
+    return h;
+  }
+  async function run(over: Partial<ReturnType<typeof instance>>, expectMsg: RegExp) {
+    const j = await h!.waitJob((await h!.call('POST', '/v1/jobs', { kind: 'backup', instance: instance(over) })).json.jobId);
+    expect(j.status).toBe('failed');
+    expect(j.message).toMatch(expectMsg);
+    expect(h!.docker.calls).toEqual([]);
+    expect(h!.storage.objects.size).toBe(0);
+  }
+
+  it('Sperrliste und eigener Stack: abgelehnt, kein exec', async () => {
+    await backupJob(instance({ composeProject: 'saas-instant-main' }));
+    await run({ composeProject: 'saas-instant-main' }, /Sperrliste/);
+    h!.docker.own = 'coolify-kunde1';
+    await run({}, /eigene Stack/);
+  });
+
+  it('nicht im Plan: abgelehnt, kein exec', async () => {
+    await backupJob();
+    await run({ composeProject: 'coolify-fremd', subdomain: 'fremd' }, /nicht .* im Sicherungsplan/);
+  });
+
+  it('Plan nicht abrufbar (Verwaltung gesperrt, nichts gemerkt): abgelehnt, kein exec', async () => {
+    await backupJob();
+    h!.control.planError = new ControlLockedError();
+    await run({}, /Sicherungsplan nicht verfuegbar/);
+  });
+
+  it('abweichender Dienst oder Pfad innerhalb einer geplanten Instanz: abgelehnt, kein exec', async () => {
+    await backupJob();
+    await run({ uploadsService: 'evil' }, /nicht .* im Sicherungsplan/);
+    await run({ uploadsPath: '/etc' }, /nicht .* im Sicherungsplan/);
+    await run({ dbService: 'evil' }, /nicht .* im Sicherungsplan/);
+    await run({ dbUser: 'root' }, /nicht .* im Sicherungsplan/);
+    await run({ dbName: 'postgres' }, /nicht .* im Sicherungsplan/);
+    await run({ subdomain: 'anderer' }, /nicht .* im Sicherungsplan/);
+  });
+
+  it('Spec ohne Uploads, Plan mit Uploads: abgelehnt, kein exec', async () => {
+    await backupJob();
+    await run({ uploadsService: undefined, uploadsPath: undefined }, /nicht .* im Sicherungsplan/);
+  });
+
+  it('gesperrte Verwaltung: gemerkter Plan gilt, Instanz ausserhalb wird ohne exec abgelehnt', async () => {
+    await backupJob(instance(), { resilient: true });
+    await h!.app.scheduler.runAll(); // ruft getPlan ueber den ResilientControlClient ab und merkt den Plan
+    await h!.app.queue.whenIdle();
+    h!.docker.calls.length = 0;
+    h!.control.planError = new ControlLockedError();
+    const ok = await h!.waitJob((await h!.call('POST', '/v1/jobs', { kind: 'backup', instance: instance() })).json.jobId);
+    expect(ok.status).toBe('succeeded');
+    h!.docker.calls.length = 0;
+    const bad = await h!.waitJob((await h!.call('POST', '/v1/jobs', { kind: 'backup', instance: instance({ composeProject: 'coolify-fremd', subdomain: 'fremd' }) })).json.jobId);
+    expect(bad.status).toBe('failed');
+    expect(bad.message).toMatch(/nicht .* im Sicherungsplan/);
+    expect(h!.docker.calls).toEqual([]);
+  });
+
+  it('passende Planinstanz: erlaubt', async () => {
+    await backupJob();
+    const j = await h!.waitJob((await h!.call('POST', '/v1/jobs', { kind: 'backup', instance: instance() })).json.jobId);
+    expect(j.status).toBe('succeeded');
+  });
+});
+
+describe('F1: eigenes Projekt nicht ermittelbar', () => {
+  it('ownProject() warnt (ohne Geheimnisse) und liefert weiter null', async () => {
+    const lines: string[] = [];
+    const redactor = new Redactor();
+    redactor.add('GEHEIM-123');
+    const log = createLogger(redactor, (l) => lines.push(l));
+    const docker = { getContainer: () => ({ inspect: async () => { throw new Error('boom GEHEIM-123'); } }) };
+    expect(await new DockerodeClient(docker as never, { log, redactor }).ownProject()).toBeNull();
+    expect(lines.some((l) => l.includes('Eigenes Compose-Projekt nicht ermittelbar'))).toBe(true);
+    expect(lines.join('\n')).not.toContain('GEHEIM-123');
   });
 });
 
@@ -411,6 +499,7 @@ describe('N9', () => {
     h = await startHarness();
     const first = await h.call('PUT', '/v1/target', s3Body());
     const identity = first.json.ageIdentity as string;
+    h.control.plan = [instance()];
     h.docker.add({ id: 'src-db', project: 'coolify-kunde1', service: 'db', running: true, db: 'DUMP-KUNDE1' });
     h.docker.add({ id: 'src-web', project: 'coolify-kunde1', service: 'web', running: true, uploads: 'UP' });
     const orig = h.docker.exec.bind(h.docker);

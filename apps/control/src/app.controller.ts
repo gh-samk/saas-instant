@@ -42,7 +42,7 @@ export class AppController {
    * ging die rohe Relay-Meldung hinaus, in der bei einer Empfängerabsage die
    * Zustelladresse des zweiten Faktors steht ([K2]).
    *
-   * Der Mailstand liegt jetzt hinter der Sitzung: `GET /api/zugang/postausgang`.
+   * Der Mailstand liegt jetzt hinter der Sitzung: `GET /api/access/outbox`.
    */
   @AllowWhileLocked(
     'Betrieb und Monitoring: meldet gerade den Tresor-Zustand und liest keine Kundendaten.',

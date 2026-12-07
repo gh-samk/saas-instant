@@ -41,6 +41,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     reportKey: env['BACKUP_REPORT_KEY'] ?? '',
     controlUrl: (env['CONTROL_URL'] ?? 'http://control-api:3001').replace(/\/+$/, ''),
     controlDatabaseUrl: env['CONTROL_DATABASE_URL'] || undefined,
+    // Vorgabe passt zu docker-compose.yml; unter Coolify setzt reference/docker-compose.control.coolify.yml DOCKER_HOST=unix:///sockets/docker.sock.
     dockerHost: env['DOCKER_HOST'] ?? 'tcp://docker-socket-proxy:2375',
     extraOwnProjects: [env['AGENT_COMPOSE_PROJECT'], env['CONTROL_COMPOSE_PROJECT']].filter((x): x is string => !!x),
     deniedProjects: (env['RESTORE_DENY_PROJECTS'] ?? '')

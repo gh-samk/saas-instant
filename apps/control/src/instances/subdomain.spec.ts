@@ -54,4 +54,9 @@ describe('subdomainError', () => {
     // Das Rechnungsarchiv im Sicherungsziel heißt `invoices/`.
     expect(subdomainError('invoices')).not.toBeNull();
   });
+
+  it('sperrt das Praefix saas-instant- (Stack-Namen der Verwaltungen)', () => {
+    expect(subdomainError('saas-instant-foo')).toMatch(/saas-instant-/);
+    expect(subdomainError('saas-instantfoo')).toBeNull();
+  });
 });

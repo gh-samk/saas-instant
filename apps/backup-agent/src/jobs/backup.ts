@@ -4,9 +4,38 @@ import type { BackupMeta, InstanceSpec, JobResult } from '../types.js';
 import type { JobContext } from './context.js';
 import { encryptToFile, expectExit, putFile, putMeta, rmQuiet, tmpFile } from './common.js';
 import { pruneOldBackups } from './retention.js';
+import { isDeniedProject } from './restore.js';
+
+const SPEC_FIELDS = ['subdomain', 'dbService', 'dbUser', 'dbName', 'uploadsService', 'uploadsPath'] as const;
+
+/**
+ * Der Docker-Proxy zeigt alle Container des Hosts; der Agent fasst nur Instanzen aus dem Sicherungsplan an.
+ * Alle Felder muessen exakt zum Plan-Eintrag passen (Projektnamen sind laut validate.ts klein geschrieben): so kann ein Aufrufer mit dem Secret keinen anderen
+ * Dienst oder Pfad unterschieben. Unbekannter eigener Stack ist hier kein Abbruchgrund (anders als bei restore):
+ * die Planpruefung traegt dann.
+ */
+async function assertPlanned(ctx: JobContext, spec: InstanceSpec): Promise<void> {
+  if (isDeniedProject(spec.composeProject, ctx.deniedProjects)) {
+    throw new Error('Projekt liegt auf der Sperrliste (Verwaltung, Portal oder Anmeldedienst); Sicherung abgelehnt');
+  }
+  if ((await ctx.ownProjects()).has(spec.composeProject)) {
+    throw new Error('Projekt ist der eigene Stack des Agenten oder der Verwaltung; Sicherung abgelehnt');
+  }
+  let plan;
+  try {
+    plan = await ctx.control.getPlan();
+  } catch {
+    throw new Error('Sicherungsplan nicht verfuegbar; ob die Instanz gesichert werden darf, laesst sich nicht pruefen; Sicherung abgelehnt');
+  }
+  const planned = plan.instances.find(
+    (i) => i.composeProject === spec.composeProject && SPEC_FIELDS.every((f) => i[f] === spec[f]),
+  );
+  if (!planned) throw new Error('Instanz steht nicht (so) im Sicherungsplan der Verwaltung; Sicherung abgelehnt');
+}
 
 /** Sicherung einer Instanz: pg_dump (und optional Uploads) per Exec, verschluesselt, hochgeladen, gemeldet. */
 export async function runBackup(ctx: JobContext, spec: InstanceSpec): Promise<JobResult> {
+  await assertPlanned(ctx, spec);
   const db = await ctx.docker.findContainer(spec.composeProject, spec.dbService);
   if (!db) throw new Error('Datenbank-Container der Instanz nicht gefunden');
   if (!db.running) throw new Error('Datenbank-Container der Instanz laeuft nicht');
