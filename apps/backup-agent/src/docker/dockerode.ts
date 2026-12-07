@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { PassThrough, type Readable } from 'node:stream';
 import Docker from 'dockerode';
+import { safeMessage, type Logger, type Redactor } from '../log.js';
 import type { ContainerRef, DockerClient, ExecHandle } from './types.js';
 
 const PROJECT_LABEL = 'com.docker.compose.project';
@@ -24,7 +25,10 @@ export function dockerFromEnv(hostUrl: string): Docker {
 }
 
 export class DockerodeClient implements DockerClient {
-  constructor(private readonly docker: Docker) {}
+  constructor(
+    private readonly docker: Docker,
+    private readonly logging?: { log: Logger; redactor: Redactor },
+  ) {}
 
   async listProject(project: string): Promise<ContainerRef[]> {
     const list = await this.docker.listContainers({ all: true, filters: { label: [`${PROJECT_LABEL}=${project}`] } });
@@ -41,7 +45,8 @@ export class DockerodeClient implements DockerClient {
     try {
       const info = await this.docker.getContainer(os.hostname()).inspect();
       return info.Config?.Labels?.[PROJECT_LABEL] ?? null;
-    } catch {
+    } catch (e) {
+      this.logging?.log.warn('Eigenes Compose-Projekt nicht ermittelbar', { error: safeMessage(this.logging.redactor, e) });
       return null;
     }
   }

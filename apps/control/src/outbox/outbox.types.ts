@@ -27,7 +27,7 @@ export type OutboxState =
  *
  * `klasse` ist eine feste Kategorie aus `klassifiziere()`, NIE der Wortlaut
  * des Relays — derselbe Grundsatz wie in der bestehenden Betriebsanzeige
- * `GET /api/auth/postausgang`.
+ * `GET /api/access/outbox`.
  */
 export interface OutboxSituation {
   role: OutboxRole;

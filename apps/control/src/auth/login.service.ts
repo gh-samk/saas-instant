@@ -565,7 +565,7 @@ export class LoginService {
    * protokolliert. Eine frühere Fassung reichte ihn als `502` durch — damit
    * beantwortete die Route auf Zuruf, ob es ein Konto gibt, sobald der Relay
    * klemmte. Sichtbar wird ein kaputter Postausgang im Anwendungslog, im
-   * Audit-Log und unter `GET /api/zugang/postausgang`; alle drei sind nicht
+   * Audit-Log und unter `GET /api/access/outbox`; alle drei sind nicht
    * anonym erreichbar.
    */
   async requestLoginCode(

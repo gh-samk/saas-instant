@@ -13,6 +13,7 @@ async function setup() {
   const r = await h.call('PUT', '/v1/target', s3Body());
   expect(r.status).toBe(200);
   identity = r.json.ageIdentity;
+  h.control.plan = [instance()]; // runBackup sichert nur Instanzen aus dem Plan
   // Quell-Stack (Instanz) und ein leerer Ziel-Stack fuer die Wiederherstellung
   h.docker.add({ id: 'src-db', project: 'coolify-kunde1', service: 'db', running: true, db: 'DUMP-INHALT-KUNDE1' });
   h.docker.add({ id: 'src-web', project: 'coolify-kunde1', service: 'web', running: true, uploads: 'UPLOADS-KUNDE1' });
@@ -221,6 +222,7 @@ describe('Backup, Liste, Pruefung, Restore', () => {
     });
 
     it('Sicherung ohne Uploads-Archiv und ohne Pruefsumme: normal, kein Hinweis', async () => {
+      h.control.plan = [instance({ uploadsService: undefined, uploadsPath: undefined })];
       const b = await job({ kind: 'backup', instance: instance({ uploadsService: undefined, uploadsPath: undefined }) });
       expect(h.control.reports[0]!.uploadsSha256).toBeUndefined();
       const r = await job({ kind: 'restore', objectKey: b.result.objectKey, sha256: b.result.sha256, ageIdentity: identity, target: target() });

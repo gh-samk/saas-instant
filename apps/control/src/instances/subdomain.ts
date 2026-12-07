@@ -128,5 +128,9 @@ export function subdomainError(value: string): string | null {
   if ((BLOCKED_SUBDOMAINS as readonly string[]).includes(value)) {
     return `„${value}" ist für den Betrieb reserviert und nicht vergebbar.`;
   }
+  // Der Stack einer Verwaltung heißt `saas-instant-<slug>` (install.sh); die Sicherung sperrt diese Projektnamen.
+  if (value.startsWith('saas-instant-')) {
+    return 'Subdomains, die mit „saas-instant-" beginnen, sind für den Betrieb reserviert und nicht vergebbar.';
+  }
   return null;
 }

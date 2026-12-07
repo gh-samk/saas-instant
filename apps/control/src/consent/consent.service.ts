@@ -464,7 +464,7 @@ export class ConsentService {
    *
    * WIRFT NIE — eine unbehandelte Ablehnung würde den Prozess in Node mit
    * `--unhandled-rejections=throw` beenden. Sichtbar bleibt ein kaputter
-   * Postausgang im Anwendungslog und unter `GET /api/zugang/postausgang`;
+   * Postausgang im Anwendungslog und unter `GET /api/access/outbox`;
    * beide sind nicht anonym erreichbar.
    */
   private async sendConfirmationConcurrent(
