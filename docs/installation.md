@@ -10,7 +10,7 @@ Schritt für Schritt von einem leeren Server bis zur laufenden Verwaltung. Jede 
 | `openssl`, `bash` | Erzeugen der Geheimnisse (`openssl rand -hex`) |
 | TLS-Reverse-Proxy | Betrieb im Netz (Abschnitt 5) |
 | SMTP-Zugang | Anmeldecodes, Rechnungs- und Instanz-Mails |
-| Coolify mit API-Token, Projekt, Server, Deploy-Key | nur für die Instanzverwaltung (Abschnitt 7) |
+| Coolify mit API-Token, Projekt, Server (Deploy-Key nur bei privatem Repository) | nur für die Instanzverwaltung (Abschnitt 7) |
 | Git-Repository mit der Compose-Definition Ihrer Software | nur für die Instanzverwaltung; es muss den [Instanz-Vertrag](instance-contract.md) erfüllen |
 
 Die Images bauen sich beim ersten Start aus dem Quelltext (`docker compose up -d --build`), das dauert einige Minuten. Die Node-Images (Verwaltung, Oberfläche, Backup-Agent, Anmeldedienst) nutzen Node 22.
@@ -168,8 +168,8 @@ SMTP_FROM=Mein Produkt <noreply@example.com>
 Ohne `CONTROL_COOLIFY_TOKEN` bleibt die Instanzverwaltung sichtbar aus (HTTP 503); alle anderen Bereiche laufen unverändert. Nötig sind:
 
 1. In Coolify ein **eigenes API-Token** für die Verwaltung. Es braucht lesende Rechte auf Anwendungen und Server sowie das Recht, Anwendungen anzulegen, **und Anwendungen zu löschen**: Seit 1.2.0 löscht die Verwaltung eine archivierte Instanz 14 Tage nach der Archivierung samt Volumes (Regel R1/R4, siehe [operations/security-model.md](operations/security-model.md)). **Bestandsinstallationen:** Das bisherige Token (ohne Löschrecht) um das Löschrecht erweitern, sonst schlägt die Löschung sichtbar fehl (Aufgabe „Löschung fehlgeschlagen“); es geht nichts verloren, die Instanz bleibt stehen.
-2. Die UUIDs von Projekt, Server und Deploy-Key aus Ihrer Coolify-Installation.
-3. Ein Git-Repository mit der Compose-Definition Ihrer Software (Vorlage: `docker-compose.coolify.yml`, die den [Instanz-Vertrag](instance-contract.md) zeigt) und der Deploy-Key mit Lesezugriff darauf.
+2. Die UUIDs von Projekt und Server (bei privatem Repository auch des Deploy-Keys) aus Ihrer Coolify-Installation.
+3. Ein Git-Repository mit der Compose-Definition Ihrer Software (Vorlage: `docker-compose.coolify.yml`, die den [Instanz-Vertrag](instance-contract.md) zeigt) und, nur bei einem privaten Repository (`git@`/ssh), der Deploy-Key mit Lesezugriff darauf. Ein öffentliches https-Repository braucht keinen Deploy-Key.
 4. SMTP-Daten, die jede neue Instanz mitbekommt. Ohne Host und Absender wird **keine** Instanz angelegt.
 5. Im App-Manifest den Abschnitt `provisioning` (Basisdomain, Präfix, Pfade, Repository), siehe [manifest.md](manifest.md).
 
@@ -179,7 +179,7 @@ Umgebungsvariablen, die der Code liest (`apps/control/src/coolify/coolify.config
 |---|---|
 | `CONTROL_COOLIFY_TOKEN` | API-Token; ohne ihn ist die Anbindung aus |
 | `CONTROL_COOLIFY_API_URL` | Vorgabe `http://localhost:8000/api/v1`; muss mit `http` beginnen |
-| `CONTROL_COOLIFY_PROJECT_UUID`, `CONTROL_COOLIFY_SERVER_UUID`, `CONTROL_COOLIFY_DEPLOY_KEY_UUID` | gehören zu Ihrer Coolify-Installation, keine Vorgabe |
+| `CONTROL_COOLIFY_PROJECT_UUID`, `CONTROL_COOLIFY_SERVER_UUID`, `CONTROL_COOLIFY_DEPLOY_KEY_UUID` | gehören zu Ihrer Coolify-Installation, keine Vorgabe; der Deploy-Key ist nur bei privaten Repositories (`git@`/ssh) nötig |
 | `CONTROL_COOLIFY_BRANCH` | Branch der Instanz-Compose (Vorgabe `main`), gilt für alle Apps. Repository und Compose-Pfad stehen je App im Manifest (`provisioning.repository`, `provisioning.composePath`). |
 | `CONTROL_COOLIFY_UMGEBUNG` | Coolify-Umgebung (Vorgabe `production`) |
 | `CONTROL_COOLIFY_OWN_APPLICATIONS` | kommagetrennte eigene Anwendungen, die der Abgleich nicht als verwaist meldet |

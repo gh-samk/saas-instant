@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { scrub } from '../backup-settings/backup-agent.client';
+import { isHttpsRepository } from '../updates/release-source';
 import type { CoolifyConfig } from './coolify.config';
 import type {
   ApplicationCreate,
@@ -65,20 +66,33 @@ export class CoolifyHttpClient implements CoolifyClient {
   }
 
   async createApplication(data: ApplicationCreate): Promise<{ uuid: string }> {
-    const raw = (await this.call('POST', '/applications/private-deploy-key', {
-      project_uuid: this.coolifyConfig.projectUuid,
-      server_uuid: this.coolifyConfig.serverUuid,
-      environment_name: this.coolifyConfig.environmentName,
-      private_key_uuid: this.coolifyConfig.deployKeyUuid,
-      git_repository: data.source.repository,
-      git_branch: data.version ?? this.coolifyConfig.branch,
-      build_pack: 'dockercompose',
-      docker_compose_location: data.source.composePath,
-      name: data.name,
-      // Erst Umgebung und Domäne setzen, dann ausrollen — sonst startet die
-      // Anwendung einmal ohne Geheimnisse und ohne TLS.
-      instant_deploy: false,
-    })) as Record<string, unknown> | null;
+    // Öffentliches https-Repository: ohne Deploy-Key. Alles andere (git@/ssh,
+    // https mit Zugangsdaten) geht über den Deploy-Key.
+    const isPublic = isHttpsRepository(data.source.repository);
+    if (!isPublic && this.coolifyConfig.deployKeyUuid === '') {
+      throw new Error(
+        'Für ein privates Repository (git@/ssh) fehlt der Deploy-Key: ' +
+          'CONTROL_COOLIFY_DEPLOY_KEY_UUID ist nicht gesetzt',
+      );
+    }
+    const raw = (await this.call(
+      'POST',
+      isPublic ? '/applications/public' : '/applications/private-deploy-key',
+      {
+        project_uuid: this.coolifyConfig.projectUuid,
+        server_uuid: this.coolifyConfig.serverUuid,
+        environment_name: this.coolifyConfig.environmentName,
+        ...(isPublic ? {} : { private_key_uuid: this.coolifyConfig.deployKeyUuid }),
+        git_repository: data.source.repository,
+        git_branch: data.version ?? this.coolifyConfig.branch,
+        build_pack: 'dockercompose',
+        docker_compose_location: data.source.composePath,
+        name: data.name,
+        // Erst Umgebung und Domäne setzen, dann ausrollen — sonst startet die
+        // Anwendung einmal ohne Geheimnisse und ohne TLS.
+        instant_deploy: false,
+      },
+    )) as Record<string, unknown> | null;
     const uuid = raw?.['uuid'];
     if (typeof uuid !== 'string' || uuid.length === 0) {
       throw new Error('Coolify hat keine UUID für die neue Anwendung geliefert.');

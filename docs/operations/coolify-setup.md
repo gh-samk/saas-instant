@@ -23,8 +23,11 @@ Das Update einer Instanz setzt `git_branch` der Anwendung per `PATCH /applicatio
 
 - Eine laufende Coolify-Installation mit einem Server, einem Projekt und einer
   Umgebung (üblicherweise `production`).
-- Ein **Deploy-Key** in Coolify, der lesend am Git-Repository mit der
-  Instanz-Compose hängt.
+- Nur bei einem **privaten Repository** (`git@`/ssh): ein **Deploy-Key** in
+  Coolify, der lesend am Git-Repository mit der Instanz-Compose hängt. Bei
+  einem öffentlichen https-Repository legt die Verwaltung die Anwendung über
+  `/applications/public` an, ein Deploy-Key ist dafür nicht nötig. Ein https-Repository muss öffentlich
+  lesbar sein; ein privates Repository tragen Sie als `git@`/ssh-Adresse mit Deploy-Key ein.
 - Ein **Wildcard-DNS-Eintrag** `*.<basisdomäne>` je App auf den Server (Abschnitt 2, Schritt 1).
 - Die **Instanz-Compose** im Git-Repository (Vorlage: `docker-compose.coolify.yml`,
   angepasst auf die Software). Der Dienst, an dem die Domäne hängt, heißt `web`.
@@ -43,8 +46,8 @@ bleiben intern.
 
 Die Beispiele nennen die Verwaltung `apps.green-horizons.eu`, die Apps `hysocial.de` und
 `termind.de` und den Server `apps-coolify-01`. Ersetzen Sie sie durch Ihre eigenen Namen.
-Was Sie dazu brauchen: Voraussetzungen aus Abschnitt 1 (Coolify mit Projekt, Umgebung
-und Deploy-Key), SSH-Zugang zum Server und ein Postausgang mit Absenderbindung (Froxlor).
+Was Sie dazu brauchen: Voraussetzungen aus Abschnitt 1 (Coolify mit Projekt und Umgebung;
+Deploy-Key nur bei privatem Repository), SSH-Zugang zum Server und ein Postausgang mit Absenderbindung (Froxlor).
 
 **Ehrlicher Stand:** Die Vorlage ist mit `docker compose config` und den Tests geprüft,
 aber noch nicht auf einem echten Coolify-Server gelaufen. Was nur dort prüfbar ist, steht
@@ -129,8 +132,8 @@ in Schritt 9.
    die Verwaltung ab, wenn `SMTP_FROM`, `MAIL_SENDER_*` oder `MAIL_RETURN_PATH` nicht auf
    `MAIL_DOMAIN` liegen. SPF, DMARC und DKIM der Domain: [billing.md](billing.md), Abschnitt 6.
 
-5. **Coolify-API-Token und UUIDs.** Die Verwaltung braucht ein eigenes Token und vier
-   Kennungen (Server, Projekt, Deploy-Key, Umgebung).
+5. **Coolify-API-Token und UUIDs.** Die Verwaltung braucht ein eigenes Token und drei
+   Kennungen (Server, Projekt, Umgebung; Deploy-Key nur bei privatem Repository).
    1. API einschalten, falls aus: in Coolify *Settings → Advanced → API Access*. Ist dort
       eine Liste erlaubter IP-Adressen gesetzt, muss die Adresse des Verwaltungs-Containers
       im Coolify-Netz dazugehören, sonst bleibt sie leer.
@@ -200,7 +203,8 @@ in Schritt 9.
    | `MAIL_DOMAIN` | Pflicht, entweder oder | Entweder im Admin-Manifest `mail.domain: green-horizons.eu` setzen oder in Coolify von Hand `MAIL_DOMAIN=green-horizons.eu` anlegen. Ohne beides gilt die Domain der Manifest-Absenderadresse. Gesetzt überstimmt die Variable das Manifest. Alle Absender liegen auf dieser Domain |
    | `CONTROL_INSTANCE_SMTP_HOST`, `_PORT`, `_USER`, `_PASS`, `_FROM` | Pflicht für Instanzen | Geteilter Postausgang aller Kundeninstanzen. Ohne `_HOST` und `_FROM` lehnt die Verwaltung das Anlegen ab. `_FROM` muss dem Konto `_USER` gehören |
    | `CONTROL_COOLIFY_TOKEN` | Pflicht für Instanzen | Token aus Schritt 5. Leer: Instanzverwaltung aus (503) |
-   | `CONTROL_COOLIFY_PROJECT_UUID`, `_SERVER_UUID`, `_DEPLOY_KEY_UUID` | Pflicht für Instanzen | UUIDs aus Schritt 5 |
+   | `CONTROL_COOLIFY_PROJECT_UUID`, `_SERVER_UUID` | Pflicht für Instanzen | UUIDs aus Schritt 5 |
+   | `CONTROL_COOLIFY_DEPLOY_KEY_UUID` | nur bei privaten Repositories (`git@`/ssh) | UUID des Deploy-Keys aus Schritt 5; bei https-Repositories nicht nötig |
    | `CONTROL_COOLIFY_API_URL` | optional | Vorgabe `http://host.docker.internal:8000/api/v1` (über den Host, Schritt 9.8) |
    | `CONTROL_COOLIFY_BRANCH`, `_UMGEBUNG` | optional | Vorgaben `main`, `production` |
    | `CONTROL_APP_URL`, `CONTROL_RP_ID` | optional | Vorgaben `https://apps.green-horizons.eu` und `apps.green-horizons.eu`; ändern, wenn die Domain anders heißt (RP-ID nackt, ohne Schema und Port) |
@@ -299,7 +303,7 @@ nichts zu tun.
 | `CONTROL_COOLIFY_TOKEN` | API-Token, **eigenes** für die Verwaltung |
 | `CONTROL_COOLIFY_PROJECT_UUID` | Projekt, in dem Instanzen entstehen (keine Vorgabe) |
 | `CONTROL_COOLIFY_SERVER_UUID` | Server der Instanzen (keine Vorgabe) |
-| `CONTROL_COOLIFY_DEPLOY_KEY_UUID` | Deploy-Key des Compose-Repositories (keine Vorgabe) |
+| `CONTROL_COOLIFY_DEPLOY_KEY_UUID` | Deploy-Key des Compose-Repositories, nur bei privaten Repositories (`git@`/ssh) nötig (keine Vorgabe); ein https-Repository muss öffentlich lesbar sein |
 | (Manifest) `provisioning.repository`, `provisioning.composePath` | Git-Adresse und Compose-Pfad der Instanz-Compose, **je App**; es gibt keine Umgebungsvariable und keinen Rückfall auf eine andere App. Fehlt das Repository, scheitert der Aufbau mit Meldung. |
 | `CONTROL_COOLIFY_BRANCH` | Branch, Vorgabe `main`, für alle Apps |
 | `CONTROL_COOLIFY_UMGEBUNG` | Coolify-Umgebung, üblicherweise `production` |
@@ -522,7 +526,7 @@ Health-Check danach.
 - [ ] Nach dem ersten Ausrollen: Proxy ohne TCP-Port (aus `control-web` scheitert der Zugriff), Allowlist (403) und `RESTORE_DENY_PROJECTS` geprüft (Abschnitt 2, Schritt 9)
 - [ ] `CONTROL_CONFIG_KEY` getrennt vom Datenbank-Dump gesichert
 - [ ] `CONTROL_COOLIFY_API_URL` aus dem Container erreichbar (Schritt 9.8)
-- [ ] Projekt-, Server- und Deploy-Key-UUID gesetzt, Repository und Compose-Pfad stimmen
+- [ ] Projekt- und Server-UUID gesetzt (Deploy-Key-UUID nur bei privatem Repository), Repository und Compose-Pfad stimmen
 - [ ] Postausgang für Instanzen gesetzt (`CONTROL_INSTANCE_SMTP_*`)
 - [ ] Eigene Anwendungen in `CONTROL_COOLIFY_OWN_APPLICATIONS` eingetragen
 - [ ] Trockenlauf lesend bestanden, danach Wegwerf-Instanz angelegt und archiviert

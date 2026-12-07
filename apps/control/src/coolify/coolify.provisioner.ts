@@ -70,7 +70,8 @@ export class CoolifyProvisioner implements Provisioner {
         'Fehlgeschlagen: Coolify nimmt die Domäne auch nach dem ersten ' +
           'Ausrollen nicht an — es meldet, die Compose-Datei fehle. Die ' +
           `Anwendung ${request.name} steht in Coolify — bitte dort ` +
-          'nachsehen (Deploy-Key, Branch, Pfad der Compose-Datei).',
+          'nachsehen (Repository – bei privatem Repository der Deploy-Key –, ' +
+          'Branch, Pfad der Compose-Datei).',
       );
     }
 
