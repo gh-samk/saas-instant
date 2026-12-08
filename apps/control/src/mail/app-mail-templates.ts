@@ -4,8 +4,9 @@ import type { AppMailKind } from '.prisma/control-client';
  * Die Kundenmails je App: eingebauter Standardtext, erlaubte Platzhalter und Pflicht-Platzhalter je Art.
  *
  * Eine Vorlage ist reiner Text mit `{{platzhalter}}`. Eine Zeile `[[Beschriftung|{{link}}]]` wird in der HTML-Fassung
- * zum Knopf in der Akzentfarbe der App, im Textteil zu „Beschriftung: Adresse"; als Ziel sind `{{link}}`, `{{adresse}}`
- * (nur wo die Art ihn kennt) oder eine feste https-Adresse erlaubt. Ausgeschriebene Adressen bleiben Text. Eingesetzt wird in EINEM Durchgang: ein eingesetzter Wert
+ * zum Knopf in der Akzentfarbe der App, im Textteil zu „Beschriftung: Adresse"; als Ziel sind nur `{{link}}` und
+ * `{{adresse}}` (wo die Art ihn kennt) erlaubt, keine festen Adressen (R3: kein Abmelde-Knopf in Transaktionsmails).
+ * Die Beschriftung darf höchstens `{{app}}` enthalten. Ausgeschriebene Adressen bleiben Text. Eingesetzt wird in EINEM Durchgang: ein eingesetzter Wert
  * (etwa ein Organisationsname mit `{{link}}` darin) wird nicht noch einmal ausgewertet. Systemlinks und Zugangsdaten
  * (`link`, `adresse`, `passwort`) setzt das System ein; die Vorlage bestimmt nur, wo sie stehen.
  */
@@ -149,9 +150,15 @@ const SUBJECT_UNSAFE = new RegExp(`[\\u0000-\\u001F\\u007F-\\u009F${BIDI}]`, 'g'
 /** Im Text sind Zeilenumbruch und Tabulator erlaubt. */
 const TEXT_UNSAFE = new RegExp(`[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F${BIDI}]`, 'g');
 
-/** Eine ganze Zeile `[[Beschriftung|Ziel]]`; das Ziel wird in `checkAppMail` geprüft, nach dem Einsetzen in `BUTTON_LINE`. */
+/**
+ * Eine ganze Zeile `[[Beschriftung|Ziel]]`. `checkAppMail` prüft die Vorlage (Ziel nur `{{link}}`/`{{adresse}}`);
+ * nach dem Einsetzen prüft `BUTTON_LINE` (sanitizer.ts) das aufgelöste Ziel (`http(s)`). Fällt eine Zeile dort durch,
+ * erscheint sie als Text „Beschriftung: Adresse", nie als rohe `[[…]]`-Zeile.
+ */
 const BUTTON_TEMPLATE = /^\[\[([^[\]|\r\n]{1,80})\|([^[\]|\r\n]+)\]\]$/;
 const BUTTON_TARGET_PLACEHOLDERS = ['link', 'adresse'];
+/** Kundenmails sind Transaktionsmails (R3): kein Abmelde-Knopf, auch nicht mit fester Adresse. */
+const BUTTON_LABEL_FORBIDDEN = /abmeld|unsubscribe/i;
 
 const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 
@@ -172,16 +179,20 @@ function checkButtons(definition: AppMailDefinition, text: string): string | nul
     const hit = BUTTON_TEMPLATE.exec(line);
     const target = hit?.[2]!.trim() ?? '';
     const placeholder = /^\{\{([^{}]*)\}\}$/.exec(target)?.[1];
+    const label = hit?.[1] ?? '';
     const ok =
       hit !== null &&
-      (placeholder !== undefined
-        ? BUTTON_TARGET_PLACEHOLDERS.includes(placeholder) && definition.placeholders.includes(placeholder)
-        : /^https:\/\/[^\s"'<>\\{}]+$/.test(target));
+      placeholder !== undefined &&
+      BUTTON_TARGET_PLACEHOLDERS.includes(placeholder) &&
+      definition.placeholders.includes(placeholder) &&
+      label.trim() !== '' &&
+      !BUTTON_LABEL_FORBIDDEN.test(label) &&
+      used(label).every((p) => p === 'app');
     if (!ok) {
       return (
         'Ungültige Knopfzeile. Erlaubt ist eine ganze Zeile [[Beschriftung|Ziel]]; das Ziel ist ' +
-        `${definition.placeholders.filter((p) => BUTTON_TARGET_PLACEHOLDERS.includes(p)).map((p) => `{{${p}}}`).join(', ')} ` +
-        'oder eine feste https-Adresse.'
+        `${definition.placeholders.filter((p) => BUTTON_TARGET_PLACEHOLDERS.includes(p)).map((p) => `{{${p}}}`).join(' oder ')}, ` +
+        'die Beschriftung enthält höchstens {{app}} und nichts mit Abmeld-/Unsubscribe-Wörtern.'
       );
     }
   }

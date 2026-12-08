@@ -3,8 +3,7 @@
  * DER GEMEINSAME MAILRAHMEN — Kopf, Karte, Fusszeile
  * ===========================================================================
  *
- * JEDE Mail des Produkts trägt denselben Kopf (die Wortmarke in
- * Serife) und dieselbe Fusszeile (die Anbieterkennung mit Impressum,
+ * JEDE Mail des Produkts trägt denselben Kopf (die Wortmarke) und dieselbe Fusszeile (die Anbieterkennung mit Impressum,
  * Datenschutz und AGB) — gleich, welche Anwendung sie verschickt
  * („Passwort zurücksetzen", Einladung, Anmeldecode, Benachrichtigung …).
  *
@@ -133,12 +132,18 @@ export function escapeMailText(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+/** Nur `#rrggbb` kommt in ein `style`-Attribut; alles andere ersetzt die Hausfarbe. */
+function safeAccent(accent: string | undefined): string {
+  return accent !== undefined && /^#[0-9a-fA-F]{6}$/.test(accent) ? accent : MAIL_TOKENS.primary;
+}
+
 /**
  * Der Handlungsknopf: eine Tabelle mit Link und Inline-Stilen (läuft auch in Outlook), mindestens 44 px hoch,
  * weisser Text auf der Akzentfarbe. Label und Adresse werden escaped; der Aufrufer prüft, dass die Adresse
  * mit `http(s)://` beginnt.
  */
-export function mailButton(label: string, url: string, accent: string = MAIL_TOKENS.primary): string {
+export function mailButton(label: string, url: string, accent?: string): string {
+  accent = safeAccent(accent);
   return (
     '<table role="presentation" cellpadding="0" cellspacing="0" border="0" ' +
     'style="margin:20px 0;border-collapse:separate;"><tr>' +
@@ -149,6 +154,17 @@ export function mailButton(label: string, url: string, accent: string = MAIL_TOK
     `color:#ffffff;text-decoration:none;">${escapeMailText(label)}</a>` +
     '</td></tr></table>'
   );
+}
+
+/** Kein Umbruch mitten in „e. V."; geschützt wird nur dieses Kürzel. */
+export function glue(escaped: string): string {
+  return escaped.replace(/\be\. V\./g, 'e.&nbsp;V.');
+}
+
+/** Der Anbietername (erste Angabe der ersten Zeile) bricht nicht um; weitere Angaben brechen wie gewohnt. */
+function glueName(escaped: string): string {
+  const [name = '', ...rest] = glue(escaped).split(' · ');
+  return [name.length <= 40 ? name.replace(/ /g, '&nbsp;') : name, ...rest].join(' · ');
 }
 
 /** Ein Fusszeilenblock, fertig in beiden Fassungen. */
@@ -174,14 +190,14 @@ export function houseFooter(brand: MailBrand = mailBrand()): MailFooter {
   const paragraphs: string[] = [];
   if (brand.details.length > 0) {
     paragraphs.push(
-      `<p style="margin:0 0 8px;font-size:12px;color:${t.textMuted};">` +
-        brand.details.map((line) => escapeMailText(line)).join('<br>') +
+      `<p style="margin:0 0 8px;font-size:13px;color:${t.textMuted};">` +
+        brand.details.map((line, i) => (i === 0 ? glueName : glue)(escapeMailText(line))).join('<br>') +
         '</p>',
     );
   }
   if (brand.links.length > 0) {
     paragraphs.push(
-      `<p style="margin:0;font-size:12px;color:${t.textMuted};">${references}</p>`,
+      `<p style="margin:0;padding:6px 0;font-size:13px;color:${t.textMuted};">${references}</p>`,
     );
   }
   // Ohne Angaben und Verweise bleibt eine leere Zeile statt eines kaputten Blocks.
@@ -274,19 +290,21 @@ export function mailDocument(parts: MailDocumentParts): string {
     // `table-layout:fixed` UND Umbruchregeln in den Zellen: `max-width` auf
     // einem `<table>` ist keine harte Grenze, ein langer Link zöge die Karte
     // sonst auseinander.
+    // Outlook (Word-Renderer) kennt `max-width` nicht und zöge die Karte auf volle Breite.
+    '<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->',
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" ` +
       `border="0" bgcolor="${t.surface}" ` +
       `style="max-width:600px;background-color:${t.surface};` +
       `border:1px solid ${t.layout};border-radius:12px;` +
       'border-collapse:separate;table-layout:fixed;">',
     // KOPF: ein eigener Kasten im Weissraum der Karte — Icon (nur eine App-Marke, leerer `alt`: der Name
-    // steht daneben) und Wortmarke in Serife, darunter eine Trennlinie, die wie der Kasten eingerückt ist.
+    // steht daneben) und Wortmarke in der Systemschrift, darunter eine Trennlinie, die wie der Kasten eingerückt ist.
     `<tr><td class="sl-inner" style="padding:24px 32px 0;">`,
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" ` +
       'style="border-collapse:collapse;">' +
       `<tr><td style="padding:0 0 18px;border-bottom:1px solid ${t.layout};">`,
-    `<p style="margin:0;font-family:${MAIL_SERIF};font-size:20px;` +
-      `line-height:1.3;font-weight:700;color:${brand.accent ?? t.primary};">` +
+    `<p style="margin:0;font-family:${MAIL_FONT};font-size:20px;` +
+      `line-height:1.3;font-weight:700;color:${safeAccent(brand.accent)};">` +
       (brand.iconUrl !== undefined
         ? `<img src="${escapeMailText(brand.iconUrl)}" alt="" width="32" height="32" ` +
           'style="display:inline-block;vertical-align:middle;margin:0 10px 0 0;border:0;border-radius:8px;">'
@@ -305,11 +323,12 @@ export function mailDocument(parts: MailDocumentParts): string {
     `<tr><td class="sl-inner" bgcolor="${t.surface4}" ` +
       `style="padding:20px 32px 28px;background-color:${t.surface4};` +
       `border-top:1px solid ${t.layout};font-family:${MAIL_FONT};` +
-      `font-size:12.5px;line-height:1.6;color:${t.textMuted};` +
+      `font-size:13px;line-height:1.6;color:${t.textMuted};` +
       'word-break:break-word;overflow-wrap:anywhere;">',
     footerHtml,
     '</td></tr>',
     '</table>',
+    '<!--[if mso]></td></tr></table><![endif]-->',
     '</td></tr>',
     '</table>',
     '</body>',

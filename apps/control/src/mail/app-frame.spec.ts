@@ -88,7 +88,7 @@ describe('Kundenmails im Rahmen der jeweiligen App', () => {
     await send('beta');
     const { html } = mailbox[0]!;
     expect(html).toContain('>Beta &lt;b&gt;&amp;</p>');
-    expect(html).toContain('Beta &quot;Zeile&quot; &lt;script&gt;');
+    expect(html).toContain('Beta&nbsp;&quot;Zeile&quot;&nbsp;&lt;script&gt;');
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('<img');
   });

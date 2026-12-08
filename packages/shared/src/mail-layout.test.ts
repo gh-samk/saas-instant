@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   MAIL_BRAND_DEFAULT,
-  MAIL_SERIF,
+  MAIL_FONT,
   escapeMailText,
   houseFooter,
   mailButton,
@@ -40,10 +40,11 @@ describe('Der gemeinsame Mailrahmen', () => {
     expect(mailText('Rumpf')).toBe('Rumpf');
   });
 
-  it('trägt im Kopf die konfigurierte Wortmarke in Serife', () => {
+  it('trägt im Kopf die konfigurierte Wortmarke in Systemschrift (serifenlos)', () => {
     applyBrand();
     const html = mailDocument(PARTS);
-    expect(html).toContain(`font-family:${MAIL_SERIF}`);
+    expect(html).toContain(`font-family:${MAIL_FONT};font-size:20px`);
+    expect(html).not.toContain('Georgia');
     expect(html).toMatch(/>Beispielprodukt<\/p>/);
     // Kopf VOR Rumpf.
     expect(html.indexOf('>Beispielprodukt</p>')).toBeLessThan(html.indexOf('<p>Rumpf</p>'));
@@ -108,7 +109,7 @@ describe('Der Mailrahmen mit der Marke einer App', () => {
     expect(html).toContain('color:#2d5366;');
     expect(html).toContain('<img src="https://v.example/icon.png?a=1&amp;b=&quot;2&quot;"');
     expect(html).toContain('>App &lt;1&gt;</p>');
-    expect(html).toContain('App-Anbieter &amp; Co');
+    expect(html).toContain('App-Anbieter&nbsp;&amp;&nbsp;Co');
     expect(html).toContain('href="https://app.example/impressum/"');
     expect(html).not.toContain('Beispiel GmbH');
     expect(mailText('Rumpf', undefined, APP)).toBe('Rumpf\n\nApp-Anbieter & Co\n\nhttps://app.example/impressum/');
@@ -157,5 +158,36 @@ describe('Kopf und Handlungsknopf', () => {
 
   it('nimmt ohne Farbe die Primärfarbe des Hauses', () => {
     expect(mailButton('Weiter', 'https://x.example')).toContain('bgcolor="#0369a1"');
+  });
+});
+
+describe('Farbe, Fusszeile, Outlook', () => {
+  it('lässt nur #rrggbb in ein style-Attribut: Button und Kopf fallen sonst auf die Hausfarbe', () => {
+    const evil = '#fff;background:url(x)';
+    expect(mailButton('Los', 'https://x.example', evil)).not.toContain('url(x)');
+    expect(mailButton('Los', 'https://x.example', evil)).toContain('bgcolor="#0369a1"');
+    applyBrand();
+    const html = mailDocument({ ...PARTS, brand: { ...MAIL_BRAND_DEFAULT, name: 'A', accent: evil } });
+    expect(html).not.toContain('url(x)');
+    expect(html).toContain('color:#0369a1;');
+  });
+
+  it('setzt die Fusszeile in 13 px, die Linkzeile mit 6 px Polster, e. V. und den Anbieternamen ohne Umbruch', () => {
+    setMailBrand({
+      name: 'X',
+      details: ['Grüne Horizonte e. V. · Weg 1 · 12345 Ort'],
+      url: null,
+      links: [{ text: 'Impressum', url: 'https://x.example/i' }],
+    });
+    const html = mailDocument(PARTS);
+    expect(html).toContain('Grüne&nbsp;Horizonte&nbsp;e.&nbsp;V. · Weg 1 · 12345 Ort');
+    expect(html).toContain('padding:6px 0;font-size:13px');
+    expect(houseFooter().text).toContain('Grüne Horizonte e. V. · Weg 1');
+  });
+
+  it('gibt Outlook eine feste Breite von 600 per Bedingungskommentar', () => {
+    const html = mailDocument(PARTS);
+    expect(html).toContain('<!--[if mso]><table role="presentation" width="600"');
+    expect(html).toContain('<!--[if mso]></td></tr></table><![endif]-->');
   });
 });
