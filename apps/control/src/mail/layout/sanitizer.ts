@@ -352,109 +352,101 @@ export function textFrom(html: string): string {
 }
 
 /**
- * Knopfzeile in Mailtexten: eine ganze Zeile `[[Beschriftung|https://…]]`. Nur die Vorlage (oder fester Code)
- * schreibt sie; eingesetzte Werte werden in `renderAppMail` davon befreit (`[[` → `[ [`), sodass kein Wert einen
- * Knopf erzeugen kann. Die Adresse ist `http(s)`: kein `javascript:`, kein `data:`.
- */
-export const BUTTON_LINE = /^\[\[([^[\]|\r\n]{1,80})\|(https?:\/\/[^\s[\]|"'<>\\]+)\]\]$/;
-
-/** Wie `BUTTON_LINE`, aber mit beliebigem Ziel — für den Textteil und den Nachweis (dort steht statt der Adresse eine Maske). */
-// Ohne Längengrenze für die Beschriftung, mit Absicht: Eine zu lange Zeile soll als Text ausgegeben werden und nicht roh stehen bleiben.
-const BUTTON_TEXT = /^\[\[([^[\]|\r\n]+)\|(.+)\]\]$/;
-
-/** Textfassung: aus jeder Knopfzeile wird „Beschriftung: Adresse" — der Textteil trägt den Link vollständig. */
-export function textFromButtons(text: string): string {
-  return text
-    .split('\n')
-    .map((row) => {
-      const hit = BUTTON_TEXT.exec(row.trim());
-      return hit ? `${hit[1]!.trim()}: ${hit[2]!.trim()}` : row;
-    })
-    .join('\n');
-}
-
-/**
  * Der umgekehrte Weg: aus REINEM TEXT ein erlaubtes HTML-Fragment.
  *
  * Gebraucht für alle Mails, deren Wortlaut im Quelltext steht (Anmeldecode,
  * Rechnung, Bestätigungsmail) und für Vorlagen aus der Zeit vor dem
  * Redaktionsfeld. Leerzeile trennt Absätze, einfacher Umbruch wird `<br>`.
- * Mit `accent` werden Knopfzeilen zu Knöpfen in dieser Farbe; ohne bleiben sie Text
- * (Aufrufer, deren Text Nutzereingaben enthält, übergeben keine Farbe).
+ * Erkennt KEINE Struktur (Knopf, Kasten, Einzug): die kommt nur über `MailLine` (siehe unten).
  */
-export function htmlFromText(text: string, accent?: string): string {
-  const esc = (row: string): string => glue(escapeContent(row));
-  const paragraph = (rows: string[]): string => `<p>${rows.map(esc).join('<br>')}</p>`;
-  if (accent === undefined) {
-    return text
-      .replace(/\r\n?/g, '\n')
-      .split(/\n{2,}/)
-      .map((block) => block.replace(/^\n+|\n+$/g, ''))
-      .filter((block) => block.trim() !== '')
-      .map((block) => paragraph(block.split('\n')))
-      .join('');
-  }
-  // Vertrauter Text (Vorlage): Knöpfe, Hängeeinzug nummerierter Zeilen, Kasten für „Beschriftung: Wert"-Zeilen.
+export function htmlFromText(text: string): string {
   return text
     .replace(/\r\n?/g, '\n')
     .split(/\n{2,}/)
     .map((block) => block.replace(/^\n+|\n+$/g, ''))
     .filter((block) => block.trim() !== '')
-    .map((block) => {
-      const out: string[] = [];
-      let rows: string[] = [];
-      const close = (): void => {
-        if (rows.length > 0) out.push(blockOf(rows, esc));
-        rows = [];
-      };
-      for (const row of block.split('\n')) {
-        const trimmed = row.trim();
-        const hit = BUTTON_LINE.exec(trimmed);
-        if (hit) {
-          close();
-          out.push(mailButton(hit[1]!.trim(), hit[2]!, accent));
-          continue;
-        }
-        // Eine Knopfzeile mit unbrauchbarem Ziel erscheint als Text, nie roh mit `[[ ]]`.
-        const loose = BUTTON_TEXT.exec(trimmed);
-        rows.push(loose ? `${loose[1]!.trim()}: ${loose[2]!.trim()}` : row);
-      }
-      close();
-      return out.join('');
-    })
+    .map((block) => `<p>${block.split('\n').map((row) => glue(escapeContent(row))).join('<br>')}</p>`)
     .join('');
 }
 
-const NUMBERED = /^\s*\d+\.\s/;
-/** Eingerückte `Label: Wert`-Zeilen (Zugangsdaten); die Adresse in `  https://…` hat nach dem Doppelpunkt kein Leerzeichen. */
-const CREDENTIAL = /^ {2,}[A-Za-zÄÖÜäöüß]+:\s+\S/;
-/** Hintergrund des Zugangsdaten-Kastens; steht nur in dieser Vorlage, nicht im Rahmen. */
+/**
+ * ===========================================================================
+ * STRUKTUR EINER MAIL — Knopf, Zugangsdaten-Kasten, Hängeeinzug
+ * ===========================================================================
+ *
+ * Die Struktur entscheidet sich NUR an der Vorlage, nie am fertigen Text: `renderAppMail` zerlegt die Vorlage in
+ * Zeilen, ordnet jede Zeile nach ihrem Vorlagentext ein und setzt erst danach die (einzeiligen) Werte ein. Ein Wert
+ * kann die Einordnung deshalb nicht mehr ändern, auch nicht über die Grenze zweier Platzhalter oder mitten in einer
+ * Zeile. Hier wird nichts mehr aus Text erraten.
+ */
+export interface MailLine {
+  kind: 'text' | 'button' | 'credential' | 'numbered';
+  /** Die Zeile als reiner Text (bei einem Knopf „Beschriftung: Adresse"). */
+  text: string;
+  /** Nur beim Knopf. */
+  label?: string;
+  url?: string;
+}
+
+/** Zulässiges Ziel eines Knopfes: `http(s)`, ohne Leerzeichen, Anführungszeichen, spitze Klammern oder Backslash. */
+export const BUTTON_URL = /^https?:\/\/[^\s[\]|"'<>\\]+$/;
+
+/** Hintergrund des Zugangsdaten-Kastens; steht nur hier, nicht im Rahmen. */
 const BOX = '#f3f6f8';
 
-function blockOf(rows: string[], esc: (row: string) => string): string {
-  if (rows.every((r) => CREDENTIAL.test(r))) {
-    const lines = rows.map((r) => esc(r.trim().replace(/\s+/g, ' '))).join('<br>');
-    return (
-      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:16px 0;">` +
-      `<tr><td bgcolor="${BOX}" style="background-color:${BOX};border-radius:8px;padding:16px;` +
-      `color:${MAIL_TOKENS.text};">${lines}</td></tr></table>`
-    );
-  }
-  let html = '';
-  let plain: string[] = [];
-  const flushPlain = (): void => {
-    if (plain.length > 0) html += `<p>${plain.map(esc).join('<br>')}</p>`;
-    plain = [];
+export const plainFromLines = (lines: readonly MailLine[]): string => lines.map((l) => l.text).join('\n');
+
+/**
+ * Nur für FESTEN Quelltext ohne Nutzereingaben (Entsperrhinweis, Newsletter-Bestätigung): Zeilen
+ * `[[Beschriftung|Adresse]]` werden Knöpfe, alles andere Text. Nie auf Text mit Nutzereingaben anwenden.
+ */
+export function linesFromFixedText(text: string): MailLine[] {
+  return text.split('\n').map((row): MailLine => {
+    const hit = /^\[\[([^[\]|\r\n]{1,80})\|([^[\]|\r\n]+)\]\]$/.exec(row.trim());
+    const label = hit?.[1]!.trim();
+    const url = hit?.[2]!.trim();
+    return label && url && BUTTON_URL.test(url)
+      ? { kind: 'button', text: `${label}: ${url}`, label, url }
+      : { kind: 'text', text: row };
+  });
+}
+
+/** HTML aus eingeordneten Zeilen. Leere Zeilen trennen Absätze. */
+export function htmlFromLines(lines: readonly MailLine[], accent?: string): string {
+  const esc = (row: string): string => glue(escapeContent(row));
+  const out: string[] = [];
+  let paragraph: string[] = [];
+  let credentials: string[] = [];
+  const flush = (): void => {
+    if (paragraph.length > 0) out.push(`<p>${paragraph.map(esc).join('<br>')}</p>`);
+    if (credentials.length > 0) {
+      out.push(
+        `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:16px 0;">` +
+          `<tr><td bgcolor="${BOX}" style="background-color:${BOX};border-radius:8px;padding:16px;` +
+          `color:${MAIL_TOKENS.text};">${credentials.map(esc).join('<br>')}</td></tr></table>`,
+      );
+    }
+    paragraph = [];
+    credentials = [];
   };
-  // Nummerierte Zeilen: Hängeeinzug, damit der Umbruch unter dem Text und nicht unter der Zahl steht.
-  const items = rows.filter((r) => NUMBERED.test(r)).length;
-  if (items === 0) return `<p>${rows.map(esc).join('<br>')}</p>`;
-  for (const r of rows) {
-    if (NUMBERED.test(r)) {
-      flushPlain();
-      html += `<p style="margin:0 0 6px;padding-left:20px;text-indent:-20px;">${esc(r.trim())}</p>`;
-    } else plain.push(r);
+  for (const line of lines) {
+    if (line.kind === 'credential') {
+      if (paragraph.length > 0) flush();
+      credentials.push(line.text.trim().replace(/\s+/g, ' '));
+    } else if (line.kind === 'button' && line.label !== undefined && line.url !== undefined) {
+      flush();
+      out.push(mailButton(line.label, line.url, accent));
+    } else if (line.kind === 'numbered') {
+      flush();
+      // Hängeeinzug: der Umbruch steht unter dem Text, nicht unter der Zahl.
+      out.push(`<p style="margin:0 0 6px;padding-left:20px;text-indent:-20px;">${esc(line.text.trim())}</p>`);
+    } else if (line.text.trim() === '') {
+      flush();
+    } else {
+      if (credentials.length > 0) flush();
+      paragraph.push(line.text);
+    }
   }
-  flushPlain();
-  return html;
+  flush();
+  return out.join('');
 }

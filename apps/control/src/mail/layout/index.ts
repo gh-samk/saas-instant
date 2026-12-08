@@ -12,6 +12,7 @@ export {
   MAIL_FONT,
   MAIL_TOKENS,
 } from './brand';
+export type { MailLine } from './sanitizer';
 export type {
   FramedMail,
   Body,
@@ -33,5 +34,8 @@ export {
   htmlFromText,
   sanitize,
   textFrom,
-  textFromButtons,
+  htmlFromLines,
+  linesFromFixedText,
+  plainFromLines,
+  BUTTON_URL,
 } from './sanitizer';
