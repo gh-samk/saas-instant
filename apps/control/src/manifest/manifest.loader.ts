@@ -5,11 +5,11 @@ import { ManifestError, type AdminManifest, type AppManifest } from './manifest.
 import { loadIcon, type AppIcon } from './icon';
 import { checkAppSettings } from './sections/app';
 import { checkAdminBilling, checkAppBilling } from './sections/billing';
-import { checkMail, SENDER_NAME } from './sections/mail';
+import { checkAppMail, checkMail } from './sections/mail';
 import { checkProduct } from './sections/product';
 import { checkAdminProvisioning, checkProvisioning } from './sections/provisioning';
 import { checkUi } from './sections/ui';
-import { isObject, sectionAsObject, textField, type ErrorList } from './validation';
+import { isObject, type ErrorList } from './validation';
 
 export const MANIFEST_DIR_PRESET = './manifests';
 /** Verwaltungs-Manifest: `<MANIFEST_DIR>/admin.yaml` (auch .yml, .json). */
@@ -51,11 +51,10 @@ export function checkAppManifest(raw: unknown, source = 'inline'): AppManifest {
   const error: ErrorList = [];
   const root = rootObject(raw, APP_SECTIONS, source, error);
   const product = checkProduct(root['product'], error);
-  const mail = sectionAsObject(root['mail'], 'mail', error);
   const manifest: AppManifest = {
     product,
     // EINE Namensquelle: Ohne eigenen `mail.senderName` heißt der Absender wie die App.
-    mail: { senderName: textField(mail, 'senderName', 'mail', product.name, error, { notEmpty: true, ...SENDER_NAME }) },
+    mail: checkAppMail(root['mail'], product.name, error),
     billing: checkAppBilling(root['billing'], error),
     provisioning: checkProvisioning(root['provisioning'], error),
     app: checkAppSettings(root['app'], error),

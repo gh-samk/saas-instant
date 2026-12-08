@@ -3,10 +3,11 @@ import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import { CODE_MAX_FAILED_ATTEMPTS } from '../auth/email-login-code.service';
 import { BusinessError } from '../common/errors/business-error';
-import { mailBrand } from '@saas-instant/shared';
+import { mailBrand, type MailBrand } from '@saas-instant/shared';
 import type { ManifestService } from '../manifest/manifest.service';
 import { addressFrom, senderAddresses } from './sender';
-import { displayName } from './mail-brand';
+import { appMailBrand, displayName } from './mail-brand';
+import { baseUrl } from '../common/base-url';
 import { htmlFromText, transactionalLayout } from './layout';
 import { buildTransport, transportEnvironment } from './transport';
 import { APP_MAIL, renderAppMail, SECRET_PLACEHOLDERS } from './app-mail-templates';
@@ -429,6 +430,19 @@ export class MailService {
     return app
       ? { name: app.product.name, senderName: app.mail.senderName }
       : { name: mailBrand().name, senderName: null };
+  }
+
+  /**
+   * Die Marke der App für den Mailrahmen; `undefined` (= Rahmen des Hauses), wenn keine App gemeint ist oder ihr
+   * Manifest keinen Markenwert setzt. Das Icon kommt nur als PNG in die Mail (SVG zeigen viele Programme nicht)
+   * und nur, wenn die Verwaltung unter einer https-Adresse erreichbar ist.
+   */
+  private frameBrand(appSlug?: string): MailBrand | undefined {
+    const app = appSlug ? this.manifest?.app(appSlug) : undefined;
+    if (!app || !appSlug) return undefined;
+    const base = baseUrl(this.config);
+    const png = this.manifest?.icon(appSlug)?.mime === 'image/png' && base.startsWith('https://');
+    return appMailBrand(app, png ? `${base}/api/apps/${encodeURIComponent(appSlug)}/mail-icon.png` : null);
   }
 
   /**
@@ -1039,6 +1053,7 @@ export class MailService {
       html: htmlFromText(text),
       text,
       preheader,
+      brand: this.frameBrand(appSlug),
     });
     try {
       await transporter.sendMail({

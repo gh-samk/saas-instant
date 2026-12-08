@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { AppIconController } from './app-icon.controller';
+import { AppMailIconController } from './app-mail-icon.controller';
 import { AppKeyController } from './app-key.controller';
 import { AppKeyService } from './app-key.service';
 import { AppsService } from './apps.service';
@@ -9,7 +10,7 @@ import { AppsService } from './apps.service';
 @Global()
 @Module({
   imports: [AuthModule],
-  controllers: [AppKeyController, AppIconController],
+  controllers: [AppKeyController, AppIconController, AppMailIconController],
   providers: [AppsService, AppKeyService],
   exports: [AppsService, AppKeyService],
 })

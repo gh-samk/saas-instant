@@ -8,6 +8,17 @@ product:
 
 mail:
   senderName: Beispiel-App            # optional; Vorgabe: product.name
+  # Optional: Gestaltung der Kundenmails dieser App (ohne diese Werte gilt der Rahmen der Verwaltung).
+  # Das Icon ist product.icon (in Mails nur als PNG, siehe docs/manifest.md).
+  accentColor: "#2d5366"              # #rrggbb, mind. 4,5:1 gegen Weiß (WCAG AA), sonst Ladefehler
+  websiteUrl: https://beispiel-app.example
+  legalLinks:                         # ersetzen die Verweise der Verwaltung
+    - text: Impressum
+      url: https://beispiel-app.example/impressum/
+    - text: Datenschutz
+      url: https://beispiel-app.example/datenschutz/
+  imprint: |                          # ersetzt die Anbieterzeilen der Verwaltung (auch: footer)
+    Beispiel Anbieter · Musterweg 1 · 12345 Musterstadt
 
 # Startwerte für den Ablauf. demo.enabled und trial.days gelten NUR beim ersten Anlegen
 # der App in der Datenbank; danach gehören sie der Verwaltung (wie die Preise).
