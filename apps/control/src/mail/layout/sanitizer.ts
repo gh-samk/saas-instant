@@ -1,4 +1,4 @@
-import { glue, mailButton, MAIL_TOKENS } from '@saas-instant/shared';
+import { escapeMailText, glue, mailButton, MAIL_TOKENS } from '@saas-instant/shared';
 
 /**
  * ===========================================================================
@@ -405,15 +405,16 @@ export function linesFromFixedText(text: string): MailLine[] {
     const hit = /^\[\[([^[\]|\r\n]{1,80})\|([^[\]|\r\n]+)\]\]$/.exec(row.trim());
     const label = hit?.[1]!.trim();
     const url = hit?.[2]!.trim();
-    return label && url && BUTTON_URL.test(url)
-      ? { kind: 'button', text: `${label}: ${url}`, label, url }
-      : { kind: 'text', text: row };
+    if (!label || !url) return { kind: 'text', text: row };
+    const text = `${label}: ${url}`;
+    return BUTTON_URL.test(url) ? { kind: 'button', text, label, url } : { kind: 'text', text };
   });
 }
 
 /** HTML aus eingeordneten Zeilen. Leere Zeilen trennen Absätze. */
 export function htmlFromLines(lines: readonly MailLine[], accent?: string): string {
-  const esc = (row: string): string => glue(escapeContent(row));
+  // Vollständig escapen (auch `&`): Zeilen sind Klartext, kein HTML. `glue` erst danach, sonst würde `&nbsp;` doppelt escaped.
+  const esc = (row: string): string => glue(escapeMailText(row));
   const out: string[] = [];
   let paragraph: string[] = [];
   let credentials: string[] = [];

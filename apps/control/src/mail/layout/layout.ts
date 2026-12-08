@@ -54,8 +54,9 @@ import { escapeContent, textFrom } from './sanitizer';
  * erscheint im Zugriffslog der Verwaltung. Hat eine App kein PNG-Icon, gibt es
  * kein Bild.
  *
- * Der EINZIGE Verweis, den eine Mail enthalten kann, ist der Abmeldelink des
- * werblichen Kanals. Aus dem Redaktionsfeld kommt keiner: Der Säuberer lässt
+ * Verweise kennt eine Mail nur an zwei Stellen: dem Abmeldelink des werblichen
+ * Kanals und den Knöpfen (`mailButton`, aus festem Text oder Vorlagenzeilen mit
+ * `http(s)`-Ziel). Aus dem Redaktionsfeld kommt keiner: Der Säuberer lässt
  * kein `<a>` durch.
  */
 
