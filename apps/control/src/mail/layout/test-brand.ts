@@ -1,4 +1,5 @@
 import { setMailBrand, type MailBrand } from '@saas-instant/shared';
+import type { AppMailManifest } from '../../manifest/sections/mail';
 
 /**
  * Eine ausgedachte Marke für Tests. Alle Werte gehören zu reservierten
@@ -25,3 +26,13 @@ export const TEST_BRAND: MailBrand = {
 export function setTestBrand(): void {
   setMailBrand(TEST_BRAND);
 }
+
+/** Mail-Abschnitt eines App-Manifests ohne Markenwerte (nur Absendername) — für Mocks. */
+export const noAppBrand = (senderName: string): AppMailManifest => ({
+  senderName,
+  accentColor: null,
+  websiteUrl: null,
+  legalLinks: [],
+  footer: null,
+  imprint: null,
+});

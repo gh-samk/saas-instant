@@ -1,6 +1,6 @@
 import { HttpStatus } from '@nestjs/common';
 import { BusinessError } from '../../common/errors/business-error';
-import { mailDocument, mailBrand, mailText, preheaderFrom } from '@saas-instant/shared';
+import { mailDocument, mailBrand, mailText, preheaderFrom, type MailBrand } from '@saas-instant/shared';
 import { MAIL_FONT, MAIL_SERIF, MAIL_TOKENS } from './brand';
 import { escapeContent, textFrom } from './sanitizer';
 
@@ -49,8 +49,10 @@ import { escapeContent, textFrom } from './sanitizer';
  * Kein Zählpixel, kein umgeleiteter Link, keine Öffnungsmessung. Es gibt hier
  * kein `<img>` — auch kein „harmloses" Logo von einem Server, denn ein Bild,
  * das beim Öffnen geladen wird, MELDET das Öffnen, ganz gleich wie man es
- * nennt. Ein mitgeschicktes Logo (CID-Anhang) wäre erlaubt und liesse sich
- * später ergänzen; es gibt heute schlicht kein Bildmaterial im Projekt.
+ * nennt. Die EINZIGE Ausnahme ist das PNG-Icon einer App im Kopf (`brand.iconUrl`).
+ * Es ist für alle Empfänger dieselbe Adresse ohne Kennung, aber der Abruf
+ * erscheint im Zugriffslog der Verwaltung. Hat eine App kein PNG-Icon, gibt es
+ * kein Bild.
  *
  * Der EINZIGE Verweis, den eine Mail enthalten kann, ist der Abmeldelink des
  * werblichen Kanals. Aus dem Redaktionsfeld kommt keiner: Der Säuberer lässt
@@ -83,6 +85,8 @@ export interface Body {
    * rutschte ein Tag-Rest mit hinein.
    */
   preheader?: string;
+  /** Die Marke einer App (Kopf, Icon, Fusszeile); ohne sie trägt die Mail die Marke des Hauses. */
+  brand?: MailBrand;
 }
 
 /** Was die Fusszeile einer werblichen Mail trägt. */
@@ -200,9 +204,10 @@ function build(body: Body, marketing: Footer | null): FramedMail {
     titleHtml: escapeContent(body.subject),
     previewHtml: escapeContent(preview),
     bodyHtml: body.html,
+    ...(body.brand ? { brand: body.brand } : {}),
     ...(marketing ? { extraFooterHtml: marketing.html } : {}),
   });
-  const text = mailText(body.text, marketing?.text);
+  const text = mailText(body.text, marketing?.text, body.brand);
 
   return { html, text };
 }
