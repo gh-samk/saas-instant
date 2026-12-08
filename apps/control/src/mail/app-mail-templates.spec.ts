@@ -210,6 +210,18 @@ describe('Vorlagen der Kundenmails: Einsetzen', () => {
     }
   });
 
+  it('eine Knopfbeschriftung über 80 Zeichen macht die Zeile zu Text', () => {
+    const out = renderAppMail({ subject: 'x', text: '[[{{organisation}}|{{link}}]]' }, { organisation: 'x'.repeat(81), link: 'https://v.example/l' });
+    expect(out.lines[0]!.kind).toBe('text');
+    expect(htmlFromLines(out.lines)).not.toContain('<a ');
+  });
+
+  it('ein Wert mit Entity wird im HTML vollständig escaped, im Textteil bleibt er unverändert', () => {
+    const out = renderAppMail({ subject: 'x', text: 'Hallo {{organisation}}' }, { organisation: 'Müller &amp; Söhne' });
+    expect(htmlFromLines(out.lines)).toContain('Müller &amp;amp; Söhne');
+    expect(out.text).toBe('Hallo Müller &amp; Söhne');
+  });
+
   it('macht aus Zeilenumbrüchen eingesetzter Werte im Betreff Leerzeichen (Header-Injektion)', () => {
     const out = renderAppMail({ subject: 'Für {{organisation}}', text: '{{organisation}}' }, { organisation: 'A\r\nBcc: x@example.com' });
     expect(out.subject).toBe('Für A Bcc: x@example.com');

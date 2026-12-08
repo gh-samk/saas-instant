@@ -247,7 +247,8 @@ export function checkAppMail(kind: AppMailKind, subject: string, text: string): 
  *
  * Die Struktur des Textes (Knopf, Zugangsdaten-Kasten, Hängeeinzug) wird aus der VORLAGE bestimmt, Zeile für Zeile,
  * bevor ein Wert eingesetzt wird; `lines` trägt diese Einordnung zum HTML. Werte sind einzeilig und ändern die
- * Einordnung nie. Eine Knopfzeile, deren Ziel nach dem Einsetzen keine `http(s)`-Adresse ist, bleibt Text
+ * Einordnung nie, sie können einen Knopf höchstens zu Text herabstufen (leere Beschriftung, Beschriftung über 80 Zeichen) und nie zu
+ * einem Knopf heraufstufen. Eine Knopfzeile, deren Ziel nach dem Einsetzen keine `http(s)`-Adresse ist, bleibt Text
  * „Beschriftung: Ziel". Klammern in Werten bleiben unverändert: nichts parst den fertigen Text noch einmal, und Passwörter
  * und Adressen dürfen Klammern enthalten.
  */
@@ -269,7 +270,7 @@ export function renderAppMail(
         const label = fill(button[1]!, oneLine).trim();
         const url = fill(button[2]!, oneLine).trim();
         const text = `${label}: ${url}`;
-        return label !== '' && BUTTON_URL.test(url) ? { kind: 'button', text, label, url } : { kind: 'text', text };
+        return label !== '' && label.length <= 80 && BUTTON_URL.test(url) ? { kind: 'button', text, label, url } : { kind: 'text', text };
       }
       const kind = NUMBERED_TEMPLATE.test(row) ? 'numbered' : CREDENTIAL_TEMPLATE.test(row) ? 'credential' : 'text';
       return { kind, text: fill(row, oneLine) };
