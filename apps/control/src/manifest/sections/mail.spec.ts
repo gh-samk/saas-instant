@@ -104,4 +104,13 @@ describe('Manifest-Abschnitt mail einer App (Markenwerte)', () => {
     const text = f.join('\n');
     for (const path of ['mail.accentColor', 'mail.websiteUrl', 'mail.legalLinks[0]']) expect(text).toContain(path);
   });
+
+  it('weist https-Adressen ab, die sich nicht als URL lesen lassen (würden sonst beim Versand werfen)', () => {
+    const f: string[] = [];
+    const m = checkAppMail({ websiteUrl: 'https://<script>', legalLinks: [{ text: 'X', url: 'https://' }] }, 'Alpha', f);
+    expect(m.websiteUrl).toBeNull();
+    expect(m.legalLinks).toEqual([]);
+    expect(f.join('\n')).toContain('mail.websiteUrl');
+    expect(f.join('\n')).toContain('mail.legalLinks[0]');
+  });
 });
