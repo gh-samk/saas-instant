@@ -3,6 +3,7 @@ import * as nodemailer from 'nodemailer';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { ManifestService } from '../manifest/manifest.service';
 import { APP_MAIL, APP_MAIL_KINDS, checkAppMail, renderAppMail } from './app-mail-templates';
+import { htmlFromText } from './layout';
 import { noAppBrand, setTestBrand } from './layout/test-brand';
 import { MailService } from './mail.service';
 
@@ -51,9 +52,9 @@ describe('Vorlagen der Kundenmails: Prüfung beim Speichern', () => {
     expect(checkAppMail('paused', 'Pause', '{{link}}')).toContain('Unbekannter Platzhalter');
   });
 
-  it('erlaubt Knopfzeilen mit {{link}}, {{adresse}} (wo die Art ihn kennt) oder fester https-Adresse', () => {
+  it('erlaubt Knopfzeilen nur mit {{link}} oder {{adresse}} (wo die Art ihn kennt) als Ziel', () => {
     expect(checkAppMail('intake', 'Hallo', '[[Angaben ergänzen|{{link}}]]')).toBeNull();
-    expect(checkAppMail('intake', 'Hallo', '{{link}}\n[[Zur Webseite|https://example.com/x]]')).toBeNull();
+    expect(checkAppMail('intake', 'Hallo', '{{link}}\n[[{{app}} öffnen|{{link}}]]')).toBeNull();
     expect(checkAppMail('setup', 'Hallo', '{{link}}\n[[Zur Instanz|{{adresse}}]]')).toBeNull();
   });
 
@@ -68,10 +69,23 @@ describe('Vorlagen der Kundenmails: Prüfung beim Speichern', () => {
       '[[Los|{{link}}',
       'Bitte [[Los|{{link}}]] klicken',
       '[[|{{link}}]]',
+      // R3: keine festen Ziele, kein Abmelde-Knopf in Transaktionsmails.
+      '[[Abmelden|https://kunde.example/abmelden]]',
+      '[[Zur Webseite|https://example.com/x]]',
+      '[[Abmelden|{{link}}]]',
+      '[[Newsletter abbestellen / Unsubscribe|{{link}}]]',
+      '[[Jetzt abmelden|{{link}}]]',
+      // Platzhalter in der Beschriftung nur {{app}}.
+      '[[Für {{organisation}}|{{link}}]]',
+      `[[${'a'.repeat(81)}|{{link}}]]`,
     ];
     for (const row of bad) {
       expect(checkAppMail('intake', 'Hallo', `{{link}}\n${row}`)).toContain('Knopfzeile');
     }
+  });
+
+  it('erlaubt {{app}} in der Beschriftung und eine Beschriftung von genau 80 Zeichen', () => {
+    expect(checkAppMail('intake', 'Hallo', `{{link}}\n[[${'a'.repeat(80)}|{{link}}]]`)).toBeNull();
   });
 
   it('lässt Link und Passwort nicht im Betreff zu', () => {
@@ -129,6 +143,17 @@ describe('Vorlagen der Kundenmails: Einsetzen', () => {
     );
     const rows = out.text.split('\n').filter((r) => /^\[\[/.test(r));
     expect(rows).toEqual(['[[Los|https://v.example/l]]']);
+  });
+
+  it('ein Wert in der Beschriftung kann das Ziel nicht ändern (A|https://evil.example)', () => {
+    const out = renderAppMail(
+      { subject: 'x', text: '[[{{app}} öffnen|{{link}}]]' },
+      { app: 'A|https://evil.example', link: 'https://v.example/l' },
+    );
+    const html = htmlFromText(out.text, '#2d5366');
+    expect(html).not.toContain('evil.example"');
+    expect(html).not.toContain('<a ');
+    expect(html).not.toContain('[[');
   });
 
   it('macht aus Zeilenumbrüchen eingesetzter Werte im Betreff Leerzeichen (Header-Injektion)', () => {
@@ -207,7 +232,10 @@ describe('MailService: Knöpfe in den Kundenmails', () => {
       delete CONFIG['DEMO_LOGIN_PASS'];
     }
     const { html, text } = mailbox[0]!;
-    expect(html).toContain('Adresse:    https://demo.example');
+    // Zugangsdaten in einem Kasten, Adresse als Text.
+    expect(html).toContain('background-color:#f3f6f8');
+    expect(html).toContain('Adresse: https://demo.example<br>Nutzername: demo<br>Passwort: geheim');
+    expect(html).not.toContain('href="https://demo.example"><');
     expect(html).toContain('>Zur Demo</a>');
     expect(text).toContain('Adresse:    https://demo.example');
     expect(text).toContain('Zur Demo: https://demo.example');

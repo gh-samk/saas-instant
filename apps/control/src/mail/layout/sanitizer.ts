@@ -1,4 +1,4 @@
-import { mailButton } from '@saas-instant/shared';
+import { glue, mailButton, MAIL_TOKENS } from '@saas-instant/shared';
 
 /**
  * ===========================================================================
@@ -359,7 +359,7 @@ export function textFrom(html: string): string {
 export const BUTTON_LINE = /^\[\[([^[\]|\r\n]{1,80})\|(https?:\/\/[^\s[\]|"'<>\\]+)\]\]$/;
 
 /** Wie `BUTTON_LINE`, aber mit beliebigem Ziel — für den Textteil und den Nachweis (dort steht statt der Adresse eine Maske). */
-const BUTTON_TEXT = /^\[\[([^[\]|\r\n]{1,80})\|(.+)\]\]$/;
+const BUTTON_TEXT = /^\[\[([^[\]|\r\n]+)\|(.+)\]\]$/;
 
 /** Textfassung: aus jeder Knopfzeile wird „Beschriftung: Adresse" — der Textteil trägt den Link vollständig. */
 export function textFromButtons(text: string): string {
@@ -382,28 +382,78 @@ export function textFromButtons(text: string): string {
  * (Aufrufer, deren Text Nutzereingaben enthält, übergeben keine Farbe).
  */
 export function htmlFromText(text: string, accent?: string): string {
-  const paragraph = (rows: string[]): string => `<p>${rows.map(escapeContent).join('<br>')}</p>`;
+  const esc = (row: string): string => glue(escapeContent(row));
+  const paragraph = (rows: string[]): string => `<p>${rows.map(esc).join('<br>')}</p>`;
+  if (accent === undefined) {
+    return text
+      .replace(/\r\n?/g, '\n')
+      .split(/\n{2,}/)
+      .map((block) => block.replace(/^\n+|\n+$/g, ''))
+      .filter((block) => block.trim() !== '')
+      .map((block) => paragraph(block.split('\n')))
+      .join('');
+  }
+  // Vertrauter Text (Vorlage): Knöpfe, Hängeeinzug nummerierter Zeilen, Kasten für „Beschriftung: Wert"-Zeilen.
   return text
     .replace(/\r\n?/g, '\n')
     .split(/\n{2,}/)
     .map((block) => block.replace(/^\n+|\n+$/g, ''))
     .filter((block) => block.trim() !== '')
     .map((block) => {
-      if (accent === undefined) return paragraph(block.split('\n'));
       const out: string[] = [];
       let rows: string[] = [];
+      const close = (): void => {
+        if (rows.length > 0) out.push(blockOf(rows, esc));
+        rows = [];
+      };
       for (const row of block.split('\n')) {
-        const hit = BUTTON_LINE.exec(row.trim());
-        if (!hit) {
-          rows.push(row);
+        const trimmed = row.trim();
+        const hit = BUTTON_LINE.exec(trimmed);
+        if (hit) {
+          close();
+          out.push(mailButton(hit[1]!.trim(), hit[2]!, accent));
           continue;
         }
-        if (rows.length > 0) out.push(paragraph(rows));
-        rows = [];
-        out.push(mailButton(hit[1]!.trim(), hit[2]!, accent));
+        // Eine Knopfzeile mit unbrauchbarem Ziel erscheint als Text, nie roh mit `[[ ]]`.
+        const loose = BUTTON_TEXT.exec(trimmed);
+        rows.push(loose ? `${loose[1]!.trim()}: ${loose[2]!.trim()}` : row);
       }
-      if (rows.length > 0) out.push(paragraph(rows));
+      close();
       return out.join('');
     })
     .join('');
+}
+
+const NUMBERED = /^\s*\d+\.\s/;
+/** Eingerückte `Label: Wert`-Zeilen (Zugangsdaten); die Adresse in `  https://…` hat nach dem Doppelpunkt kein Leerzeichen. */
+const CREDENTIAL = /^ {2,}[A-Za-zÄÖÜäöüß]+:\s+\S/;
+/** Hintergrund des Zugangsdaten-Kastens; steht nur in dieser Vorlage, nicht im Rahmen. */
+const BOX = '#f3f6f8';
+
+function blockOf(rows: string[], esc: (row: string) => string): string {
+  if (rows.every((r) => CREDENTIAL.test(r))) {
+    const lines = rows.map((r) => esc(r.trim().replace(/\s+/g, ' '))).join('<br>');
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:16px 0;">` +
+      `<tr><td bgcolor="${BOX}" style="background-color:${BOX};border-radius:8px;padding:16px;` +
+      `color:${MAIL_TOKENS.text};">${lines}</td></tr></table>`
+    );
+  }
+  let html = '';
+  let plain: string[] = [];
+  const flushPlain = (): void => {
+    if (plain.length > 0) html += `<p>${plain.map(esc).join('<br>')}</p>`;
+    plain = [];
+  };
+  // Nummerierte Zeilen: Hängeeinzug, damit der Umbruch unter dem Text und nicht unter der Zahl steht.
+  const items = rows.filter((r) => NUMBERED.test(r)).length;
+  if (items === 0) return `<p>${rows.map(esc).join('<br>')}</p>`;
+  for (const r of rows) {
+    if (NUMBERED.test(r)) {
+      flushPlain();
+      html += `<p style="margin:0 0 6px;padding-left:20px;text-indent:-20px;">${esc(r.trim())}</p>`;
+    } else plain.push(r);
+  }
+  flushPlain();
+  return html;
 }

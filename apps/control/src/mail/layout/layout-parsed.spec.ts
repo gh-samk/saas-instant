@@ -100,11 +100,11 @@ describe('Das gerahmte Dokument, wie ein Parser es liest', () => {
     // Ohne die Behebung ist `kopf` undefined: Die Farbe fiel mitsamt allem,
     // was nach der Schriftliste stand, aus dem Attribut heraus.
     expect(header).toBeDefined();
-    // 20 px und SERIFE — seit Etappe 7 dieselbe Anmutung wie in der
-    // Anwendung. Vorher stand hier die Grotesk des Fliesstexts, und zwei
-    // Geschäftsbriefe desselben Hauses sahen verschieden aus.
+    // 20 px, fett, in der serifenlosen Systemschrift des Fliesstexts: eine Schrift für
+    // alle Apps im Kopf.
     expect(header).toContain('font-size:20px');
-    expect(header).toContain('Georgia');
+    expect(header).toContain('sans-serif');
+    expect(header).not.toContain('Georgia');
     expect(header).toContain('line-height:1.3');
     expect(header).toContain('font-weight:700');
     expect(header).toContain(`color:${MAIL_TOKENS.primary}`);
@@ -131,7 +131,7 @@ describe('Das gerahmte Dokument, wie ein Parser es liest', () => {
 
     expect(foot).toBeDefined();
     expect(foot).toContain(`color:${MAIL_TOKENS.textMuted}`);
-    expect(foot).toContain('font-size:12.5px');
+    expect(foot).toContain('font-size:13px');
     // Die Fusszeile steht auf EIGENER Fläche, nicht nur hinter einer Linie.
     expect(foot).toContain('background-color:#fbfcfe');
   });

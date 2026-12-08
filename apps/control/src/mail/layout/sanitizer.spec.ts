@@ -355,6 +355,36 @@ describe('Knopfzeilen [[Beschriftung|Adresse]]', () => {
     expect(htmlFromText(BUTTON)).toBe('<p>[[Anfrage bestätigen|https://v.example/a?x=1&amp;y=2]]</p>');
   });
 
+  it('nimmt auch http-Adressen (Entwicklung) als Knopf', () => {
+    expect(htmlFromText('[[Los|http://localhost:3000/a]]', '#2d5366')).toContain('href="http://localhost:3000/a"');
+  });
+
+  it('gibt eine durchgefallene Knopfzeile nie roh aus, sondern als Text „Beschriftung: Adresse"', () => {
+    for (const line of ['[[Los|javascript:alert(1)]]', '[[Los|https://a.example/x y]]', `[[${'a'.repeat(81)}|https://a.example]]`]) {
+      const html = htmlFromText(`Hallo\n${line}`, '#2d5366');
+      expect(html).not.toContain('[[');
+      expect(html).not.toContain(']]');
+      expect(html).not.toContain('<a ');
+    }
+    expect(htmlFromText('[[Los|javascript:alert(1)]]', '#2d5366')).toBe('<p>Los: javascript:alert(1)</p>');
+  });
+
+  it('setzt „e. V." mit geschütztem Leerzeichen, nummerierte Zeilen mit Hängeeinzug', () => {
+    expect(htmlFromText('Verein e. V.', '#2d5366')).toBe('<p>Verein e.&nbsp;V.</p>');
+    const html = htmlFromText('Schritte:\n\n  1. Eins\n  2. Zwei', '#2d5366');
+    expect(html).toContain('padding-left:20px;text-indent:-20px;">1. Eins</p>');
+    expect(html).toContain('>2. Zwei</p>');
+  });
+
+  it('setzt eingerückte „Label: Wert"-Zeilen in einen Kasten, die eingerückte Adresse nicht', () => {
+    const box = htmlFromText('  Adresse:    https://x.example\n  Nutzername: demo', '#2d5366');
+    expect(box).toContain('background-color:#f3f6f8');
+    expect(box).toContain('border-radius:8px');
+    expect(box).toContain('padding:16px');
+    expect(box).toContain('Adresse: https://x.example<br>Nutzername: demo');
+    expect(htmlFromText('  https://x.example', '#2d5366')).toBe('<p>  https://x.example</p>');
+  });
+
   it.each([
     '[[Klick|javascript:alert(1)]]',
     '[[Klick|data:text/html,<script>]]',
@@ -362,6 +392,8 @@ describe('Knopfzeilen [[Beschriftung|Adresse]]', () => {
     '[[Klick|https://a.example/"onmouseover="x]]',
     'Text [[Klick|https://a.example]] mitten im Satz',
     '[[Klick|https://a.example|https://evil.example]]',
+    '[[Klick|https://a.example/mit leerzeichen]]',
+    `[[${'a'.repeat(81)}|https://a.example]]`,
   ])('macht aus %s keinen Knopf', (line) => {
     const html = htmlFromText(line, '#2d5366');
     expect(html).not.toContain('<table');

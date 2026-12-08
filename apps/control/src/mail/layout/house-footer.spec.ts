@@ -77,7 +77,7 @@ describe('Mit Eintrag im Manifest', () => {
     applyMailBrand(manifestWith(mail));
     const f = houseFooter();
     for (const row of houseDetails()) {
-      expect(f.html).toContain(row);
+      expect(f.html.replace(/&nbsp;/g, ' ')).toContain(row);
       expect(f.text).toContain(row);
     }
     for (const link of houseLinks()) {
