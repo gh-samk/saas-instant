@@ -230,8 +230,8 @@ export class IntakeManagementService {
     actor: { name: string; userId: string | null },
   ): Promise<IntakeLinkSend> {
     const company = await this.read(companyId);
-    // Die Marke der App, wenn die Organisation genau eine hat; bei mehreren Apps gilt der Rahmen des Hauses.
-    const slugs = [...new Set(company.subscriptions.map((s) => s.app.slug))];
+    // Die Marke der App, wenn die Organisation genau eine laufende (nicht beendete) hat; bei mehreren Apps gilt der Rahmen des Hauses.
+    const slugs = [...new Set(company.subscriptions.filter((s) => s.phase !== 'ended').map((s) => s.app.slug))];
     return this.send.send(
       companyId,
       company.name,
@@ -281,7 +281,7 @@ export class IntakeManagementService {
         contactEmail: true,
         contactPhone: true,
         // Der Rhythmus steht an den Abos (UI 2.0: einer für alle Abos der Organisation).
-        subscriptions: { select: { paymentInterval: true, app: { select: { slug: true } } } },
+        subscriptions: { select: { paymentInterval: true, phase: true, app: { select: { slug: true } } } },
         paymentMethod: true,
         iban: true,
         accountHolder: true,

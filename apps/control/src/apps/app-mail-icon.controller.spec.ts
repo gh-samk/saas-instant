@@ -1,5 +1,6 @@
 import type { Response } from 'express';
 import type { ManifestService } from '../manifest/manifest.service';
+import { AppNotFoundError } from '../subscriptions/subscription.errors';
 import { AppMailIconController } from './app-mail-icon.controller';
 
 const ICONS: Record<string, { mime: string; data: Buffer }> = {
@@ -26,9 +27,14 @@ describe('Öffentliches Mail-Icon', () => {
     expect(headers['X-Content-Type-Options']).toBe('nosniff');
   });
 
-  it('antwortet für SVG, WebP und unbekannte Apps mit „nicht gefunden"', () => {
+  it('antwortet für SVG und unbekannte Apps mit 404', () => {
     for (const slug of ['svg', 'gibt-es-nicht']) {
-      expect(() => controller.icon(slug, response().res)).toThrow();
+      expect(() => controller.icon(slug, response().res)).toThrow(AppNotFoundError);
+      try {
+        controller.icon(slug, response().res);
+      } catch (e) {
+        expect((e as AppNotFoundError).getStatus()).toBe(404);
+      }
     }
   });
 });
