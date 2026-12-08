@@ -1,6 +1,6 @@
 import type { AppSettingsManifest } from './sections/app';
 import type { AdminBillingManifest, AppBillingManifest } from './sections/billing';
-import type { MailManifest } from './sections/mail';
+import type { AppMailManifest, MailManifest } from './sections/mail';
 import type { ProductManifest } from './sections/product';
 import type { AdminProvisioningManifest, ProvisioningManifest } from './sections/provisioning';
 import type { UiManifest } from './sections/ui';
@@ -17,8 +17,8 @@ export interface AdminManifest {
 /** Ein App-Manifest (`apps/<slug>.yaml`). */
 export interface AppManifest {
   product: ProductManifest;
-  /** Absendername der App (Vorgabe: `product.name`). */
-  mail: { senderName: string };
+  /** Absendername und Markenwerte der App im Mailrahmen. */
+  mail: AppMailManifest;
   billing: AppBillingManifest;
   provisioning: ProvisioningManifest;
   app: AppSettingsManifest;

@@ -74,8 +74,9 @@ export const MAIL_COLOR_VALUES: readonly string[] = Object.values(MAIL_TOKENS);
  * angaben und Verweise im Manifest ein (`mail`/`product`). Die Verwaltung
  * ruft beim Start `setMailBrand` auf. Ohne Aufruf gilt die neutrale
  * Vorgabe — Wortmarke ohne Anbieterzeilen. Die Fusszeile setzt der Rahmen
- * weiterhin SELBST ein: `houseFooter()` hat keinen Parameter, über den ein
- * Aufrufer sie weglassen oder austauschen könnte.
+ * weiterhin SELBST ein: `houseFooter()` nimmt höchstens eine ganze App-Marke
+ * (`MailBrand`) entgegen, aber keinen Parameter, über den ein Aufrufer sie
+ * weglassen könnte.
  */
 export interface MailBrand {
   /** Wortmarke im Kopf jeder Mail (Produktname). */
@@ -86,6 +87,13 @@ export interface MailBrand {
   url: string | null;
   /** Verweise der Fusszeile, absolut und ohne Parameter. */
   links: readonly { text: string; url: string }[];
+  /**
+   * Akzentfarbe einer App (`#rrggbb`, gegen Weiss auf AA geprüft) für Wortmarke
+   * im Kopf. Fehlt sie, gilt `MAIL_TOKENS.primary`.
+   */
+  accent?: string;
+  /** Absolute https-Adresse des App-Icons (PNG) im Kopf; fehlt sie, steht dort nur die Wortmarke. */
+  iconUrl?: string;
 }
 
 /** Neutrale Vorgabe, solange nichts konfiguriert ist. */
@@ -105,6 +113,8 @@ export function setMailBrand(brand: MailBrand): void {
     details: [...brand.details],
     url: brand.url,
     links: brand.links.map((l) => ({ ...l })),
+    ...(brand.accent !== undefined ? { accent: brand.accent } : {}),
+    ...(brand.iconUrl !== undefined ? { iconUrl: brand.iconUrl } : {}),
   };
 }
 
@@ -130,13 +140,13 @@ export interface MailFooter {
 }
 
 /**
- * Die Anbieterkennung als Fusszeile — OHNE ARGUMENTE. Ein Parameter wäre der
- * Schalter, über den sich eines Tages ein Abmeldelink oder ein
- * Redaktionstext hineinreichen liesse.
+ * Die Anbieterkennung als Fusszeile. Der einzige Parameter ist die ganze
+ * Marke einer App (Vorgabe: die Marke des Hauses) — ein Aufrufer kann die
+ * Fusszeile nicht weglassen, und ein Abmeldelink oder Redaktionstext hat
+ * keinen Platz darin.
  */
-export function houseFooter(): MailFooter {
+export function houseFooter(brand: MailBrand = mailBrand()): MailFooter {
   const t = MAIL_TOKENS;
-  const brand = mailBrand();
   const references = brand.links.map(
     (l) =>
       `<a href="${escapeMailText(l.url)}" style="color:${t.textMuted};">` +
@@ -196,6 +206,8 @@ export interface MailDocumentParts {
    * (Einwilligung, Abmeldelink). Die Hausangaben stehen immer.
    */
   extraFooterHtml?: string;
+  /** Die Marke einer App (Kopf und Fusszeile); ohne sie gilt die Marke des Hauses. */
+  brand?: MailBrand;
 }
 
 /**
@@ -206,7 +218,8 @@ export interface MailDocumentParts {
  */
 export function mailDocument(parts: MailDocumentParts): string {
   const t = MAIL_TOKENS;
-  const house = houseFooter();
+  const brand = parts.brand ?? mailBrand();
+  const house = houseFooter(brand);
   const footerHtml =
     parts.extraFooterHtml !== undefined
       ? `${parts.extraFooterHtml}<div style="height:16px;line-height:16px;">&nbsp;</div>${house.html}`
@@ -248,11 +261,17 @@ export function mailDocument(parts: MailDocumentParts): string {
       `style="max-width:600px;background-color:${t.surface};` +
       `border:1px solid ${t.layout};border-radius:12px;` +
       'border-collapse:separate;table-layout:fixed;">',
-    // KOPF: die Wortmarke als Text, in Serife. Kein Bild — Bilder laden viele
-    // Postfächer erst auf Nachfrage.
+    // KOPF: die Wortmarke als Text, in Serife. Nur eine App-Marke trägt davor
+    // ihr Icon (leerer `alt`: der Name steht daneben); ohne ladbares Bild
+    // bleibt die Wortmarke.
     `<tr><td class="sl-inner" style="padding:28px 32px 20px;">`,
     `<p style="margin:0;font-family:${MAIL_SERIF};font-size:20px;` +
-      `line-height:1.3;font-weight:700;color:${t.primary};">${escapeMailText(mailBrand().name)}</p>`,
+      `line-height:1.3;font-weight:700;color:${brand.accent ?? t.primary};">` +
+      (brand.iconUrl !== undefined
+        ? `<img src="${escapeMailText(brand.iconUrl)}" alt="" width="32" height="32" ` +
+          'style="display:inline-block;vertical-align:middle;margin:0 10px 0 0;border:0;border-radius:8px;">'
+        : '') +
+      `${escapeMailText(brand.name)}</p>`,
     '</td></tr>',
     // RUMPF. `word-break` für Outlooks Word-Renderer, `overflow-wrap` für
     // alle anderen.
@@ -278,8 +297,8 @@ export function mailDocument(parts: MailDocumentParts): string {
 }
 
 /** Der Textteil: Rumpf, darunter (optional) der Zusatz, dann die Hausangaben. */
-export function mailText(bodyText: string, extraFooterText?: string): string {
-  const house = houseFooter();
+export function mailText(bodyText: string, extraFooterText?: string, brand?: MailBrand): string {
+  const house = houseFooter(brand);
   const fuss =
     extraFooterText !== undefined ? `${extraFooterText}\n\n${house.text}` : house.text;
   return fuss.trim() === '' ? bodyText.trimEnd() : `${bodyText.trimEnd()}\n\n${fuss}`;

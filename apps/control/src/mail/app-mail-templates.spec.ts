@@ -3,7 +3,7 @@ import * as nodemailer from 'nodemailer';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { ManifestService } from '../manifest/manifest.service';
 import { APP_MAIL, APP_MAIL_KINDS, checkAppMail, renderAppMail } from './app-mail-templates';
-import { setTestBrand } from './layout/test-brand';
+import { noAppBrand, setTestBrand } from './layout/test-brand';
 import { MailService } from './mail.service';
 
 beforeAll(() => setTestBrand());
@@ -18,7 +18,8 @@ const CONFIG: Record<string, string> = {
   SMTP_FROM: 'Verwaltung <noreply@example.com>',
 };
 const manifest = {
-  app: () => ({ product: { name: 'Alpha' }, mail: { senderName: 'Alpha Team' } }),
+  app: () => ({ product: { name: 'Alpha' }, mail: noAppBrand('Alpha Team') }),
+  icon: () => undefined,
 } as unknown as ManifestService;
 
 function mailWith(stored: { subject: string; text: string } | null): MailService {

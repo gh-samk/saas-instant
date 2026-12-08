@@ -90,3 +90,39 @@ describe('Der gemeinsame Mailrahmen', () => {
     expect(preheaderFrom('  kurz   und\nknapp ')).toBe('kurz und knapp');
   });
 });
+
+describe('Der Mailrahmen mit der Marke einer App', () => {
+  const APP = {
+    name: 'App <1>',
+    details: ['App-Anbieter & Co'],
+    url: null,
+    links: [{ text: 'Impressum', url: 'https://app.example/impressum/' }],
+    accent: '#2d5366',
+    iconUrl: 'https://v.example/icon.png?a=1&b="2"',
+  };
+
+  it('setzt Akzentfarbe, Icon, Namen und die Fusszeile der App statt der des Hauses', () => {
+    applyBrand();
+    const html = mailDocument({ ...PARTS, brand: APP });
+    expect(html).toContain('color:#2d5366;');
+    expect(html).toContain('<img src="https://v.example/icon.png?a=1&amp;b=&quot;2&quot;"');
+    expect(html).toContain('>App &lt;1&gt;</p>');
+    expect(html).toContain('App-Anbieter &amp; Co');
+    expect(html).toContain('href="https://app.example/impressum/"');
+    expect(html).not.toContain('Beispiel GmbH');
+    expect(mailText('Rumpf', undefined, APP)).toBe('Rumpf\n\nApp-Anbieter & Co\n\nhttps://app.example/impressum/');
+  });
+
+  it('lässt die Mail ohne App-Marke unverändert im Rahmen des Hauses', () => {
+    applyBrand();
+    const html = mailDocument(PARTS);
+    expect(html).not.toContain('<img');
+    expect(html).toContain('Beispiel GmbH');
+    expect(html).toContain('color:#0369a1;');
+  });
+
+  it('übernimmt die Marke beim Setzen samt Farbe und Icon', () => {
+    setMailBrand(APP);
+    expect(mailBrand()).toMatchObject({ accent: '#2d5366', iconUrl: APP.iconUrl });
+  });
+});

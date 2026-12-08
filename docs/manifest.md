@@ -12,7 +12,7 @@ Eine Verwaltung betreut **viele Apps** (z. B. SozioLog, Termind) und **alle Kund
 | Datei | Abschnitte |
 |---|---|
 | `admin.yaml` | `mail`, `billing` (nur `issuer`, `retentionYears`), `provisioning` (nur `ownApplications`), `ui` |
-| `apps/<slug>.yaml` | `product` (Pflicht), `mail` (nur `senderName`), `billing` (Preise der App), `provisioning`, `app` |
+| `apps/<slug>.yaml` | `product` (Pflicht), `mail` (`senderName` und Markenwerte der App), `billing` (Preise der App), `provisioning`, `app` |
 
 ## Wo es liegt und wann es gilt
 
@@ -49,7 +49,7 @@ Startwerte für den Ablauf dieser App. Alles optional.
 
 ## `mail`
 
-Absender und Rahmen aller Mails der Verwaltung (Anmeldecodes, Rechnungen, Rundmails, Instanz-Einladungen). Alle Felder unten stehen in `admin.yaml`. **Im App-Manifest** steht unter `mail` nur `senderName` (Absendername der App, Vorgabe `product.name`); er ersetzt den `senderName` der Verwaltung, soweit eine App gemeint ist. Die Mailtexte selbst sind in v1 deutsch und nicht über das Manifest änderbar.
+Absender und Rahmen aller Mails der Verwaltung (Anmeldecodes, Rechnungen, Rundmails, Instanz-Einladungen). Alle Felder unten stehen in `admin.yaml`. **Im App-Manifest** stehen unter `mail` `senderName` (Absendername der App, Vorgabe `product.name`; er ersetzt den `senderName` der Verwaltung, soweit eine App gemeint ist) und die Markenwerte aus dem Abschnitt „App-Rahmen“ unten. Die Mailtexte selbst sind in v1 deutsch und nicht über das Manifest änderbar.
 
 | Feld | Typ | Vorgabe | Bedeutung |
 |---|---|---|---|
@@ -62,6 +62,19 @@ Absender und Rahmen aller Mails der Verwaltung (Anmeldecodes, Rechnungen, Rundma
 | `websiteUrl` | `https`-Adresse | keine | Webseite des Betreibers im Mailrahmen. |
 | `legalLinks` | Liste aus `text` und `url` (`https`) | leer | Verweise der Mailfußzeile (z. B. Impressum, Datenschutz). Ohne Einträge gibt es keine Verweiszeile. |
 | `inquiryTo` | E-Mail-Adresse | keine | Ziel, an das Anfragen aus dem öffentlichen Anfrageweg gemeldet werden. Überschreibbar mit `CONTROL_INQUIRY_RECIPIENT`. Fehlen beide, wird die Anfrage trotzdem gespeichert, aber nicht gemeldet (Fehler im Log). |
+
+### App-Rahmen der Kundenmails (`apps/<slug>.yaml`, Abschnitt `mail`)
+
+Jede Mail, die im Namen einer App an Interessierte und Kundinnen und Kunden geht (Bestätigung, Demo-Zugang, Absage, Aufnahmelink, Einrichtungslink, Testphase, Pause), hat überall denselben Aufbau, erscheint aber in der Gestaltung der App. Alle Felder sind optional. Setzt eine App **keinen** dieser Werte (und hat kein PNG-Icon), bleibt es beim Rahmen der Verwaltung. Mails ohne App (Anmeldecodes, Rechnungen, Zahlungserinnerungen, Newsletter-Bestätigung, Rundmails) tragen immer den Rahmen der Verwaltung, denn sie gehören keiner App.
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `accentColor` | `#rrggbb` | Farbe der Wortmarke im Mailkopf. Muss gegen Weiß mindestens 4,5:1 erreichen (WCAG AA); sonst ist das Manifest ungültig und die Verwaltung startet nicht, mit der Meldung samt gemessenem Wert. Ein stiller Rückfall würde einen Tippfehler unbemerkt lassen. |
+| `websiteUrl` | `https`-Adresse | Erster Verweis der Fußzeile (Anzeige: der Host). |
+| `legalLinks` | Liste aus `text` und `url` (`https`) | Impressum, Datenschutz, ggf. AGB. Ersetzen die Verweise der Verwaltung, wenn gesetzt. |
+| `footer`, `imprint` | Text, Zeilenumbrüche erlaubt | Eigene Fußzeilen- und Anbieterzeilen (Impressum). Ersetzen die der Verwaltung, wenn eines von beiden gesetzt ist. |
+
+Das **Icon** ist `product.icon`. Es erscheint im Mailkopf nur, wenn es ein **PNG** ist (SVG zeigen viele Mailprogramme nicht, WebP nicht überall) und die Verwaltung unter einer `https`-Adresse erreichbar ist (`CONTROL_MAIL_BASE_URL` bzw. `CONTROL_APP_URL`). Die Mail verweist auf `GET /api/apps/<slug>/mail-icon.png`; die Route ist öffentlich, liefert nur dieses Markenbild und kennt keine Empfängerkennung. Der Abruf steht im Zugriffslog der Verwaltung. Alle Werte werden beim Einsetzen in die Mail escaped.
 
 Die Umgebung hat bei Absendern Vorrang: `SMTP_FROM`, `MAIL_SENDER_INVOICE`, `MAIL_SENDER_BROADCAST`, `MAIL_RETURN_PATH`. **Achtung:** Das mitgelieferte `docker-compose.yml` gibt `SMTP_FROM` immer an den Container weiter, bei fehlendem Wert in der `.env` als leeren Text, und ein leerer Wert gilt als gesetzt. Dann greifen `senderName` und `senderAddress` nicht. Tragen Sie `SMTP_FROM` deshalb in der `.env` ein.
 
