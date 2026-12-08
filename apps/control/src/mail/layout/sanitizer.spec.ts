@@ -4,7 +4,10 @@ import {
   htmlFromText,
   sanitize,
   textFrom,
-  textFromButtons,
+  htmlFromLines,
+  linesFromFixedText,
+  plainFromLines,
+  type MailLine,
 } from './sanitizer';
 
 /**
@@ -338,73 +341,50 @@ describe('htmlAusText — für alle Mails, deren Wortlaut im Quelltext steht', (
   });
 });
 
-describe('Knopfzeilen [[Beschriftung|Adresse]]', () => {
-  const BUTTON = '[[Anfrage bestätigen|https://v.example/a?x=1&y=2]]';
+describe('Struktur aus eingeordneten Zeilen (MailLine)', () => {
+  const button = (label: string, url: string): MailLine => ({ kind: 'button', text: `${label}: ${url}`, label, url });
+  const text = (t: string): MailLine => ({ kind: 'text', text: t });
 
-  it('macht aus einer ganzen Zeile einen Knopf in der Akzentfarbe und lässt den Text drumherum Absatz', () => {
-    const html = htmlFromText(`Hallo,\nbitte:\n${BUTTON}\nDanke`, '#2d5366');
+  it('macht aus einer Knopfzeile einen Knopf in der Akzentfarbe, Text drumherum bleibt Absatz', () => {
+    const lines = [text('Hallo,'), text('bitte:'), button('Anfrage bestätigen', 'https://v.example/a?x=1&y=2'), text('Danke')];
+    const html = htmlFromLines(lines, '#2d5366');
     expect(html).toContain('<p>Hallo,<br>bitte:</p>');
     expect(html).toContain('bgcolor="#2d5366"');
     expect(html).toContain('href="https://v.example/a?x=1&amp;y=2"');
     expect(html).toContain('>Anfrage bestätigen</a>');
     expect(html).toContain('<p>Danke</p>');
-    expect(html).not.toContain('[[');
+    expect(plainFromLines(lines)).toContain('Anfrage bestätigen: https://v.example/a?x=1&y=2');
   });
 
-  it('macht ohne Farbe keinen Knopf (Texte mit Nutzereingaben)', () => {
-    expect(htmlFromText(BUTTON)).toBe('<p>[[Anfrage bestätigen|https://v.example/a?x=1&amp;y=2]]</p>');
+  it('setzt „e. V." mit geschütztem Leerzeichen', () => {
+    expect(htmlFromLines([text('Verein e. V.')], '#2d5366')).toBe('<p>Verein&nbsp;e.&nbsp;V.</p>');
+    expect(htmlFromText('Verein e. V.')).toBe('<p>Verein&nbsp;e.&nbsp;V.</p>');
   });
 
-  it('nimmt auch http-Adressen (Entwicklung) als Knopf', () => {
-    expect(htmlFromText('[[Los|http://localhost:3000/a]]', '#2d5366')).toContain('href="http://localhost:3000/a"');
-  });
-
-  it('gibt eine durchgefallene Knopfzeile nie roh aus, sondern als Text „Beschriftung: Adresse"', () => {
-    for (const line of ['[[Los|javascript:alert(1)]]', '[[Los|https://a.example/x y]]', `[[${'a'.repeat(81)}|https://a.example]]`]) {
-      const html = htmlFromText(`Hallo\n${line}`, '#2d5366');
-      expect(html).not.toContain('[[');
-      expect(html).not.toContain(']]');
-      expect(html).not.toContain('<a ');
-    }
-    expect(htmlFromText('[[Los|javascript:alert(1)]]', '#2d5366')).toBe('<p>Los: javascript:alert(1)</p>');
-  });
-
-  it('setzt „e. V." mit geschütztem Leerzeichen, nummerierte Zeilen mit Hängeeinzug', () => {
-    expect(htmlFromText('Verein e. V.', '#2d5366')).toBe('<p>Verein&nbsp;e.&nbsp;V.</p>');
-    const html = htmlFromText('Schritte:\n\n  1. Eins\n  2. Zwei', '#2d5366');
-    expect(html).toContain('padding-left:20px;text-indent:-20px;">1. Eins</p>');
-    expect(html).toContain('>2. Zwei</p>');
-  });
-
-  it('setzt eingerückte „Label: Wert"-Zeilen in einen Kasten, die eingerückte Adresse nicht', () => {
-    const box = htmlFromText('  Adresse:    https://x.example\n  Nutzername: demo', '#2d5366');
+  it('nummerierte Zeilen bekommen Hängeeinzug, Zugangsdaten einen Kasten', () => {
+    const numbered = htmlFromLines([{ kind: 'numbered', text: '  1. Eins' }, { kind: 'numbered', text: '  2. Zwei' }]);
+    expect(numbered).toContain('padding-left:20px;text-indent:-20px;">1. Eins</p>');
+    expect(numbered).toContain('>2. Zwei</p>');
+    const box = htmlFromLines([
+      { kind: 'credential', text: '  Adresse:    https://x.example' },
+      { kind: 'credential', text: '  Nutzername: demo' },
+    ]);
     expect(box).toContain('background-color:#f3f6f8');
     expect(box).toContain('border-radius:8px');
     expect(box).toContain('padding:16px');
     expect(box).toContain('Adresse: https://x.example<br>Nutzername: demo');
-    expect(htmlFromText('  https://x.example', '#2d5366')).toBe('<p>  https://x.example</p>');
   });
 
-  it.each([
-    '[[Klick|javascript:alert(1)]]',
-    '[[Klick|data:text/html,<script>]]',
-    '[[Klick|//evil.example]]',
-    '[[Klick|https://a.example/"onmouseover="x]]',
-    'Text [[Klick|https://a.example]] mitten im Satz',
-    '[[Klick|https://a.example|https://evil.example]]',
-    '[[Klick|https://a.example/mit leerzeichen]]',
-    `[[${'a'.repeat(81)}|https://a.example]]`,
-  ])('macht aus %s keinen Knopf', (line) => {
-    const html = htmlFromText(line, '#2d5366');
-    expect(html).not.toContain('<table');
+  it('htmlFromText erkennt keine Struktur: [[…]], „1." und „Label:" bleiben Text', () => {
+    const html = htmlFromText('[[Los|https://a.example]]\n  1. Eins\n  Passwort: x');
     expect(html).not.toContain('<a ');
+    expect(html).not.toContain('text-indent');
+    expect(html).not.toContain('#f3f6f8');
   });
 
-  it('schreibt im Textteil „Beschriftung: Adresse"', () => {
-    expect(textFromButtons(`Hallo\n\n${BUTTON}\n\nEnde`)).toBe(
-      'Hallo\n\nAnfrage bestätigen: https://v.example/a?x=1&y=2\n\nEnde',
-    );
-    expect(textFromButtons('[[Zur Demo|[nicht gespeichert]]]')).toBe('Zur Demo: [nicht gespeichert]');
-    expect(textFromButtons('kein Knopf')).toBe('kein Knopf');
+  it('linesFromFixedText macht nur ganze, gültige Knopfzeilen zu Knöpfen', () => {
+    const lines = linesFromFixedText('Hallo\n[[Los|https://a.example/x]]\n[[Los|javascript:alert(1)]]\nText [[Los|https://a.example]] hier\n[[Los|https://a.example/mit leerzeichen]]');
+    expect(lines.map((l) => l.kind)).toEqual(['text', 'button', 'text', 'text', 'text']);
+    expect(htmlFromLines(lines, '#2d5366').match(/<a /g)).toHaveLength(1);
   });
 });

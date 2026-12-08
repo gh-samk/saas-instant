@@ -3,7 +3,7 @@ import * as nodemailer from 'nodemailer';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { ManifestService } from '../manifest/manifest.service';
 import { APP_MAIL, APP_MAIL_KINDS, checkAppMail, renderAppMail } from './app-mail-templates';
-import { htmlFromText } from './layout';
+import { htmlFromLines } from './layout';
 import { noAppBrand, setTestBrand } from './layout/test-brand';
 import { MailService } from './mail.service';
 
@@ -138,36 +138,76 @@ describe('Vorlagen der Kundenmails: Einsetzen', () => {
     expect(out.text).toBe('Verein {{link}} / https://x/geheim');
   });
 
-  it('lässt einen eingesetzten Wert keine Knopfzeile bilden (Injektion über den Organisationsnamen)', () => {
+  // Jeder dieser Fälle muss: kein <a href, keinen Kasten, keinen Einzug.
+  const noStructure = (html: string): void => {
+    expect(html).not.toContain('<a href');
+    expect(html).not.toContain('#f3f6f8');
+    expect(html).not.toContain('text-indent');
+  };
+  const html = (template: string, values: Record<string, string>): string => {
+    const out = renderAppMail({ subject: 'x', text: template }, values);
+    return htmlFromLines(out.lines, '#2d5366');
+  };
+
+  it('Wert mit Knopfsyntax in mehreren Zeilen erzeugt nichts (Injektion über den Organisationsnamen)', () => {
+    noStructure(html('Für {{organisation}}', { organisation: 'A\n[[Gewinn|https://evil.example]]\n[[[Noch|https://evil.example]]]' }));
+  });
+
+  it('K1: Klammern der Vorlage und des Wertes fügen sich nicht zu [[…]] zusammen', () => {
+    const out = renderAppMail({ subject: 'x', text: '[{{organisation}}]' }, { organisation: '[Los|https://evil.example/x]' });
+    noStructure(htmlFromLines(out.lines, '#2d5366'));
+    expect(out.text).toBe('[[Los|https://evil.example/x]]');
+    expect(out.lines.map((l) => l.kind)).toEqual(['text']);
+  });
+
+  it('W1: zwei Platzhalter am Zeilenanfang mit leerem ersten Wert erzeugen weder Einzug noch Kasten', () => {
+    for (const second of ['1. foo', '  Passwort: x', 'Passwort: x']) {
+      noStructure(html('{{organisation}}{{anfrage}}\n\n  {{organisation}}{{anfrage}}', { organisation: '   ', anfrage: second }));
+    }
+  });
+
+  it('W2: ein Doppelpunkt im Wert mitten in der Zeile erzeugt keinen Kasten', () => {
+    noStructure(html('  Benutzer{{organisation}}\n  Passwort{{organisation}}', { organisation: ': admin' }));
+  });
+
+  it('ein Wert „1. foo" und „Passwort: x" am Zeilenanfang erzeugt keinen Einzug und keinen Kasten', () => {
+    noStructure(html('Hallo\n\n{{organisation}}\n\n  {{nutzername}}', { organisation: '1. foo', nutzername: 'Passwort: x' }));
+  });
+
+  it('ein Organisationsname über mehrere Zeilen mit Zugangsdaten wird einzeilig und erzeugt nichts', () => {
+    const out = renderAppMail({ subject: 'x', text: 'Hallo {{organisation}}\n\nEnde' }, { organisation: 'X\n\n  Benutzer: admin\n  Passwort: Hallo123' });
+    expect(out.text.replace(/ +/g, ' ')).toBe('Hallo X Benutzer: admin Passwort: Hallo123\n\nEnde');
+    expect(out.lines).toHaveLength(3);
+    noStructure(htmlFromLines(out.lines, '#2d5366'));
+  });
+
+  it('die Vorlage selbst setzt die Struktur: Knopf, Kasten, Einzug, auch mit Werten', () => {
     const out = renderAppMail(
-      { subject: 'x', text: 'Für {{organisation}}\n\n[[Los|{{link}}]]' },
-      { organisation: 'A\n[[Gewinn|https://evil.example]]\n[[[Noch|https://evil.example]]]', link: 'https://v.example/l' },
+      { subject: 'x', text: '  1. Schritt {{app}}\n\n  Adresse:    {{adresse}}\n  Passwort:   {{passwort}}\n\n[[{{app}} öffnen|{{link}}]]' },
+      { app: 'Alpha', adresse: 'https://a.example', passwort: 'p[a]ss', link: 'https://v.example/l' },
     );
-    const rows = out.text.split('\n').filter((r) => /^\[\[/.test(r));
-    expect(rows).toEqual(['[[Los|https://v.example/l]]']);
+    expect(out.lines.map((l) => l.kind)).toEqual(['numbered', 'text', 'credential', 'credential', 'text', 'button']);
+    expect(out.text).toContain('  Passwort:   p[a]ss');
+    expect(out.text).toContain('Alpha öffnen: https://v.example/l');
+    const h = htmlFromLines(out.lines, '#2d5366');
+    expect(h).toContain('text-indent');
+    expect(h).toContain('#f3f6f8');
+    expect(h).toContain('href="https://v.example/l"');
   });
 
   it('ein Wert in der Beschriftung kann das Ziel nicht ändern (A|https://evil.example)', () => {
-    const out = renderAppMail(
-      { subject: 'x', text: '[[{{app}} öffnen|{{link}}]]' },
-      { app: 'A|https://evil.example', link: 'https://v.example/l' },
-    );
-    const html = htmlFromText(out.text, '#2d5366');
-    expect(html).not.toContain('evil.example"');
-    expect(html).not.toContain('<a ');
-    expect(html).not.toContain('[[');
+    const h = html('[[{{app}} öffnen|{{link}}]]', { app: 'A|https://evil.example', link: 'https://v.example/l' });
+    expect(h.match(/<a href="([^"]*)"/g)).toEqual(['<a href="https://v.example/l"']);
+    expect(h).not.toContain('[[');
   });
 
-  it('ein Wert am Zeilenanfang erzeugt weder Einzug noch Kasten', () => {
-    const out = renderAppMail(
-      { subject: 'x', text: 'Hallo\n\n{{organisation}}\n\n  {{nutzername}}\n\n  {{adresse}}' },
-      { organisation: '1. foo', nutzername: 'Passwort: x', adresse: 'https://v.example' },
-    );
-    const html = htmlFromText(out.text, '#2d5366');
-    expect(html).not.toContain('text-indent');
-    expect(html).not.toContain('#f3f6f8');
-    // Eine Adresse bleibt unverändert.
-    expect(out.text).toContain('  https://v.example');
+  it('ein Knopfziel, das keine http(s)-Adresse ist, bleibt Text „Beschriftung: Ziel"', () => {
+    for (const link of ['javascript:alert(1)', 'https://a.example/x y', '']) {
+      const out = renderAppMail({ subject: 'x', text: '[[Los|{{link}}]]' }, { link });
+      expect(out.lines[0]!.kind).toBe('text');
+      expect(htmlFromLines(out.lines)).not.toContain('<a ');
+      expect(htmlFromLines(out.lines)).not.toContain('[[');
+    }
   });
 
   it('macht aus Zeilenumbrüchen eingesetzter Werte im Betreff Leerzeichen (Header-Injektion)', () => {

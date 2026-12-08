@@ -1,4 +1,5 @@
 import type { AppMailKind } from '.prisma/control-client';
+import { BUTTON_URL, type MailLine } from './layout/sanitizer';
 
 /**
  * Die Kundenmails je App: eingebauter Standardtext, erlaubte Platzhalter und Pflicht-Platzhalter je Art.
@@ -160,12 +161,14 @@ const BUTTON_TARGET_PLACEHOLDERS = ['link', 'adresse'];
 /**
  * Kundenmails sind Transaktionsmails (R3): kein Abmelde-Knopf. Die eigentliche Sicherung ist das ZIEL (nur `{{link}}`
  * und `{{adresse}}`, also nie eine Abmeldeadresse); die Wortliste hier ist nur ein zweiter Riegel gegen irreführende
- * Beschriftungen und erkennt nicht jede Umschreibung.
+ * Beschriftungen. Umschreibungen („Abo beenden", „Opt-out") fängt sie mit Absicht nicht: Ein Wortfilter lässt sich
+ * immer umgehen, deshalb verlassen wir uns auf das Ziel.
  */
 const BUTTON_LABEL_FORBIDDEN = /abmeld|abbestell|austrag|unsubscribe/i;
 
-/** Ein Wert, der am Zeilenanfang wie eine nummerierte Zeile („1.") oder eine „Label:"-Zeile aussähe (eine Adresse `https://` nicht). */
-const VALUE_LOOKS_STRUCTURAL = /^(?:\d+\.|[A-Za-zÄÖÜäöüß]+:(?!\/))/;
+/** Einordnung nach dem VORLAGENTEXT: Zahl und Punkt bzw. Label und Doppelpunkt müssen in der Vorlage selbst stehen, nicht in einem Platzhalter. */
+const NUMBERED_TEMPLATE = /^\s*\d+\.\s/;
+const CREDENTIAL_TEMPLATE = /^ {2,}[A-Za-zÄÖÜäöüß]+:\s+\S/;
 
 const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 
@@ -241,29 +244,42 @@ export function checkAppMail(kind: AppMailKind, subject: string, text: string): 
 /**
  * Setzt die Werte ein, in einem Durchgang und ohne erneute Auswertung. Im Betreff werden Zeilenumbrüche der
  * eingesetzten Werte zu Leerzeichen (Header-Injektion über einen Organisationsnamen).
+ *
+ * Die Struktur des Textes (Knopf, Zugangsdaten-Kasten, Hängeeinzug) wird aus der VORLAGE bestimmt, Zeile für Zeile,
+ * bevor ein Wert eingesetzt wird; `lines` trägt diese Einordnung zum HTML. Werte sind einzeilig und ändern die
+ * Einordnung nie. Eine Knopfzeile, deren Ziel nach dem Einsetzen keine `http(s)`-Adresse ist, bleibt Text
+ * „Beschriftung: Ziel". Klammern in Werten bleiben unverändert: nichts parst den fertigen Text noch einmal, und Passwörter
+ * und Adressen dürfen Klammern enthalten.
  */
 export function renderAppMail(
   template: { subject: string; text: string },
   values: Record<string, string>,
-): { subject: string; text: string } {
-  const fill = (source: string, clean: (value: string, atLineStart: boolean) => string): string =>
-    source.replace(PLACEHOLDER, (whole, name: string, offset: number) => {
-      if (!Object.prototype.hasOwnProperty.call(values, name)) return whole;
-      const lineStart = source.lastIndexOf('\n', offset - 1) + 1;
-      return clean(values[name]!, source.slice(lineStart, offset).trim() === '');
+): { subject: string; text: string; lines: MailLine[] } {
+  const fill = (source: string, clean: (value: string) => string): string =>
+    source.replace(PLACEHOLDER, (whole, name: string) =>
+      Object.prototype.hasOwnProperty.call(values, name) ? clean(values[name]!) : whole,
+    );
+  const oneLine = (v: string): string => v.replace(TEXT_UNSAFE, '').replace(/[\r\n\t\u2028\u2029]+/g, ' ').trim();
+  const lines = template.text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((row): MailLine => {
+      const button = BUTTON_TEMPLATE.exec(row.trim());
+      if (button) {
+        const label = fill(button[1]!, oneLine).trim();
+        const url = fill(button[2]!, oneLine).trim();
+        const text = `${label}: ${url}`;
+        return label !== '' && BUTTON_URL.test(url) ? { kind: 'button', text, label, url } : { kind: 'text', text };
+      }
+      const kind = NUMBERED_TEMPLATE.test(row) ? 'numbered' : CREDENTIAL_TEMPLATE.test(row) ? 'credential' : 'text';
+      return { kind, text: fill(row, oneLine) };
     });
   return {
     subject: fill(template.subject, (v) => v.replace(/[\r\n\u2028\u2029]+/g, ' ').replace(SUBJECT_UNSAFE, '')).replace(
       /[\r\n\u2028\u2029]+/g,
       ' ',
     ),
-    // Struktur (Knopf, Zugangsdaten-Kasten, Hängeeinzug) darf nur die VORLAGE setzen, nie ein Wert:
-    // 1. Werte sind einzeilig, bringen also keine eigene Zeile mit. 2. `[[` → `[ [`. 3. Steht ein Wert am Zeilenanfang
-    // der Vorlage und sähe wie „1. …" oder „Label: …" aus, bekommt er ein unsichtbares Wortverbindungszeichen (U+2060)
-    // davor, das die Zeilenerkennung in `htmlFromText` nicht als Anfang gelten lässt.
-    text: fill(template.text, (v, atLineStart) => {
-      const one = v.replace(TEXT_UNSAFE, '').replace(/[\r\n\t\u2028\u2029]+/g, ' ').trim().replace(/\[(?=\[)/g, '[ ');
-      return atLineStart && VALUE_LOOKS_STRUCTURAL.test(one) ? `\u2060${one}` : one;
-    }),
+    text: lines.map((l) => l.text).join('\n'),
+    lines,
   };
 }
