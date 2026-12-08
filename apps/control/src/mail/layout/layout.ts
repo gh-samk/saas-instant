@@ -1,6 +1,6 @@
 import { HttpStatus } from '@nestjs/common';
 import { BusinessError } from '../../common/errors/business-error';
-import { mailDocument, mailBrand, mailText, preheaderFrom, type MailBrand } from '@saas-instant/shared';
+import { mailButton, mailDocument, mailBrand, mailText, preheaderFrom, type MailBrand } from '@saas-instant/shared';
 import { MAIL_FONT, MAIL_SERIF, MAIL_TOKENS } from './brand';
 import { escapeContent, textFrom } from './sanitizer';
 
@@ -255,13 +255,11 @@ export function marketingLayout(
     `<p style="margin:0 0 12px;color:${t.textMuted};">`,
     escapeContent(marketingIntroduction(footer.consentedAt)),
     '</p>',
-    `<p style="margin:0 0 16px;color:${t.textMuted};">`,
-    `${escapeContent(MARKETING_UNSUBSCRIBE)}<br>`,
+    `<p style="margin:0;color:${t.textMuted};">${escapeContent(MARKETING_UNSUBSCRIBE)}</p>`,
     // Der einzige Verweis, den eine Mail dieses Hauses enthält. Er zeigt auf
     // die eigene Domäne, nicht auf eine Umleitung — eine Umleitung wäre eine
     // Klickmessung, auch wenn sie niemand so nennt.
-    `<a href="${escapeContent(link)}" style="color:${t.primary};">Abmelden</a>`,
-    '</p>',
+    mailButton('Abmelden', link),
   ].join('');
 
   const text = [
@@ -383,15 +381,7 @@ export function marketingBody(parts: MarketingBodyParts): Body {
         `font-size:22px;line-height:1.3;font-weight:700;color:${t.text};">` +
         `${escapeContent(over)}</p>`,
     parts.html,
-    button
-      ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" ` +
-        `style="margin:20px 0 0;border-collapse:collapse;"><tr><td ` +
-        `bgcolor="${t.primary}" style="background-color:${t.primary};` +
-        `border-radius:8px;"><a href="${escapeContent(buttonTarget)}" ` +
-        `style="display:inline-block;padding:11px 20px;font-family:${MAIL_FONT};` +
-        `font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">` +
-        `${escapeContent(buttonText)}</a></td></tr></table>`
-      : '',
+    button ? mailButton(buttonText, buttonTarget) : '',
   ].join('');
 
   const text = [

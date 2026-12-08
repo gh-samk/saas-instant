@@ -1,3 +1,5 @@
+import { mailButton } from '@saas-instant/shared';
+
 /**
  * ===========================================================================
  * DER SÄUBERER — was aus dem Redaktionsfeld als HTML durchkommt
@@ -350,18 +352,58 @@ export function textFrom(html: string): string {
 }
 
 /**
+ * Knopfzeile in Mailtexten: eine ganze Zeile `[[Beschriftung|https://…]]`. Nur die Vorlage (oder fester Code)
+ * schreibt sie; eingesetzte Werte werden in `renderAppMail` davon befreit (`[[` → `[ [`), sodass kein Wert einen
+ * Knopf erzeugen kann. Die Adresse ist `http(s)`: kein `javascript:`, kein `data:`.
+ */
+export const BUTTON_LINE = /^\[\[([^[\]|\r\n]{1,80})\|(https?:\/\/[^\s[\]|"'<>\\]+)\]\]$/;
+
+/** Wie `BUTTON_LINE`, aber mit beliebigem Ziel — für den Textteil und den Nachweis (dort steht statt der Adresse eine Maske). */
+const BUTTON_TEXT = /^\[\[([^[\]|\r\n]{1,80})\|(.+)\]\]$/;
+
+/** Textfassung: aus jeder Knopfzeile wird „Beschriftung: Adresse" — der Textteil trägt den Link vollständig. */
+export function textFromButtons(text: string): string {
+  return text
+    .split('\n')
+    .map((row) => {
+      const hit = BUTTON_TEXT.exec(row.trim());
+      return hit ? `${hit[1]!.trim()}: ${hit[2]!.trim()}` : row;
+    })
+    .join('\n');
+}
+
+/**
  * Der umgekehrte Weg: aus REINEM TEXT ein erlaubtes HTML-Fragment.
  *
  * Gebraucht für alle Mails, deren Wortlaut im Quelltext steht (Anmeldecode,
  * Rechnung, Bestätigungsmail) und für Vorlagen aus der Zeit vor dem
  * Redaktionsfeld. Leerzeile trennt Absätze, einfacher Umbruch wird `<br>`.
+ * Mit `accent` werden Knopfzeilen zu Knöpfen in dieser Farbe; ohne bleiben sie Text
+ * (Aufrufer, deren Text Nutzereingaben enthält, übergeben keine Farbe).
  */
-export function htmlFromText(text: string): string {
+export function htmlFromText(text: string, accent?: string): string {
+  const paragraph = (rows: string[]): string => `<p>${rows.map(escapeContent).join('<br>')}</p>`;
   return text
     .replace(/\r\n?/g, '\n')
     .split(/\n{2,}/)
-    .map((paragraph) => paragraph.replace(/^\n+|\n+$/g, ''))
-    .filter((paragraph) => paragraph.trim() !== '')
-    .map((paragraph) => `<p>${escapeContent(paragraph).split('\n').join('<br>')}</p>`)
+    .map((block) => block.replace(/^\n+|\n+$/g, ''))
+    .filter((block) => block.trim() !== '')
+    .map((block) => {
+      if (accent === undefined) return paragraph(block.split('\n'));
+      const out: string[] = [];
+      let rows: string[] = [];
+      for (const row of block.split('\n')) {
+        const hit = BUTTON_LINE.exec(row.trim());
+        if (!hit) {
+          rows.push(row);
+          continue;
+        }
+        if (rows.length > 0) out.push(paragraph(rows));
+        rows = [];
+        out.push(mailButton(hit[1]!.trim(), hit[2]!, accent));
+      }
+      if (rows.length > 0) out.push(paragraph(rows));
+      return out.join('');
+    })
     .join('');
 }

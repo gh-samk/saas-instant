@@ -74,6 +74,16 @@ describe('Kundenmails im Rahmen der jeweiligen App', () => {
     expect(text).not.toContain('Beispiel GmbH');
   });
 
+  it('setzt den Knopf in die Akzentfarbe der App, mit Linie unter dem Kopf; ohne Akzent die Farbe des Hauses', async () => {
+    await send('alpha');
+    await send('plain');
+    const [alpha, plain] = mailbox;
+    expect(alpha!['html']).toMatch(/<td bgcolor="#2d5366" height="44"/);
+    expect(alpha!['html']).toContain('>Angaben ergänzen</a>');
+    expect(alpha!['html'].indexOf('border-bottom:1px solid')).toBeLessThan(alpha!['html'].indexOf('>Angaben ergänzen</a>'));
+    expect(plain!['html']).toMatch(/<td bgcolor="#0369a1" height="44"/);
+  });
+
   it('escaped Name und Anbieterzeilen aus dem Manifest; ein SVG-Icon kommt nicht in die Mail', async () => {
     await send('beta');
     const { html } = mailbox[0]!;

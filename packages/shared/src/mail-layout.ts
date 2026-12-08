@@ -133,6 +133,24 @@ export function escapeMailText(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * Der Handlungsknopf: eine Tabelle mit Link und Inline-Stilen (läuft auch in Outlook), mindestens 44 px hoch,
+ * weisser Text auf der Akzentfarbe. Label und Adresse werden escaped; der Aufrufer prüft, dass die Adresse
+ * mit `http(s)://` beginnt.
+ */
+export function mailButton(label: string, url: string, accent: string = MAIL_TOKENS.primary): string {
+  return (
+    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" ' +
+    'style="margin:20px 0;border-collapse:separate;"><tr>' +
+    `<td bgcolor="${accent}" height="44" style="background-color:${accent};border-radius:8px;` +
+    'padding:0;mso-padding-alt:12px 24px;">' +
+    `<a href="${escapeMailText(url)}" style="display:inline-block;padding:12px 24px;` +
+    `font-family:${MAIL_FONT};font-size:15px;line-height:20px;font-weight:600;` +
+    `color:#ffffff;text-decoration:none;">${escapeMailText(label)}</a>` +
+    '</td></tr></table>'
+  );
+}
+
 /** Ein Fusszeilenblock, fertig in beiden Fassungen. */
 export interface MailFooter {
   html: string;
@@ -261,10 +279,12 @@ export function mailDocument(parts: MailDocumentParts): string {
       `style="max-width:600px;background-color:${t.surface};` +
       `border:1px solid ${t.layout};border-radius:12px;` +
       'border-collapse:separate;table-layout:fixed;">',
-    // KOPF: die Wortmarke als Text, in Serife. Nur eine App-Marke trägt davor
-    // ihr Icon (leerer `alt`: der Name steht daneben); ohne ladbares Bild
-    // bleibt die Wortmarke.
-    `<tr><td class="sl-inner" style="padding:28px 32px 20px;">`,
+    // KOPF: ein eigener Kasten im Weissraum der Karte — Icon (nur eine App-Marke, leerer `alt`: der Name
+    // steht daneben) und Wortmarke in Serife, darunter eine Trennlinie, die wie der Kasten eingerückt ist.
+    `<tr><td class="sl-inner" style="padding:24px 32px 0;">`,
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" ` +
+      'style="border-collapse:collapse;">' +
+      `<tr><td style="padding:0 0 18px;border-bottom:1px solid ${t.layout};">`,
     `<p style="margin:0;font-family:${MAIL_SERIF};font-size:20px;` +
       `line-height:1.3;font-weight:700;color:${brand.accent ?? t.primary};">` +
       (brand.iconUrl !== undefined
@@ -272,10 +292,11 @@ export function mailDocument(parts: MailDocumentParts): string {
           'style="display:inline-block;vertical-align:middle;margin:0 10px 0 0;border:0;border-radius:8px;">'
         : '') +
       `${escapeMailText(brand.name)}</p>`,
+    '</td></tr></table>',
     '</td></tr>',
     // RUMPF. `word-break` für Outlooks Word-Renderer, `overflow-wrap` für
     // alle anderen.
-    `<tr><td class="sl-inner" style="padding:0 32px 28px;font-family:${MAIL_FONT};` +
+    `<tr><td class="sl-inner" style="padding:28px 32px;font-family:${MAIL_FONT};` +
       `font-size:15.5px;line-height:1.6;color:${t.text};` +
       'word-break:break-word;overflow-wrap:anywhere;">',
     parts.bodyHtml,

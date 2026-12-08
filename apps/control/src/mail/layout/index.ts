@@ -33,4 +33,5 @@ export {
   htmlFromText,
   sanitize,
   textFrom,
+  textFromButtons,
 } from './sanitizer';

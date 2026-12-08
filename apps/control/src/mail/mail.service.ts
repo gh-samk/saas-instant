@@ -3,12 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import { CODE_MAX_FAILED_ATTEMPTS } from '../auth/email-login-code.service';
 import { BusinessError } from '../common/errors/business-error';
-import { mailBrand, type MailBrand } from '@saas-instant/shared';
+import { MAIL_TOKENS, mailBrand, type MailBrand } from '@saas-instant/shared';
 import type { ManifestService } from '../manifest/manifest.service';
 import { addressFrom, senderAddresses } from './sender';
 import { appMailBrand, displayName } from './mail-brand';
 import { baseUrl } from '../common/base-url';
-import { htmlFromText, transactionalLayout } from './layout';
+import { htmlFromText, textFromButtons, transactionalLayout } from './layout';
 import { buildTransport, transportEnvironment } from './transport';
 import { APP_MAIL, renderAppMail, SECRET_PLACEHOLDERS } from './app-mail-templates';
 import type { AppMailKind } from '.prisma/control-client';
@@ -421,7 +421,7 @@ export class MailService {
     const all = { app: this.appBrand(appSlug).name, ...values };
     // Der Nachweis (`MailDelivery.contentSnapshot`) bekommt den gerenderten Text mit maskierten Links und Passwörtern.
     const masked = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, SECRET_PLACEHOLDERS.includes(k) ? SNAPSHOT_MASK : v]));
-    return { ...renderAppMail(template, all), snapshot: renderAppMail(template, masked).text };
+    return { ...renderAppMail(template, all), snapshot: textFromButtons(renderAppMail(template, masked).text) };
   }
 
   /** Produktname (`{appName}` in den Texten) und Absendername der App; ohne bekannte App die Marke der Verwaltung. */
@@ -575,13 +575,18 @@ export class MailService {
       `Passphrase oder dem Wiederherstellungsschlüssel entsperrt, sind ` +
       `Organisationen, Rechnungen, Postausgang und Zeitplan nicht erreichbar, ` +
       `und neue Anfragen über die Webseite werden nicht angenommen.\n\n` +
-      `Zum Entsperren anmelden:\n\n    ${link}\n\n` +
+      `Zum Entsperren anmelden:\n\n[[Verwaltung entsperren|${link}]]\n\n` +
       `Kam der Neustart unerwartet, sieh im Betrieb nach, was ihn ausgelöst hat.\n`;
     await this.send(
       email,
       `${displayName(mailBrand().name)} – gesperrt, bitte entsperren`,
       text,
       'Sperrhinweis',
+      undefined,
+      'admin',
+      undefined,
+      undefined,
+      true,
     );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Sperrhinweis an ${email}`);
@@ -717,6 +722,7 @@ export class MailService {
       'admin',
       undefined,
       appSlug,
+      true,
     );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Anfrage-Bestätigung an ${email}`);
@@ -740,6 +746,7 @@ export class MailService {
       'admin',
       undefined,
       appSlug,
+      true,
     );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Absage Buchung an ${email}`);
@@ -781,6 +788,7 @@ export class MailService {
       'admin',
       PREHEADER_INTAKE,
       appSlug,
+      true,
     );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Aufnahmelink an ${email}`);
@@ -820,6 +828,7 @@ export class MailService {
       'admin',
       PREHEADER_SETUP,
       appSlug,
+      true,
     );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Einrichtungslink an ${email}`);
@@ -853,7 +862,7 @@ export class MailService {
 
   /** Verschickt die Mitteilung „Testphase verlängert" (Wortlaut aus `trialExtendedContent`). */
   async sendTrialExtended(email: string, content: { subject: string; text: string }, appSlug?: string): Promise<void> {
-    await this.send(email, content.subject, content.text, 'Testphase-Verlängerung', undefined, 'admin', undefined, appSlug);
+    await this.send(email, content.subject, content.text, 'Testphase-Verlängerung', undefined, 'admin', undefined, appSlug, true);
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Testphase-Verlängerung an ${email}`);
     }
@@ -861,7 +870,7 @@ export class MailService {
 
   /** Verschickt die Pause-Mitteilung (Wortlaut aus `pausedContent`). */
   async sendPausedNotice(email: string, content: { subject: string; text: string }, appSlug?: string): Promise<void> {
-    await this.send(email, content.subject, content.text, 'Pause-Mitteilung', undefined, 'admin', PREHEADER_PAUSED, appSlug);
+    await this.send(email, content.subject, content.text, 'Pause-Mitteilung', undefined, 'admin', PREHEADER_PAUSED, appSlug, true);
   }
 
   /** Verschickt die Erinnerung (Wortlaut aus `trialReminderContent`). */
@@ -875,6 +884,7 @@ export class MailService {
       'admin',
       PREHEADER_TRIAL_REMINDER,
       appSlug,
+      true,
     );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Testphase-Erinnerung an ${email}`);
@@ -919,6 +929,7 @@ export class MailService {
       // Zufall der Satzlänge und keine Zusicherung.
       PREHEADER_DEMO,
       appSlug,
+      true,
     );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Demo-Zugang an ${email}`);
@@ -1012,12 +1023,12 @@ export class MailService {
       `Hallo,\n\n` +
       `für diese Adresse wurde der ${mailBrand().name}-Newsletter angefordert. Damit ` +
       `wir dir schreiben dürfen, brauchen wir eine Bestätigung von dir:\n\n` +
-      `    ${confirmationLink}\n\n` +
+      `[[Newsletter bestätigen|${confirmationLink}]]\n\n` +
       `Der Link ist ${validHours} Stunden gültig. Wird er nicht benutzt, ` +
       `löschen wir die Eintragung wieder — vollständig und ohne Rückfrage.\n\n` +
       `Warst du das nicht, musst du nichts tun. Ohne deinen Klick geht von ` +
       `uns keine einzige Mail an diese Adresse.\n`;
-    await this.send(email, CONSENT_SUBJECT, text, 'Einwilligung');
+    await this.send(email, CONSENT_SUBJECT, text, 'Einwilligung', undefined, 'admin', undefined, undefined, true);
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Bestätigungslink an ${email}`);
     }
@@ -1038,6 +1049,11 @@ export class MailService {
     senderKind: SenderKind = 'admin',
     preheader?: string,
     appSlug?: string,
+    /**
+     * Nur für Texte, in denen ausschließlich Vorlage und Systemwerte stehen: Zeilen `[[Beschriftung|Adresse]]` werden
+     * Knöpfe. Texte mit Nutzereingaben (Anfrageformular, Rechnungsempfänger …) bleiben ohne, dort ist `[[…]]` bloßer Text.
+     */
+    buttons = false,
   ): Promise<void> {
     const { transporter, sender: defaultSender } = this.transport(senderKind);
     // Mit App trägt die Mail deren Absendernamen; die Adresse bleibt die der Verwaltung (DMARC-Ausrichtung).
@@ -1048,12 +1064,13 @@ export class MailService {
     // fuer die Anzeige, der Textteil fuer alles, was kein HTML zeigt oder
     // zeigen will. `transaktionsRahmen` hat keinen Parameter fuer eine
     // Fusszeile — hier kann kein Abmeldelink hineingeraten (R3).
+    const brand = this.frameBrand(appSlug);
     const mail = transactionalLayout({
       subject,
-      html: htmlFromText(text),
-      text,
+      html: htmlFromText(text, buttons ? (brand?.accent ?? MAIL_TOKENS.primary) : undefined),
+      text: buttons ? textFromButtons(text) : text,
       preheader,
-      brand: this.frameBrand(appSlug),
+      brand,
     });
     try {
       await transporter.sendMail({

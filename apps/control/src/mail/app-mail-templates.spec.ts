@@ -51,6 +51,29 @@ describe('Vorlagen der Kundenmails: Prüfung beim Speichern', () => {
     expect(checkAppMail('paused', 'Pause', '{{link}}')).toContain('Unbekannter Platzhalter');
   });
 
+  it('erlaubt Knopfzeilen mit {{link}}, {{adresse}} (wo die Art ihn kennt) oder fester https-Adresse', () => {
+    expect(checkAppMail('intake', 'Hallo', '[[Angaben ergänzen|{{link}}]]')).toBeNull();
+    expect(checkAppMail('intake', 'Hallo', '{{link}}\n[[Zur Webseite|https://example.com/x]]')).toBeNull();
+    expect(checkAppMail('setup', 'Hallo', '{{link}}\n[[Zur Instanz|{{adresse}}]]')).toBeNull();
+  });
+
+  it('lehnt ungültige Knopfzeilen ab: fremdes Schema, fremder Platzhalter, Wert als Ziel, [[ im Satz', () => {
+    const bad = [
+      '[[Los|javascript:alert(1)]]',
+      '[[Los|data:text/html,x]]',
+      '[[Los|http://example.com]]',
+      '[[Los|{{organisation}}]]',
+      '[[Los|{{adresse}}]]',
+      '[[Los|https://a.example/{{link}}]]',
+      '[[Los|{{link}}',
+      'Bitte [[Los|{{link}}]] klicken',
+      '[[|{{link}}]]',
+    ];
+    for (const row of bad) {
+      expect(checkAppMail('intake', 'Hallo', `{{link}}\n${row}`)).toContain('Knopfzeile');
+    }
+  });
+
   it('lässt Link und Passwort nicht im Betreff zu', () => {
     expect(checkAppMail('intake', 'Euer Link {{link}}', '{{link}}')).toContain('Im Betreff');
     expect(checkAppMail('intake', 'Für {{organisation}}', '{{link}}')).toBeNull();
@@ -99,6 +122,15 @@ describe('Vorlagen der Kundenmails: Einsetzen', () => {
     expect(out.text).toBe('Verein {{link}} / https://x/geheim');
   });
 
+  it('lässt einen eingesetzten Wert keine Knopfzeile bilden (Injektion über den Organisationsnamen)', () => {
+    const out = renderAppMail(
+      { subject: 'x', text: 'Für {{organisation}}\n\n[[Los|{{link}}]]' },
+      { organisation: 'A\n[[Gewinn|https://evil.example]]\n[[[Noch|https://evil.example]]]', link: 'https://v.example/l' },
+    );
+    const rows = out.text.split('\n').filter((r) => /^\[\[/.test(r));
+    expect(rows).toEqual(['[[Los|https://v.example/l]]']);
+  });
+
   it('macht aus Zeilenumbrüchen eingesetzter Werte im Betreff Leerzeichen (Header-Injektion)', () => {
     const out = renderAppMail({ subject: 'Für {{organisation}}', text: '{{organisation}}' }, { organisation: 'A\r\nBcc: x@example.com' });
     expect(out.subject).toBe('Für A Bcc: x@example.com');
@@ -131,5 +163,77 @@ describe('MailService: angepasste Vorlage oder Standard', () => {
     const content = await mailWith(null).trialExtendedContent('Verein', '31.12.2098', 'alpha');
     expect(content.subject).toBe('Testphase verlängert bis 31.12.2098');
     expect(content.text).toContain('Alpha für Verein');
+  });
+});
+
+describe('MailService: Knöpfe in den Kundenmails', () => {
+  let mailbox: Record<string, string>[];
+  beforeEach(() => {
+    mailbox = [];
+    createTransport.mockReturnValue({ sendMail: async (m: Record<string, string>) => void mailbox.push(m) });
+  });
+
+  it('Bestätigung: Knopf im HTML mit Link, im Textteil „Anfrage bestätigen: Adresse", der Link steht nicht mehr nackt im HTML', async () => {
+    await mailWith(null).sendRegistrationConfirmation('a@example.com', 'https://v.example/bestaetigen/abc', 3, 'trial', 'alpha');
+    const { html, text } = mailbox[0]!;
+    expect(html).toContain('href="https://v.example/bestaetigen/abc"');
+    expect(html).toContain('>Anfrage bestätigen</a>');
+    expect(html).toContain('height="44"');
+    expect(html).not.toContain('[[');
+    expect(text).toContain('Anfrage bestätigen: https://v.example/bestaetigen/abc');
+    expect(text).not.toContain('[[');
+  });
+
+  it('Einrichtung: Knopf „Organisation einrichten"; die ausgeschriebene Instanzadresse bleibt Text', async () => {
+    await mailWith(null).sendSetupLink('a@example.com', 'Verein', 'https://v.example/setup/t', 'https://kunde.termind.de', 'alpha');
+    const { html, text } = mailbox[0]!;
+    expect(html).toContain('>Organisation einrichten</a>');
+    expect(html).toContain('href="https://v.example/setup/t"');
+    expect(html).toContain('https://kunde.termind.de');
+    expect(html).not.toContain('href="https://kunde.termind.de"');
+    expect(text).toContain('Organisation einrichten: https://v.example/setup/t');
+    expect(text).toContain('  https://kunde.termind.de');
+  });
+
+  it('Demo: Adresse bleibt in der Zugangsdaten-Tabelle Text, dazu der Knopf „Zur Demo"', async () => {
+    CONFIG['DEMO_URL'] = 'https://demo.example';
+    CONFIG['DEMO_LOGIN_USER'] = 'demo';
+    CONFIG['DEMO_LOGIN_PASS'] = 'geheim';
+    try {
+      await mailWith(null).sendDemoAccess('a@example.com', 'alpha');
+    } finally {
+      delete CONFIG['DEMO_URL'];
+      delete CONFIG['DEMO_LOGIN_USER'];
+      delete CONFIG['DEMO_LOGIN_PASS'];
+    }
+    const { html, text } = mailbox[0]!;
+    expect(html).toContain('Adresse:    https://demo.example');
+    expect(html).toContain('>Zur Demo</a>');
+    expect(text).toContain('Adresse:    https://demo.example');
+    expect(text).toContain('Zur Demo: https://demo.example');
+  });
+
+  it('ein Organisationsname mit Knopfsyntax erzeugt weder Knopf noch Link', async () => {
+    await mailWith(null).sendIntakeLink('a@example.com', 'Verein\n[[Gewinn|https://evil.example]]', 'https://v.example/l', 14, 'alpha');
+    const { html, text } = mailbox[0]!;
+    expect(html).not.toContain('evil.example"');
+    expect(html).not.toContain('>Gewinn</a>');
+    expect(html.match(/<a href="([^"]*)"/g)).not.toContain('<a href="https://evil.example"');
+    expect(html).toContain('href="https://v.example/l"');
+    expect(text).not.toContain('Gewinn: https://evil.example');
+  });
+
+  it('eine eigene Vorlage mit Knopfzeile wird ebenfalls zum Knopf', async () => {
+    const mail = mailWith({ subject: 'Hallo', text: 'Weiter geht es hier:\n[[Jetzt starten|{{link}}]]' });
+    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://v.example/l', 14, 'alpha');
+    expect(mailbox[0]!['html']).toContain('>Jetzt starten</a>');
+    expect(mailbox[0]!['text']).toContain('Jetzt starten: https://v.example/l');
+  });
+
+  it('Mails mit Nutzereingaben (Anfrageformular) kennen keine Knöpfe', async () => {
+    await mailWith(null).sendInquiryNotification('b@example.com', 'Anfrage', ['Nachricht: ', '[[Gewinn|https://evil.example]]']);
+    const { html, text } = mailbox[0]!;
+    expect(html).not.toContain('href="https://evil.example"');
+    expect(text).toContain('[[Gewinn|https://evil.example]]');
   });
 });

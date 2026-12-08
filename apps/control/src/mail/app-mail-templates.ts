@@ -3,7 +3,9 @@ import type { AppMailKind } from '.prisma/control-client';
 /**
  * Die Kundenmails je App: eingebauter Standardtext, erlaubte Platzhalter und Pflicht-Platzhalter je Art.
  *
- * Eine Vorlage ist reiner Text mit `{{platzhalter}}`. Eingesetzt wird in EINEM Durchgang: ein eingesetzter Wert
+ * Eine Vorlage ist reiner Text mit `{{platzhalter}}`. Eine Zeile `[[Beschriftung|{{link}}]]` wird in der HTML-Fassung
+ * zum Knopf in der Akzentfarbe der App, im Textteil zu „Beschriftung: Adresse"; als Ziel sind `{{link}}`, `{{adresse}}`
+ * (nur wo die Art ihn kennt) oder eine feste https-Adresse erlaubt. Ausgeschriebene Adressen bleiben Text. Eingesetzt wird in EINEM Durchgang: ein eingesetzter Wert
  * (etwa ein Organisationsname mit `{{link}}` darin) wird nicht noch einmal ausgewertet. Systemlinks und Zugangsdaten
  * (`link`, `adresse`, `passwort`) setzt das System ein; die Vorlage bestimmt nur, wo sie stehen.
  */
@@ -30,7 +32,7 @@ export const APP_MAIL: Record<AppMailKind, AppMailDefinition> = {
     text:
       'Hallo,\n\nfür diese Adresse wurde {{anfrage}} angefragt. Bitte bestätigt kurz, dass die Anfrage von euch ' +
       'kommt:\n\n' +
-      '{{link}}\n\n' +
+      '[[Anfrage bestätigen|{{link}}]]\n\n' +
       'Der Link ist {{tage}} Tage gültig und lässt sich einmal verwenden. Danach geht es mit ein paar ' +
       'Angaben zu eurer Organisation weiter.\n\n' +
       'Wart ihr das nicht, müsst ihr nichts tun: Ohne euren Klick wird nichts eingerichtet.\n',
@@ -45,7 +47,8 @@ export const APP_MAIL: Record<AppMailKind, AppMailDefinition> = {
       'Zugangsdaten für die Demo:\n\n' +
       '  Adresse:    {{adresse}}\n  Nutzername: {{nutzername}}\n  Passwort:   {{passwort}}\n\n' +
       'Die Demo ist eine echte Instanz mit erfundenen Daten. Probier alles aus – ' +
-      'alle Änderungen werden stündlich automatisch zurückgesetzt.\n',
+      'alle Änderungen werden stündlich automatisch zurückgesetzt.\n\n' +
+      '[[Zur Demo|{{adresse}}]]\n',
     placeholders: ['app', 'adresse', 'nutzername', 'passwort'],
     required: ['adresse', 'nutzername', 'passwort'],
   },
@@ -58,7 +61,7 @@ export const APP_MAIL: Record<AppMailKind, AppMailDefinition> = {
       'Rechnungen schicken können, brauchen wir noch ein paar Angaben.\n\n' +
       'Über diesen Link könnt ihr sie selbst eintragen — das dauert ein paar ' +
       'Minuten und ihr könnt zwischendurch abbrechen:\n\n' +
-      '{{link}}\n\n' +
+      '[[Angaben ergänzen|{{link}}]]\n\n' +
       'Der Link ist {{tage}} Tage gültig und lässt sich einmal ' +
       'ausfüllen. Wenn die Frist abläuft, schicken wir gern einen neuen.\n',
     placeholders: ['app', 'organisation', 'link', 'tage'],
@@ -73,7 +76,7 @@ export const APP_MAIL: Record<AppMailKind, AppMailDefinition> = {
       'Mit dem folgenden Link richtet ihr sie ein. Wer ihn öffnet, legt die ' +
       'ersten Personen an und bestimmt damit, wer die Instanz verwaltet — ' +
       'bitte gebt ihn deshalb nicht weiter:\n\n' +
-      '{{link}}\n\n' +
+      '[[Organisation einrichten|{{link}}]]\n\n' +
       'Die Einrichtung dauert etwa zehn Minuten und hat vier Schritte:\n\n' +
       '  1. Organisation — der Name, unter dem ihr in {{app}} erscheint.\n' +
       '  2. Hauptdomäne — Name, Ziel und Aufgaben eures ersten Kreises.\n' +
@@ -146,6 +149,10 @@ const SUBJECT_UNSAFE = new RegExp(`[\\u0000-\\u001F\\u007F-\\u009F${BIDI}]`, 'g'
 /** Im Text sind Zeilenumbruch und Tabulator erlaubt. */
 const TEXT_UNSAFE = new RegExp(`[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F${BIDI}]`, 'g');
 
+/** Eine ganze Zeile `[[Beschriftung|Ziel]]`; das Ziel wird in `checkAppMail` geprüft, nach dem Einsetzen in `BUTTON_LINE`. */
+const BUTTON_TEMPLATE = /^\[\[([^[\]|\r\n]{1,80})\|([^[\]|\r\n]+)\]\]$/;
+const BUTTON_TARGET_PLACEHOLDERS = ['link', 'adresse'];
+
 const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 
 function used(source: string): string[] {
@@ -155,6 +162,30 @@ function used(source: string): string[] {
 /** Erlaubt im Betreff: alle Platzhalter der Art außer Link und Passwort. */
 export function subjectPlaceholders(kind: AppMailKind): string[] {
   return APP_MAIL[kind].placeholders.filter((p) => !SECRET_PLACEHOLDERS.includes(p));
+}
+
+/** Jede Zeile, die mit `[[` beginnt oder `]]` endet, muss ein gültiger Knopf sein; `[[` mitten im Text ist nicht erlaubt. */
+function checkButtons(definition: AppMailDefinition, text: string): string | null {
+  for (const row of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = row.trim();
+    if (!line.includes('[[') && !line.includes(']]')) continue;
+    const hit = BUTTON_TEMPLATE.exec(line);
+    const target = hit?.[2]!.trim() ?? '';
+    const placeholder = /^\{\{([^{}]*)\}\}$/.exec(target)?.[1];
+    const ok =
+      hit !== null &&
+      (placeholder !== undefined
+        ? BUTTON_TARGET_PLACEHOLDERS.includes(placeholder) && definition.placeholders.includes(placeholder)
+        : /^https:\/\/[^\s"'<>\\{}]+$/.test(target));
+    if (!ok) {
+      return (
+        'Ungültige Knopfzeile. Erlaubt ist eine ganze Zeile [[Beschriftung|Ziel]]; das Ziel ist ' +
+        `${definition.placeholders.filter((p) => BUTTON_TARGET_PLACEHOLDERS.includes(p)).map((p) => `{{${p}}}`).join(', ')} ` +
+        'oder eine feste https-Adresse.'
+      );
+    }
+  }
+  return null;
 }
 
 /** Prüft eine angepasste Vorlage; liefert die Meldung für die Nutzerin oder `null`. */
@@ -167,6 +198,8 @@ export function checkAppMail(kind: AppMailKind, subject: string, text: string): 
   if (text.trim() === '') return 'Bitte einen Text angeben.';
   if (new RegExp(TEXT_UNSAFE.source).test(text)) return 'Der Text enthält unzulässige Steuer- oder Richtungszeichen.';
   if (text.length > TEXT_MAX) return `Der Text darf höchstens ${TEXT_MAX} Zeichen lang sein.`;
+  const buttonError = checkButtons(definition, text);
+  if (buttonError !== null) return buttonError;
   const inSubject = used(subject);
   const forbiddenInSubject = inSubject.filter((p) => SECRET_PLACEHOLDERS.includes(p) && definition.placeholders.includes(p));
   if (forbiddenInSubject.length > 0) {
@@ -204,6 +237,7 @@ export function renderAppMail(
       /[\r\n\u2028\u2029]+/g,
       ' ',
     ),
-    text: fill(template.text, (v) => v.replace(TEXT_UNSAFE, '')),
+    // `[[` → `[ [`: ein eingesetzter Wert darf keine Knopfzeile bilden, nur die Vorlage.
+    text: fill(template.text, (v) => v.replace(TEXT_UNSAFE, '').replace(/\[(?=\[)/g, '[ ')),
   };
 }

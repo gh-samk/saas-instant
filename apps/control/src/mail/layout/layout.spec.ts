@@ -248,6 +248,15 @@ describe('Der Rahmen lässt aus dem Rumpf nichts durchschlagen', () => {
     );
   });
 
+  it('zeigt den Abmeldelink als Knopf, nur in der werblichen Mail', () => {
+    const marketing = marketingLayout(body(), { unsubscribeLink: UNSUBSCRIBE_LINK });
+    const transactional = transactionalLayout(body());
+    expect(marketing.html).toContain(`href="${UNSUBSCRIBE_LINK}"`);
+    expect(marketing.html).toMatch(/<td bgcolor="#0369a1" height="44"[^>]*><a href="[^"]*unsubscribe\/abc"[^>]*>Abmelden<\/a>/);
+    expect(marketing.text).toContain(UNSUBSCRIBE_LINK);
+    expect(transactional.html).not.toContain('Abmelden');
+  });
+
   /**
    * =======================================================================
    * EINE UNBRECHBARE ADRESSE SPRENGT DIE KARTE NICHT MEHR [A.32]
@@ -282,10 +291,10 @@ describe('Der Rahmen lässt aus dem Rumpf nichts durchschlagen', () => {
     const withWrap = cells.filter((style) =>
       /word-break:break-word/.test(style) && /overflow-wrap:anywhere/.test(style),
     );
-    // Vier Zellen: die aeussere Huelle mit dem Aussenabstand, der Kopf mit
-    // der Wortmarke, der Rumpf und die Fusszeile. Umbrechen duerfen die
-    // beiden, die Text tragen.
-    expect(cells).toHaveLength(4);
+    // Sechs Zellen: die aeussere Huelle mit dem Aussenabstand, der Kopf
+    // (aeussere und innere Zelle mit der Wortmarke), der Rumpf, die Fusszeile
+    // und der Abmeldeknopf. Umbrechen duerfen die beiden, die Text tragen.
+    expect(cells).toHaveLength(6);
     expect(withWrap).toHaveLength(2);
   });
 
