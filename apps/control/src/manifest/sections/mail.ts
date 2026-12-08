@@ -1,3 +1,4 @@
+import { validateAccentColor } from '@saas-instant/shared';
 import {
   sectionAsObject,
   isObject,
@@ -112,5 +113,45 @@ export function checkMail(raw: unknown, error: ErrorList): MailManifest {
     websiteUrl: optionalPattern(o, 'websiteUrl', HTTPS_URL, 'muss eine https-Adresse sein', error),
     legalLinks: checkLinks(o['legalLinks'], error),
     inquiryTo: optionalPattern(o, 'inquiryTo', MAIL_ADDRESS, 'keine gültige E-Mail-Adresse', error),
+  };
+}
+
+/** Mail-Abschnitt eines App-Manifests: Absendername und die Markenwerte der App im Mailrahmen. */
+export interface AppMailManifest {
+  /** Absendername der App (Vorgabe: `product.name`). */
+  senderName: string;
+  /** Akzentfarbe `#rrggbb` (Wortmarke im Kopf); gegen Weiß mit AA (4,5:1) geprüft; null = Farbe des Hauses. */
+  accentColor: string | null;
+  /** Webseite der App (https); steht als Verweis in der Fußzeile. */
+  websiteUrl: string | null;
+  /** Rechtslinks der App (Impressum, Datenschutz, AGB); ersetzen die des Hauses, wenn gesetzt. */
+  legalLinks: { text: string; url: string }[];
+  /** Eigene Fußzeilen- und Impressumszeilen; ersetzen die des Hauses, wenn eine der beiden gesetzt ist. */
+  footer: string | null;
+  imprint: string | null;
+}
+
+export function checkAppMail(raw: unknown, senderPreset: string, error: ErrorList): AppMailManifest {
+  const o = sectionAsObject(raw, 'mail', error);
+  let accentColor = optionalTextField(o, 'accentColor', 'mail', error)?.trim() ?? null;
+  if (accentColor !== null) {
+    const check = validateAccentColor(accentColor);
+    if (check.valid) accentColor = accentColor.toLowerCase();
+    else {
+      error.push(
+        check.error === 'format'
+          ? 'mail.accentColor: muss eine Farbe der Form #rrggbb sein'
+          : `mail.accentColor: Kontrast zu Weiß nur ${check.contrastOnWhite?.toFixed(2)}:1, mindestens 4,5:1 (WCAG AA) nötig - dunklere Farbe wählen`,
+      );
+      accentColor = null;
+    }
+  }
+  return {
+    senderName: textField(o, 'senderName', 'mail', senderPreset, error, { notEmpty: true, ...SENDER_NAME }),
+    accentColor,
+    websiteUrl: optionalPattern(o, 'websiteUrl', HTTPS_URL, 'muss eine https-Adresse sein', error),
+    legalLinks: checkLinks(o['legalLinks'], error),
+    footer: optionalTextField(o, 'footer', 'mail', error),
+    imprint: optionalTextField(o, 'imprint', 'mail', error),
   };
 }

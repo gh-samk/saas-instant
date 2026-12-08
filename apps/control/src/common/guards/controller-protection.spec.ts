@@ -74,6 +74,10 @@ const WITHOUT_SESSION: Record<string, string> = {
     'Login, keine Rückfrage, sofort wirksam". An die Stelle der Sitzung tritt ' +
     'ein 256-Bit-Token je Empfänger, der nichts kann ausser die eigene ' +
     'Adresse bestätigen oder abmelden.',
+  AppMailIconController:
+    'Das App-Icon im Kopf der Kundenmails: Das Mailprogramm der Empfängerin ' +
+    'lädt es ohne Sitzung. Nur PNG aus dem Manifest, ohne Personenbezug und ' +
+    'ohne Geheimnis, mit eigenem Rate-Limit.',
   BackupController:
     'Meldeweg des externen Sicherungswerkzeugs — ein Skript auf dem Server, ' +
     'kein Mensch mit Sitzung. An ihre Stelle tritt der Schlüssel im Header ' +
@@ -236,6 +240,9 @@ const WITHOUT_SECOND_FACTOR_CONTROLLER: Record<string, string> = {
     'Kein Benutzer, kein Faktor. Der Aufrufer ist eine Empfängerin mit einem ' +
     'Link aus ihrem Postfach oder ihr Mailclient (RFC 8058). Einen zweiten ' +
     'Faktor zu verlangen hiesse, die Abmeldung unmöglich zu machen.',
+  AppMailIconController:
+    'Kein Benutzer, kein Faktor. Der Aufrufer ist das Mailprogramm der ' +
+    'Empfängerin; ausgeliefert wird ein öffentliches Markenbild.',
   BroadcastController:
     'Der REDAKTIONSBEREICH: Vorlagen schreiben, Vorschau ansehen, ' +
     'Empfängerauswahl abfragen und den Fortschritt eines Versands ablesen. ' +

@@ -1,7 +1,8 @@
 import type { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import type { ManifestService } from '../manifest/manifest.service';
-import { setTestBrand } from './layout/test-brand';
+import type { AppMailManifest } from '../manifest/sections/mail';
+import { noAppBrand, setTestBrand } from './layout/test-brand';
 import { MailService } from './mail.service';
 
 beforeAll(() => setTestBrand());
@@ -15,14 +16,14 @@ const CONFIG: Record<string, string> = {
   SMTP_TLS_ERZWINGEN: '0',
   SMTP_FROM: 'Verwaltung <noreply@example.com>',
 };
-const APPS: Record<string, { product: { name: string }; mail: { senderName: string } }> = {
-  alpha: { product: { name: 'Alpha' }, mail: { senderName: 'Alpha Team' } },
-  beta: { product: { name: 'Beta' }, mail: { senderName: 'Beta Büro' } },
+const APPS: Record<string, { product: { name: string }; mail: AppMailManifest }> = {
+  alpha: { product: { name: 'Alpha' }, mail: noAppBrand('Alpha Team') },
+  beta: { product: { name: 'Beta' }, mail: noAppBrand('Beta Büro') },
 };
 const service = () =>
   new MailService(
     { get: (name: string, fallback?: string) => CONFIG[name] ?? fallback } as unknown as ConfigService,
-    { app: (slug: string) => APPS[slug] } as unknown as ManifestService,
+    { app: (slug: string) => APPS[slug], icon: () => undefined } as unknown as ManifestService,
   );
 
 describe('Absender und Produktname je App', () => {
@@ -52,7 +53,7 @@ describe('Absender und Produktname je App', () => {
   });
 
   it('ein Absendername mit Sonderzeichen bleibt Anzeigename und ändert nie die Adresse', async () => {
-    APPS['evil'] = { product: { name: 'Evil' }, mail: { senderName: 'Foo <spy@evil.example>' } };
+    APPS['evil'] = { product: { name: 'Evil' }, mail: noAppBrand('Foo <spy@evil.example>') };
     await service().sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, 'evil');
     expect(mailbox[0]!['from']).toEqual({ name: 'Foo <spy@evil.example>', address: 'noreply@example.com' });
     delete APPS['evil'];
