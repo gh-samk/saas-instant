@@ -10,7 +10,7 @@ import { appMailBrand, displayName } from './mail-brand';
 import { baseUrl } from '../common/base-url';
 import { htmlFromText, textFromButtons, transactionalLayout } from './layout';
 import { buildTransport, transportEnvironment } from './transport';
-import { APP_MAIL, renderAppMail, SECRET_PLACEHOLDERS } from './app-mail-templates';
+import { APP_MAIL, checkAppMail, renderAppMail, SECRET_PLACEHOLDERS } from './app-mail-templates';
 import type { AppMailKind } from '.prisma/control-client';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -417,7 +417,11 @@ export class MailService {
             select: { subject: true, text: true },
           })
         : null;
-    const template = custom ?? APP_MAIL[kind];
+    // Eine gespeicherte Vorlage wird bei jedem Versand erneut geprüft (die Prüfregeln können sich seit dem Speichern
+    // verschärft haben, und die Datenbank ist keine Vertrauensgrenze); fällt sie durch, gilt der Standardtext.
+    const invalid = custom !== null && checkAppMail(kind, custom.subject, custom.text) !== null;
+    if (invalid) this.logger.warn(`Angepasste Vorlage „${kind}" (App ${appSlug}) ist ungültig, es gilt der Standardtext.`);
+    const template = custom !== null && !invalid ? custom : APP_MAIL[kind];
     const all = { app: this.appBrand(appSlug).name, ...values };
     // Der Nachweis (`MailDelivery.contentSnapshot`) bekommt den gerenderten Text mit maskierten Links und Passwörtern.
     const masked = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, SECRET_PLACEHOLDERS.includes(k) ? SNAPSHOT_MASK : v]));

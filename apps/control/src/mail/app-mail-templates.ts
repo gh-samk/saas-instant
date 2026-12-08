@@ -157,8 +157,15 @@ const TEXT_UNSAFE = new RegExp(`[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F${
  */
 const BUTTON_TEMPLATE = /^\[\[([^[\]|\r\n]{1,80})\|([^[\]|\r\n]+)\]\]$/;
 const BUTTON_TARGET_PLACEHOLDERS = ['link', 'adresse'];
-/** Kundenmails sind Transaktionsmails (R3): kein Abmelde-Knopf, auch nicht mit fester Adresse. */
-const BUTTON_LABEL_FORBIDDEN = /abmeld|unsubscribe/i;
+/**
+ * Kundenmails sind Transaktionsmails (R3): kein Abmelde-Knopf. Die eigentliche Sicherung ist das ZIEL (nur `{{link}}`
+ * und `{{adresse}}`, also nie eine Abmeldeadresse); die Wortliste hier ist nur ein zweiter Riegel gegen irreführende
+ * Beschriftungen und erkennt nicht jede Umschreibung.
+ */
+const BUTTON_LABEL_FORBIDDEN = /abmeld|abbestell|austrag|unsubscribe/i;
+
+/** Ein Wert, der am Zeilenanfang wie eine nummerierte Zeile („1.") oder eine „Label:"-Zeile aussähe (eine Adresse `https://` nicht). */
+const VALUE_LOOKS_STRUCTURAL = /^(?:\d+\.|[A-Za-zÄÖÜäöüß]+:(?!\/))/;
 
 const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 
@@ -239,16 +246,24 @@ export function renderAppMail(
   template: { subject: string; text: string },
   values: Record<string, string>,
 ): { subject: string; text: string } {
-  const fill = (source: string, clean: (value: string) => string): string =>
-    source.replace(PLACEHOLDER, (whole, name: string) =>
-      Object.prototype.hasOwnProperty.call(values, name) ? clean(values[name]!) : whole,
-    );
+  const fill = (source: string, clean: (value: string, atLineStart: boolean) => string): string =>
+    source.replace(PLACEHOLDER, (whole, name: string, offset: number) => {
+      if (!Object.prototype.hasOwnProperty.call(values, name)) return whole;
+      const lineStart = source.lastIndexOf('\n', offset - 1) + 1;
+      return clean(values[name]!, source.slice(lineStart, offset).trim() === '');
+    });
   return {
     subject: fill(template.subject, (v) => v.replace(/[\r\n\u2028\u2029]+/g, ' ').replace(SUBJECT_UNSAFE, '')).replace(
       /[\r\n\u2028\u2029]+/g,
       ' ',
     ),
-    // `[[` → `[ [`: ein eingesetzter Wert darf keine Knopfzeile bilden, nur die Vorlage.
-    text: fill(template.text, (v) => v.replace(TEXT_UNSAFE, '').replace(/\[(?=\[)/g, '[ ')),
+    // Struktur (Knopf, Zugangsdaten-Kasten, Hängeeinzug) darf nur die VORLAGE setzen, nie ein Wert:
+    // 1. Werte sind einzeilig, bringen also keine eigene Zeile mit. 2. `[[` → `[ [`. 3. Steht ein Wert am Zeilenanfang
+    // der Vorlage und sähe wie „1. …" oder „Label: …" aus, bekommt er ein unsichtbares Wortverbindungszeichen (U+2060)
+    // davor, das die Zeilenerkennung in `htmlFromText` nicht als Anfang gelten lässt.
+    text: fill(template.text, (v, atLineStart) => {
+      const one = v.replace(TEXT_UNSAFE, '').replace(/[\r\n\t\u2028\u2029]+/g, ' ').trim().replace(/\[(?=\[)/g, '[ ');
+      return atLineStart && VALUE_LOOKS_STRUCTURAL.test(one) ? `\u2060${one}` : one;
+    }),
   };
 }

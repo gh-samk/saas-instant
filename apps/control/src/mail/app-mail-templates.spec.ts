@@ -75,6 +75,8 @@ describe('Vorlagen der Kundenmails: Prüfung beim Speichern', () => {
       '[[Abmelden|{{link}}]]',
       '[[Newsletter abbestellen / Unsubscribe|{{link}}]]',
       '[[Jetzt abmelden|{{link}}]]',
+      '[[Newsletter abbestellen|{{link}}]]',
+      '[[Aus dem Verteiler austragen|{{link}}]]',
       // Platzhalter in der Beschriftung nur {{app}}.
       '[[Für {{organisation}}|{{link}}]]',
       `[[${'a'.repeat(81)}|{{link}}]]`,
@@ -122,7 +124,7 @@ describe('Vorlagen der Kundenmails: Steuer- und Richtungszeichen', () => {
       { organisation: 'Ver\u202Eein\u0000\u200F \u009Fx\ty\nz' },
     );
     expect(out.subject).toBe('Verein xy z');
-    expect(out.text).toBe('Verein x\ty\nz');
+    expect(out.text).toBe('Verein x y z');
   });
 });
 
@@ -156,11 +158,24 @@ describe('Vorlagen der Kundenmails: Einsetzen', () => {
     expect(html).not.toContain('[[');
   });
 
+  it('ein Wert am Zeilenanfang erzeugt weder Einzug noch Kasten', () => {
+    const out = renderAppMail(
+      { subject: 'x', text: 'Hallo\n\n{{organisation}}\n\n  {{nutzername}}\n\n  {{adresse}}' },
+      { organisation: '1. foo', nutzername: 'Passwort: x', adresse: 'https://v.example' },
+    );
+    const html = htmlFromText(out.text, '#2d5366');
+    expect(html).not.toContain('text-indent');
+    expect(html).not.toContain('#f3f6f8');
+    // Eine Adresse bleibt unverändert.
+    expect(out.text).toContain('  https://v.example');
+  });
+
   it('macht aus Zeilenumbrüchen eingesetzter Werte im Betreff Leerzeichen (Header-Injektion)', () => {
     const out = renderAppMail({ subject: 'Für {{organisation}}', text: '{{organisation}}' }, { organisation: 'A\r\nBcc: x@example.com' });
     expect(out.subject).toBe('Für A Bcc: x@example.com');
     expect(out.subject).not.toMatch(/[\r\n]/);
-    expect(out.text).toBe('A\nBcc: x@example.com');
+    // Im Text ebenfalls einzeilig: ein Wert bringt keine eigene Zeile (und damit keine Struktur) mit.
+    expect(out.text).toBe('A Bcc: x@example.com');
   });
 });
 
@@ -188,6 +203,47 @@ describe('MailService: angepasste Vorlage oder Standard', () => {
     const content = await mailWith(null).trialExtendedContent('Verein', '31.12.2098', 'alpha');
     expect(content.subject).toBe('Testphase verlängert bis 31.12.2098');
     expect(content.text).toContain('Alpha für Verein');
+  });
+});
+
+describe('MailService: gespeicherte Vorlagen werden beim Versand erneut geprüft', () => {
+  let mailbox: Record<string, string>[];
+  beforeEach(() => {
+    mailbox = [];
+    createTransport.mockReturnValue({ sendMail: async (m: Record<string, string>) => void mailbox.push(m) });
+  });
+
+  it('eine ungültige gespeicherte Vorlage fällt auf den Standardtext zurück, mit Warnung ohne Inhalt', async () => {
+    const mail = mailWith({ subject: 'Hallo', text: 'Weg hier:\n[[Abmelden|https://evil.example/abmelden]]\n{{link}}' });
+    const warn = jest.spyOn((mail as unknown as { logger: { warn: () => void } }).logger, 'warn').mockImplementation(() => undefined);
+    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://v.example/l', 14, 'alpha');
+    expect(mailbox[0]!['subject']).toBe(APP_MAIL.intake.subject);
+    expect(mailbox[0]!['html']).toContain('>Angaben ergänzen</a>');
+    expect(mailbox[0]!['html']).not.toContain('evil.example');
+    const own = warn.mock.calls.map(String).filter((m) => m.includes('Vorlage'));
+    expect(own).toHaveLength(1);
+    expect(own[0]).not.toContain('evil.example');
+  });
+});
+
+describe('MailService: Nutzerwerte lösen keine Struktur aus', () => {
+  let mailbox: Record<string, string>[];
+  beforeEach(() => {
+    mailbox = [];
+    createTransport.mockReturnValue({ sendMail: async (m: Record<string, string>) => void mailbox.push(m) });
+  });
+
+  it('ein Organisationsname mit Zugangsdaten-Zeilen erzeugt keinen Kasten', async () => {
+    await mailWith(null).sendIntakeLink('a@example.com', 'X\n\n  Benutzer: admin\n  Passwort: Hallo123', 'https://v.example/l', 14, 'alpha');
+    expect(mailbox[0]!['html']).not.toContain('#f3f6f8');
+    expect(mailbox[0]!['html']).not.toContain('text-indent');
+  });
+
+  it('ein Wert „1. foo" am Zeilenanfang einer eigenen Vorlage erzeugt keinen Einzug', async () => {
+    const mail = mailWith({ subject: 'Hallo', text: 'Start\n\n{{organisation}}\n\n[[Los|{{link}}]]' });
+    await mail.sendIntakeLink('a@example.com', '1. foo', 'https://v.example/l', 14, 'alpha');
+    expect(mailbox[0]!['html']).not.toContain('text-indent');
+    expect(mailbox[0]!['html']).toContain('foo');
   });
 });
 
