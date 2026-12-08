@@ -4,6 +4,7 @@ import {
   htmlFromText,
   sanitize,
   textFrom,
+  textFromButtons,
 } from './sanitizer';
 
 /**
@@ -334,5 +335,44 @@ describe('htmlAusText — für alle Mails, deren Wortlaut im Quelltext steht', (
   it('ergibt über textAus wieder den Ausgangstext', () => {
     const text = 'Hallo,\n\nZeile eins\nZeile zwei\n\nViele Grüße';
     expect(textFrom(htmlFromText(text))).toBe(text);
+  });
+});
+
+describe('Knopfzeilen [[Beschriftung|Adresse]]', () => {
+  const BUTTON = '[[Anfrage bestätigen|https://v.example/a?x=1&y=2]]';
+
+  it('macht aus einer ganzen Zeile einen Knopf in der Akzentfarbe und lässt den Text drumherum Absatz', () => {
+    const html = htmlFromText(`Hallo,\nbitte:\n${BUTTON}\nDanke`, '#2d5366');
+    expect(html).toContain('<p>Hallo,<br>bitte:</p>');
+    expect(html).toContain('bgcolor="#2d5366"');
+    expect(html).toContain('href="https://v.example/a?x=1&amp;y=2"');
+    expect(html).toContain('>Anfrage bestätigen</a>');
+    expect(html).toContain('<p>Danke</p>');
+    expect(html).not.toContain('[[');
+  });
+
+  it('macht ohne Farbe keinen Knopf (Texte mit Nutzereingaben)', () => {
+    expect(htmlFromText(BUTTON)).toBe('<p>[[Anfrage bestätigen|https://v.example/a?x=1&amp;y=2]]</p>');
+  });
+
+  it.each([
+    '[[Klick|javascript:alert(1)]]',
+    '[[Klick|data:text/html,<script>]]',
+    '[[Klick|//evil.example]]',
+    '[[Klick|https://a.example/"onmouseover="x]]',
+    'Text [[Klick|https://a.example]] mitten im Satz',
+    '[[Klick|https://a.example|https://evil.example]]',
+  ])('macht aus %s keinen Knopf', (line) => {
+    const html = htmlFromText(line, '#2d5366');
+    expect(html).not.toContain('<table');
+    expect(html).not.toContain('<a ');
+  });
+
+  it('schreibt im Textteil „Beschriftung: Adresse"', () => {
+    expect(textFromButtons(`Hallo\n\n${BUTTON}\n\nEnde`)).toBe(
+      'Hallo\n\nAnfrage bestätigen: https://v.example/a?x=1&y=2\n\nEnde',
+    );
+    expect(textFromButtons('[[Zur Demo|[nicht gespeichert]]]')).toBe('Zur Demo: [nicht gespeichert]');
+    expect(textFromButtons('kein Knopf')).toBe('kein Knopf');
   });
 });

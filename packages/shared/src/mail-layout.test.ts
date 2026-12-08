@@ -4,6 +4,7 @@ import {
   MAIL_SERIF,
   escapeMailText,
   houseFooter,
+  mailButton,
   mailDocument,
   mailText,
   mailBrand,
@@ -124,5 +125,37 @@ describe('Der Mailrahmen mit der Marke einer App', () => {
   it('übernimmt die Marke beim Setzen samt Farbe und Icon', () => {
     setMailBrand(APP);
     expect(mailBrand()).toMatchObject({ accent: '#2d5366', iconUrl: APP.iconUrl });
+  });
+});
+
+describe('Kopf und Handlungsknopf', () => {
+  it('setzt Icon und Name in einen eigenen Kasten oben, mit Trennlinie darunter und Abstand zum Rumpf', () => {
+    applyBrand();
+    const html = mailDocument({ ...PARTS, brand: { ...MAIL_BRAND_DEFAULT, name: 'Alpha', iconUrl: 'https://v.example/i.png' } });
+    const line = html.indexOf('border-bottom:1px solid #e2e8f0');
+    const body = html.indexOf('<p>Rumpf</p>');
+    // Die Zelle mit der Linie umschliesst das Icon, und der Rumpf steht darunter.
+    expect(html.indexOf('<img', line)).toBeGreaterThan(line);
+    expect(html.indexOf('</td>', html.indexOf('<img', line))).toBeLessThan(body);
+    // Abstand zwischen Linie und Text, und der Kopf liegt auf weissem Grund (keine Farbfläche).
+    expect(html).toContain('padding:28px 32px;');
+    expect(html).not.toMatch(/<td[^>]*bgcolor="#0369a1"/);
+  });
+
+  it('baut einen Knopf in Akzentfarbe: weisser Text, mindestens 44 px, escaped', () => {
+    const html = mailButton('Anfrage "bestätigen" <b>', 'https://x.example/a?b=1&c="2"', '#2d5366');
+    expect(html).toContain('bgcolor="#2d5366"');
+    expect(html).toContain('background-color:#2d5366');
+    expect(html).toContain('color:#ffffff');
+    expect(html).toContain('height="44"');
+    expect(html).toContain('padding:12px 24px');
+    expect(html).toContain('line-height:20px');
+    expect(html).toContain('href="https://x.example/a?b=1&amp;c=&quot;2&quot;"');
+    expect(html).toContain('>Anfrage &quot;bestätigen&quot; &lt;b&gt;</a>');
+    expect(html).not.toContain('<b>');
+  });
+
+  it('nimmt ohne Farbe die Primärfarbe des Hauses', () => {
+    expect(mailButton('Weiter', 'https://x.example')).toContain('bgcolor="#0369a1"');
   });
 });

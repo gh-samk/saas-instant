@@ -69,10 +69,12 @@ Jede Mail, die im Namen einer App an Interessierte und Kundinnen und Kunden geht
 
 | Feld | Typ | Bedeutung |
 |---|---|---|
-| `accentColor` | `#rrggbb` | Farbe der Wortmarke im Mailkopf. Muss gegen Weiß mindestens 4,5:1 erreichen (WCAG AA); sonst ist das Manifest ungültig und die Verwaltung startet nicht, mit der Meldung samt gemessenem Wert. Ein stiller Rückfall würde einen Tippfehler unbemerkt lassen. |
+| `accentColor` | `#rrggbb` | Farbe der Wortmarke im Mailkopf und der Handlungsknöpfe (weiße Schrift darauf). Muss gegen Weiß mindestens 4,5:1 erreichen (WCAG AA); sonst ist das Manifest ungültig und die Verwaltung startet nicht, mit der Meldung samt gemessenem Wert. Ein stiller Rückfall würde einen Tippfehler unbemerkt lassen. |
 | `websiteUrl` | `https`-Adresse | Erster Verweis der Fußzeile (Anzeige: der Host). |
 | `legalLinks` | Liste aus `text` und `url` (`https`) | Impressum, Datenschutz, ggf. AGB. Ersetzen die Verweise der Verwaltung, wenn gesetzt. |
 | `footer`, `imprint` | Text, Zeilenumbrüche erlaubt | Eigene Fußzeilen- und Anbieterzeilen (Impressum). Ersetzen die der Verwaltung, wenn eines von beiden gesetzt ist. |
+
+**Aufbau jeder Mail** (App-Mails und Mails der Verwaltung gleich): oben ein abgesetzter Kopf auf weißem Grund mit Icon und Name und einer Trennlinie darunter, dann der Text, dann die Fußzeile. Zwei Zeilen `imprint` stehen untereinander. **Links im Haupttext sind Knöpfe** in der Akzentfarbe der App (Verwaltung: Hausfarbe), mindestens 44 px hoch. In den Texten steht dafür eine ganze Zeile `[[Beschriftung|{{link}}]]`; im Textteil wird daraus `Beschriftung: Adresse`. In eigenen Vorlagen (Verwaltung, je App) ist als Ziel `{{link}}`, `{{adresse}}` (nur bei Arten, die ihn kennen) oder eine feste `https`-Adresse erlaubt; alles andere lehnt die Prüfung beim Speichern ab. Eingesetzte Werte (Organisationsname usw.) können nie einen Knopf bilden. Ausgeschriebene Adressen (Instanzadresse, Demo-Adresse in den Zugangsdaten) bleiben Text.
 
 Das **Icon** ist `product.icon`. Es erscheint im Mailkopf nur, wenn es ein **PNG** ist (SVG zeigen viele Mailprogramme nicht, WebP nicht überall) und die Verwaltung unter einer `https`-Adresse erreichbar ist (`CONTROL_MAIL_BASE_URL` bzw. `CONTROL_APP_URL`). Die Mail verweist auf `GET /api/apps/<slug>/mail-icon.png`; die Route ist öffentlich, liefert nur dieses Markenbild und kennt keine Empfängerkennung. Der Abruf steht im Zugriffslog der Verwaltung. Die Route verrät über 200/404, welche App-Slugs mit PNG-Icon existieren; das ist gewollt, denn Slugs sind nicht geheim (sie stehen in den öffentlichen Anfrage-Adressen `/api/public/apps/<slug>/inquiry` der Webseiten). Alle Werte werden beim Einsetzen in die Mail escaped.
 
