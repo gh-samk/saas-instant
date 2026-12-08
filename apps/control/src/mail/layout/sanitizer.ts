@@ -359,6 +359,7 @@ export function textFrom(html: string): string {
 export const BUTTON_LINE = /^\[\[([^[\]|\r\n]{1,80})\|(https?:\/\/[^\s[\]|"'<>\\]+)\]\]$/;
 
 /** Wie `BUTTON_LINE`, aber mit beliebigem Ziel — für den Textteil und den Nachweis (dort steht statt der Adresse eine Maske). */
+// Ohne Längengrenze für die Beschriftung, mit Absicht: Eine zu lange Zeile soll als Text ausgegeben werden und nicht roh stehen bleiben.
 const BUTTON_TEXT = /^\[\[([^[\]|\r\n]+)\|(.+)\]\]$/;
 
 /** Textfassung: aus jeder Knopfzeile wird „Beschriftung: Adresse" — der Textteil trägt den Link vollständig. */

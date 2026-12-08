@@ -370,7 +370,7 @@ describe('Knopfzeilen [[Beschriftung|Adresse]]', () => {
   });
 
   it('setzt „e. V." mit geschütztem Leerzeichen, nummerierte Zeilen mit Hängeeinzug', () => {
-    expect(htmlFromText('Verein e. V.', '#2d5366')).toBe('<p>Verein e.&nbsp;V.</p>');
+    expect(htmlFromText('Verein e. V.', '#2d5366')).toBe('<p>Verein&nbsp;e.&nbsp;V.</p>');
     const html = htmlFromText('Schritte:\n\n  1. Eins\n  2. Zwei', '#2d5366');
     expect(html).toContain('padding-left:20px;text-indent:-20px;">1. Eins</p>');
     expect(html).toContain('>2. Zwei</p>');

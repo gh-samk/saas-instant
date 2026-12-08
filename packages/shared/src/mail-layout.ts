@@ -156,9 +156,10 @@ export function mailButton(label: string, url: string, accent?: string): string 
   );
 }
 
-/** Kein Umbruch mitten in „e. V."; geschützt wird nur dieses Kürzel. */
+/** Kein Umbruch mitten in „e. V." und nicht zwischen dem Wort davor und „e. V.". */
 export function glue(escaped: string): string {
-  return escaped.replace(/\be\. V\./g, 'e.&nbsp;V.');
+  // Auch das Wort davor bleibt dran, sonst rutscht „e. V." allein in die nächste Zeile.
+  return escaped.replace(/ e\. V\./g, '&nbsp;e. V.').replace(/\be\. V\./g, 'e.&nbsp;V.');
 }
 
 /** Der Anbietername (erste Angabe der ersten Zeile) bricht nicht um; weitere Angaben brechen wie gewohnt. */
