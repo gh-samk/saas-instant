@@ -12,7 +12,7 @@ import {
 } from '../test-support/company-provisioning';
 import { InstanceProvisioningService } from './instance-provisioning.service';
 import { InstanceService } from './instance.service';
-import { MOCK_COMMIT, ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
+import { MOCK_COMMIT, ProviderMock, mockProvisioner, registryOf, unreachableReleases } from '../test-support/provider-mock';
 
 /**
  * Die Versionsangabe einer NEU ANGELEGTEN Instanz (12.09.2026).
@@ -56,7 +56,7 @@ async function createWith(subdomain: string, commit: string | null) {
     async () => true,
     crypto,
   );
-  const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)), undefined, {} as never);
+  const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)), undefined, unreachableReleases as never);
   const company = await createCompany(PREFIX);
   await service.createPreview(company.subscriptionId, subdomain, ACTOR, SOURCE);
   await service.create(company.subscriptionId, subdomain, ACTOR, SOURCE);

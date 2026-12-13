@@ -10,6 +10,7 @@ import {
   createInstance,
   checkSubdomain,
   fetchAppSettings,
+  fetchLatestVersion,
   fetchSubscriptions,
   type InstanceDetail,
   type InstancePreview,
@@ -162,10 +163,14 @@ export function InstanceCreateDialog({
       });
     // Die App ist gegeben oder eindeutig (genau ein Abo ohne Instanz); sonst entfällt das Feld.
     void Promise.all([fetchSubscriptions(companyId), fetchAppSettings()])
-      .then(([subs, apps]) => {
+      .then(async ([subs, apps]) => {
         const without = subs.filter((sub) => sub.instanceStatus === null);
         const slug = app ?? (without.length === 1 ? without[0]?.appSlug : undefined);
-        const latest = apps.find((a) => a.slug === slug)?.latestVersion;
+        const stored = apps.find((a) => a.slug === slug)?.latestVersion;
+        // Frisch vom Server (der Tageslauf kann hinterherhinken); scheitert das, gilt der gespeicherte Wert.
+        const latest = slug
+          ? await fetchLatestVersion(slug).then((fresh) => fresh.latest ?? stored).catch(() => stored)
+          : stored;
         // Nur eine Version in der erwarteten Form wird vorbelegt; alles andere ließe das Anlegen am Server scheitern.
         if (!discarded && latest && VERSION_FORM.test(latest)) setVersion(latest);
       })

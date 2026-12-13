@@ -1,8 +1,10 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { SessionGuard } from '../common/guards/session.guard';
 import { InstanceListQueryDto } from './dto/instance.dto';
 import { InstanceService } from './instance.service';
 import type { InstanceListenEntry } from './instance.types';
+import { ReleaseCheckService } from '../updates/release-check.service';
 
 /**
  * Die Übersicht aller Instanzen — der Menüpunkt „Instanzen".
@@ -22,10 +24,24 @@ import type { InstanceListenEntry } from './instance.types';
 @Controller('instances')
 @UseGuards(SessionGuard)
 export class InstancesController {
-  constructor(private readonly instances: InstanceService) {}
+  constructor(
+    private readonly instances: InstanceService,
+    private readonly releases: ReleaseCheckService,
+  ) {}
 
   @Get()
   async list(@Query() filter: InstanceListQueryDto): Promise<InstanceListenEntry[]> {
     return this.instances.all(filter);
+  }
+
+  /**
+   * Die wirklich neueste Release-Version einer App, für den Anlegen-Dialog. Dieselbe Berechtigung wie das Anlegen
+   * (jede Sitzung, nicht nur Admin). Antwortet nur mit der Version — weder Repository-Adresse noch Fehlertext von git;
+   * scheitert der Abruf, kommt ein Fehler, und der Dialog nimmt den gespeicherten Wert.
+   */
+  @Get('latest-version/:slug')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async latestVersion(@Param('slug') slug: string): Promise<{ latest: string | null }> {
+    return { latest: (await this.releases.check(slug)).latest };
   }
 }

@@ -26,7 +26,7 @@ import { NotAwaitingApprovalError } from '../subscriptions/subscription.errors';
 import { confirmationPending } from '../tasks/sources/confirmation-pending.source';
 import { registrationReview } from '../tasks/sources/registration-review.source';
 import type { TasksContext } from '../tasks/tasks.types';
-import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
+import { ProviderMock, mockProvisioner, registryOf, unreachableReleases } from '../test-support/provider-mock';
 import { cleanUp, disconnect, newPrefix, prisma, waitUntil } from '../test-support/company-provisioning';
 import { domainQuotaKey } from '../public/quota-key';
 import { RegistrationPublicController } from './registration-public.controller';
@@ -108,7 +108,7 @@ function build() {
     crypto,
     invitation,
   );
-  const instances = new InstanceService(prisma, audit, crypto, contract, provisioning, registryOf(mockProvisioner(mock)), undefined, {} as never);
+  const instances = new InstanceService(prisma, audit, crypto, contract, provisioning, registryOf(mockProvisioner(mock)), undefined, unreachableReleases as never);
   const subscriptions = new SubscriptionService(prisma, audit, {} as IntakeSendService, apps);
   const accesses = new IntakeAccessService(prisma, audit);
   const hook = new IntakeCompletionHook();

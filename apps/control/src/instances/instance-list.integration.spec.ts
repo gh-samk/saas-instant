@@ -13,7 +13,7 @@ import {
 } from '../test-support/company-provisioning';
 import { InstanceProvisioningService } from './instance-provisioning.service';
 import { InstanceService } from './instance.service';
-import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
+import { ProviderMock, mockProvisioner, registryOf, unreachableReleases } from '../test-support/provider-mock';
 
 /**
  * Die Übersicht „Instanzen" (gewünscht am 12.09.2026).
@@ -45,7 +45,7 @@ function build(): InstanceService {
     async () => true,
     crypto,
   );
-  return new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)), undefined, {} as never);
+  return new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)), undefined, unreachableReleases as never);
 }
 
 afterAll(async () => {

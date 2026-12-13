@@ -18,7 +18,7 @@ import {
   newPrefix,
   prisma,
 } from '../test-support/company-provisioning';
-import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
+import { ProviderMock, mockProvisioner, registryOf, unreachableReleases } from '../test-support/provider-mock';
 import { InstanceUpdateService } from './instance-update.service';
 import { NoVersionKnownError, ReleaseSourceError, UnknownVersionError, UpdateFailedUnconfirmedError, UpdateNotNeededError, UpdateRunningError } from './instance-update.errors';
 import { ReleaseCheckService } from './release-check.service';
@@ -315,7 +315,7 @@ describe('Update einer Instanz', () => {
   it('lehnt Archivieren ab, solange ein Update oder eine Übernahme läuft', async () => {
     const { mock } = build();
     const { instance } = await addInstance(mock, { updateState: 'running', updateStartedAt: new Date() });
-    const instances = new InstanceService(prisma, audit, {} as never, {} as never, {} as never, {} as never, undefined, {} as never);
+    const instances = new InstanceService(prisma, audit, {} as never, {} as never, {} as never, {} as never, undefined, unreachableReleases as never);
     await expect(instances.archive(instance.subscriptionId, ACTOR)).rejects.toBeInstanceOf(InstanceBusyError);
     await prisma.instance.update({ where: { id: instance.id }, data: { updateState: 'idle', updateStartedAt: null, adoptingSince: new Date() } });
     await expect(instances.archive(instance.subscriptionId, ACTOR)).rejects.toBeInstanceOf(InstanceBusyError);

@@ -1188,6 +1188,11 @@ export function checkAppVersions(slug: string): Promise<ReleaseCheckResult> {
   });
 }
 
+/** Die frisch ermittelte neueste Version einer App (für jede Sitzung, nicht nur Admin); `latest` ist null ohne Release-Tag. */
+export function fetchLatestVersion(slug: string): Promise<{ latest: string | null }> {
+  return apiFetch<{ latest: string | null }>(`/api/instances/latest-version/${encodeURIComponent(slug)}`);
+}
+
 /** Erzeugt oder rotiert den Anfrage-Schlüssel; der Klartext steht nur in dieser Antwort. */
 /** Eine Kundenmail einer App (`GET /api/settings/apps/:slug/mails`). */
 export interface AppMail {

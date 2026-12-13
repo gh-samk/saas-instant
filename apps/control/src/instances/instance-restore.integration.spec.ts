@@ -37,7 +37,7 @@ import {
 import { SubdomainTakenError } from './instance.errors';
 import { InstanceService } from './instance.service';
 import type { RestoreStartDto } from './dto/instance-backup.dto';
-import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
+import { ProviderMock, mockProvisioner, registryOf, unreachableReleases } from '../test-support/provider-mock';
 
 const ACTIVE = { isActive: () => true } as unknown as PurgeService;
 
@@ -105,7 +105,7 @@ function build(use: ManifestService = manifest) {
     async () => true,
     crypto,
   );
-  const instances = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, provisioner, undefined, {} as never);
+  const instances = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, provisioner, undefined, unreachableReleases as never);
   const client = new BackupAgentClient(
     new ConfigService({ BACKUP_AGENT_URL: agentUrl, BACKUP_AGENT_SECRET: AGENT_SECRET }),
   );
@@ -540,7 +540,7 @@ describe('Wiederherstellung als NEUE Instanz', () => {
     const provisioner = registryOf(mockProvisioner(mock));
     const noWait = async () => undefined;
     const provisioning = new InstanceProvisioningService(prisma, audit, instanceContract, provisioner, noWait, async () => true, crypto);
-    const instances = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, provisioner, undefined, {} as never);
+    const instances = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, provisioner, undefined, unreachableReleases as never);
     const restores = new InstanceRestoreService(
       prisma, audit, instanceContract, provisioner, noWait, async () => true, crypto, instances, deadClient, manifest,
     );

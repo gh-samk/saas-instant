@@ -226,6 +226,11 @@ export function mockProvisioner(mock: ProviderMock): Provisioner {
   return new CoolifyProvisioner(mock, async () => undefined);
 }
 
+/** Release-Quelle für Dienste, die sie nicht brauchen: nicht erreichbar, wie bei einem Netzfehler — das Anlegen fällt dann auf `latestVersion` zurück. */
+export const unreachableReleases = {
+  check: (): Promise<never> => Promise.reject(new Error('Release-Quelle im Test nicht erreichbar')),
+};
+
 /**
  * Eine Registry mit genau diesem Anbieter unter dem Namen der Spaltenvorgabe
  * `Instance.provider` — so finden Dienste die Zeilen, die Prüfläufe anlegen.

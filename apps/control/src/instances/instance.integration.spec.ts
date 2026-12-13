@@ -19,7 +19,7 @@ import {
   PreviewMissingError,
 } from './instance.errors';
 import { InstanceService } from './instance.service';
-import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
+import { ProviderMock, mockProvisioner, registryOf, unreachableReleases } from '../test-support/provider-mock';
 
 /**
  * Instanzen gegen eine ECHTE Postgres-Datenbank.
@@ -63,7 +63,7 @@ const config = new ConfigService({
 const instanceContract = new InstanceContractService(config);
 
 /** Baut einen Dienst mit frischer Attrappe — je Fall eine eigene. */
-function build(releases: unknown = {}): { service: InstanceService; mock: ProviderMock } {
+function build(releases: unknown = unreachableReleases): { service: InstanceService; mock: ProviderMock } {
   const mock = new ProviderMock();
   const provisioning = new InstanceProvisioningService(
     prisma,
@@ -81,7 +81,7 @@ function build(releases: unknown = {}): { service: InstanceService; mock: Provid
 }
 
 /** Legt Organisation und bestätigte Vorschau an — der reguläre Weg. */
-async function withPreview(subdomain: string, releases: unknown = {}) {
+async function withPreview(subdomain: string, releases: unknown = unreachableReleases) {
   const { service, mock } = build(releases);
   const company = await createCompany(PREFIX);
   await service.createPreview(company.subscriptionId, subdomain, ACTOR, SOURCE);
@@ -1067,7 +1067,7 @@ describe('Jede neue Instanz bekommt den geteilten Postausgang', () => {
       async () => true,
     crypto,
     );
-    const service = new InstanceService(prisma, audit, crypto, withoutSend, provisioning, registryOf(mockProvisioner(mock)), undefined, {} as never);
+    const service = new InstanceService(prisma, audit, crypto, withoutSend, provisioning, registryOf(mockProvisioner(mock)), undefined, unreachableReleases as never);
     const company = await createCompany(PREFIX);
 
     await expect(
@@ -1106,7 +1106,7 @@ describe('Jeder Ausgang des Aufbaus hat einen Weg nach vorn', () => {
       async () => healthy.now,
     crypto,
     );
-    const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)), undefined, {} as never);
+    const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)), undefined, unreachableReleases as never);
     return { service, mock };
   }
 

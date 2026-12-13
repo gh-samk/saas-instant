@@ -7,6 +7,7 @@ const fetchSubdomainSuggestion = vi.fn();
 const checkSubdomain = vi.fn();
 const fetchSubscriptions = vi.fn();
 const fetchAppSettings = vi.fn();
+const fetchLatestVersion = vi.fn();
 const createInstance = vi.fn();
 const generateInstancePreview = vi.fn();
 vi.mock('../lib/api', () => ({
@@ -14,6 +15,7 @@ vi.mock('../lib/api', () => ({
   checkSubdomain: (...a: unknown[]) => checkSubdomain(...a),
   fetchSubscriptions: (...a: unknown[]) => fetchSubscriptions(...a),
   fetchAppSettings: (...a: unknown[]) => fetchAppSettings(...a),
+  fetchLatestVersion: (...a: unknown[]) => fetchLatestVersion(...a),
   generateInstancePreview: (...a: unknown[]) => generateInstancePreview(...a),
   createInstance: (...a: unknown[]) => createInstance(...a),
 }));
@@ -120,9 +122,17 @@ describe('InstanceCreateDialog: Version', () => {
     createInstance.mockReset().mockResolvedValue({});
     fetchSubscriptions.mockReset().mockResolvedValue([{ appSlug: 'termind', instanceStatus: null }]);
     fetchAppSettings.mockReset().mockResolvedValue([{ slug: 'termind', latestVersion: 'v1.3.0' }]);
+    fetchLatestVersion.mockReset().mockRejectedValue(new Error('nicht erreichbar'));
   });
 
-  it('bietet die neueste Version vorbelegt an und schickt sie mit', async () => {
+  it('belegt mit der frisch ermittelten Version vor, nicht mit dem gespeicherten Wert', async () => {
+    fetchLatestVersion.mockResolvedValue({ latest: 'v1.4.0' });
+    show();
+    expect(await screen.findByLabelText('Version')).toHaveValue('v1.4.0');
+    expect(fetchLatestVersion).toHaveBeenCalledWith('termind');
+  });
+
+  it('fällt bei Fehler der frischen Abfrage auf den gespeicherten Wert zurück, bietet ihn an und schickt ihn mit', async () => {
     show();
     const version = await screen.findByLabelText('Version');
     expect(version).toHaveValue('v1.3.0');
