@@ -194,7 +194,7 @@ export function AppShell() {
   const t = useT();
   const { logout, state } = useAuth();
   const showRole = state?.authMode === 'portal';
-  const { productName, logoUrl, showBrand } = useProduct();
+  const { productName, logoUrl, iconUrl, showBrand } = useProduct();
   const [drawerOpen, setDrawerOpen] = useState(false);
   // Ab `sm` steht in der Kopfzeile ein Suchfeld-Knopf, darunter ein Such-Knopf
   // (44 px). Beide öffnen dieselbe Kommandopalette; es gibt nur sie, nie ein
@@ -285,16 +285,21 @@ export function AppShell() {
       <div className="flex">
         <aside className="sticky top-0 hidden h-dvh w-[268px] shrink-0 flex-col border-r border-rahmen bg-flaeche lg:flex">
           <div className="flex items-center gap-2.5 px-4 pb-2 pt-4">
-            <span
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primaer-soft text-base font-semibold text-primaer-softtext"
-              aria-hidden="true"
-            >
-              {logoUrl ? (
-                <img src={logoUrl} alt="" className="h-8 w-8 rounded-lg object-contain" />
-              ) : (
-                productName.charAt(0).toUpperCase()
-              )}
-            </span>
+            {logoUrl && !iconUrl ? (
+              // Nur ein (meist breites) Logo, kein Icon: Höhe festhalten, Breite folgt dem Bild.
+              <img src={logoUrl} alt="" className="h-8 max-w-[6rem] shrink-0 object-contain" />
+            ) : (
+              <span
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primaer-soft text-base font-semibold text-primaer-softtext"
+                aria-hidden="true"
+              >
+                {iconUrl ? (
+                  <img src={iconUrl} alt="" className="h-8 w-8 rounded-lg object-contain" />
+                ) : (
+                  productName.charAt(0).toUpperCase()
+                )}
+              </span>
+            )}
             <span className="leading-tight">
               <span className="block text-lg font-semibold text-primaer">
                 {productName}

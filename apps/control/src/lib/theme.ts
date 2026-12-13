@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 /**
  * Farbschema: System (Vorgabe), Hell oder Dunkel.
  *
@@ -33,4 +35,29 @@ export function saveTheme(choice: ThemeChoice): void {
   } catch {
     /* Speicher nicht verfügbar: Wahl gilt nur für diese Sitzung. */
   }
+}
+
+/** Ist gerade das dunkle Schema aktiv? (data-theme am html-Element, sonst das System.) */
+export function isDarkActive(): boolean {
+  const set = document.documentElement.getAttribute('data-theme');
+  if (set === 'dark' || set === 'light') return set === 'dark';
+  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+/** Wie `isDarkActive`, aber reagiert auf den Umschalter und auf Änderungen des Systems. */
+export function useIsDark(): boolean {
+  const [dark, setDark] = useState(isDarkActive);
+  useEffect(() => {
+    const update = () => setDark(isDarkActive());
+    const observer = new MutationObserver(update);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    const media = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    media?.addEventListener?.('change', update);
+    update();
+    return () => {
+      observer.disconnect();
+      media?.removeEventListener?.('change', update);
+    };
+  }, []);
+  return dark;
 }

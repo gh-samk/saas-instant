@@ -10,6 +10,8 @@ import {
 import { apiFetch } from '../lib/api-client';
 import { useT } from '../i18n';
 import { publicLogoUrl } from '../lib/api';
+import { pickForMode } from '../lib/issuer-logo';
+import { useIsDark } from '../lib/theme';
 import {
   DEFAULT_ACCENT,
   applyAccent,
@@ -24,8 +26,13 @@ export interface ProductValues {
    * Software (`product.name` bzw. Override `ui.productName`).
    */
   productName: string;
-  /** Logo-URL aus dem Manifest, oder null = kein Logo. */
+  /**
+   * Logo für das aktive Farbschema: im Dunkelmodus das dunkle Logo, fehlt es
+   * das helle; ohne eigenes Logo die URL aus dem Manifest, sonst null.
+   */
   logoUrl: string | null;
+  /** Icon (quadratisch) für das aktive Farbschema, oder null = Seitenleiste fällt auf das Logo zurück. */
+  iconUrl: string | null;
   /** Ist die Verwaltung an eine Software angebunden? */
   bound: boolean;
   /** Soll der Untertitel „Verwaltung" erscheinen? Nein, wenn der Name schon darauf endet. */
@@ -36,6 +43,14 @@ export interface ProductValues {
   accentOnDark: string | null;
   /** Gibt es ein hochgeladenes Firmenlogo (`/api/public/logo`)? */
   hasLogo: boolean;
+  /** Welche der optionalen Bilder (`/api/public/logo/…`) es gibt. */
+  hasLogoDark: boolean;
+  hasIcon: boolean;
+  hasIconDark: boolean;
+  /** Rohwerte je Farbschema; `logoUrl`/`iconUrl` oben sind schon nach dem aktiven Schema gewählt. */
+  logoDarkUrl: string | null;
+  iconLightUrl: string | null;
+  iconDarkUrl: string | null;
   /** Betriebsart der Anmeldung (`portal` = Anmeldung über das Portal). */
   authMode: 'single' | 'portal';
   /** Hat `/api/public-config` schon geantwortet (oder ist der Abruf gescheitert)? */
@@ -52,15 +67,31 @@ export function showsBrand(name: string): boolean {
   return !/verwaltung\s*$/i.test(name.trim());
 }
 
+type Extra = Partial<
+  Pick<
+    ProductValues,
+    'accentColor' | 'accentOnDark' | 'hasLogo' | 'hasLogoDark' | 'hasIcon' | 'hasIconDark'
+  >
+> & { version?: number | null };
+
 function valuesFor(
   name: string,
   logoUrl: string | null,
   bound: boolean,
-  extra: Partial<Pick<ProductValues, 'accentColor' | 'accentOnDark' | 'hasLogo'>> = {},
+  extra: Extra = {},
 ): ProductValues {
+  const url = (has: boolean | undefined, slug: 'logo-dark' | 'icon' | 'icon-dark') =>
+    has ? publicLogoUrl(extra.version, slug) : null;
   return {
     productName: name,
     logoUrl,
+    iconUrl: null,
+    logoDarkUrl: url(extra.hasLogoDark, 'logo-dark'),
+    iconLightUrl: url(extra.hasIcon, 'icon'),
+    iconDarkUrl: url(extra.hasIconDark, 'icon-dark'),
+    hasLogoDark: extra.hasLogoDark ?? false,
+    hasIcon: extra.hasIcon ?? false,
+    hasIconDark: extra.hasIconDark ?? false,
     bound,
     showBrand: showsBrand(name),
     accentColor: extra.accentColor ?? DEFAULT_ACCENT,
@@ -98,6 +129,9 @@ function rememberedProduct(): ProductValues {
       logoUrl?: unknown;
       bound?: unknown;
       hasLogo?: unknown;
+      hasLogoDark?: unknown;
+      hasIcon?: unknown;
+      hasIconDark?: unknown;
     };
     if (o.bound !== true || typeof o.productName !== 'string' || o.productName === '') {
       return PRODUCT_DEFAULT;
@@ -111,7 +145,12 @@ function rememberedProduct(): ProductValues {
           ? o.logoUrl
           : null,
       true,
-      { hasLogo },
+      {
+        hasLogo,
+        hasLogoDark: o.hasLogoDark === true,
+        hasIcon: o.hasIcon === true,
+        hasIconDark: o.hasIconDark === true,
+      },
     );
   } catch {
     return PRODUCT_DEFAULT;
@@ -128,6 +167,9 @@ function remember(v: ProductValues): void {
         logoUrl: v.hasLogo ? null : v.logoUrl,
         bound: v.bound,
         hasLogo: v.hasLogo,
+        hasLogoDark: v.hasLogoDark,
+        hasIcon: v.hasIcon,
+        hasIconDark: v.hasIconDark,
       }),
     );
   } catch {
@@ -169,6 +211,9 @@ export function ProductProvider({ children }: { children: ReactNode }) {
       accentColor?: unknown;
       accentOnDark?: unknown;
       hasLogo?: unknown;
+      hasLogoDark?: unknown;
+      hasIcon?: unknown;
+      hasIconDark?: unknown;
       authMode?: unknown;
     } | null>('/api/public-config')
       .then((response) => {
@@ -191,7 +236,15 @@ export function ProductProvider({ children }: { children: ReactNode }) {
           ? response.accentOnDark.toLowerCase()
           : null;
         const next = {
-          ...valuesFor(name, logo, bound, { accentColor, accentOnDark, hasLogo }),
+          ...valuesFor(name, logo, bound, {
+            accentColor,
+            accentOnDark,
+            hasLogo,
+            hasLogoDark: response.hasLogoDark === true,
+            hasIcon: response.hasIcon === true,
+            hasIconDark: response.hasIconDark === true,
+            version: logoVersion,
+          }),
           authMode: response.authMode === 'portal' ? ('portal' as const) : ('single' as const),
         };
         setValues(next);
@@ -214,7 +267,32 @@ export function ProductProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload]);
 
-  const value = useMemo(() => ({ ...values, refresh }), [values, refresh]);
+  const dark = useIsDark();
+  // Das aktive Farbschema wählt hier einmal für alle Stellen (Anmeldeseiten, Seitenleiste).
+  const value = useMemo(
+    () => ({
+      ...values,
+      logoUrl: pickForMode(values.logoUrl, values.logoDarkUrl, dark),
+      iconUrl: pickForMode(values.iconLightUrl, values.iconDarkUrl, dark),
+      refresh,
+    }),
+    [values, dark, refresh],
+  );
+
+  // Tab-Icon: Icon hell, ohne Umschaltung (der Tab hat keinen eigenen Grund).
+  useEffect(() => {
+    if (!values.iconLightUrl) {
+      document.querySelector('link[rel="icon"]')?.remove();
+      return;
+    }
+    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'icon';
+      document.head.appendChild(link);
+    }
+    link.href = values.iconLightUrl;
+  }, [values.iconLightUrl]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 

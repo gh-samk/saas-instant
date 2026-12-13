@@ -17,6 +17,10 @@ export interface PublicConfiguration {
   accentOnDark: string | null;
   /** Ein Logo liegt unter `GET /api/public/logo`. */
   hasLogo: boolean;
+  /** Optionale Bilder unter `GET /api/public/logo/{logo-dark,icon,icon-dark}`. */
+  hasLogoDark: boolean;
+  hasIcon: boolean;
+  hasIconDark: boolean;
   /** Betriebsart der Anmeldung: `single` (lokal) oder `portal` (SSO). */
   authMode: AuthMode;
 }
@@ -45,6 +49,9 @@ export class PublicConfigController {
       accentColor: null,
       accentOnDark: null,
       hasLogo: false,
+      hasLogoDark: false,
+      hasIcon: false,
+      hasIconDark: false,
     };
     return {
       productName: this.manifest.displayName,

@@ -1598,6 +1598,16 @@ model IssuerProfile {
   logo        Bytes?
   logoMime    String?
   logoSha256  String?
+  /// Optionale Markenbilder: Logo für den Dunkelmodus, quadratische Icons (hell/dunkel).
+  logoDark       Bytes?
+  logoDarkMime   String?
+  logoDarkSha256 String?
+  icon           Bytes?
+  iconMime       String?
+  iconSha256     String?
+  iconDark       Bytes?
+  iconDarkMime   String?
+  iconDarkSha256 String?
   updatedAt   DateTime @updatedAt
   updatedBy   String?
 }

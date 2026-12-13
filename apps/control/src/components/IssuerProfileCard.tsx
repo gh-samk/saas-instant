@@ -177,7 +177,11 @@ export function IssuerProfileCard({ totpPossible = false }: { totpPossible?: boo
   const refreshLogo = useCallback(async () => {
     const result = await fetchIssuer();
     // Nur das Logo übernehmen: ungespeicherte Eingaben im Formular bleiben stehen.
-    setSaved((s) => (s ? { ...s, logo: result.logo } : s));
+    setSaved((s) =>
+      s
+        ? { ...s, logo: result.logo, logoDark: result.logoDark, icon: result.icon, iconDark: result.iconDark }
+        : s,
+    );
     product.refresh();
   }, [product]);
 
@@ -358,6 +362,9 @@ export function IssuerProfileCard({ totpPossible = false }: { totpPossible?: boo
         >
           <IssuerBranding
             logo={saved.logo}
+            logoDark={saved.logoDark}
+            icon={saved.icon}
+            iconDark={saved.iconDark}
             accent={accent}
             onAccentChange={(hex) => {
               setAccent(hex);
@@ -394,6 +401,26 @@ export function IssuerProfileCard({ totpPossible = false }: { totpPossible?: boo
   );
 }
 
+/** Merkt im Browser, dass die „vollständig“-Anzeige ausgeblendet wurde. */
+const DISMISS_KEY = 'saas-instant.issuer-complete-dismissed';
+
+function readDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(DISMISS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeDismissed(on: boolean): void {
+  try {
+    if (on) window.localStorage.setItem(DISMISS_KEY, '1');
+    else window.localStorage.removeItem(DISMISS_KEY);
+  } catch {
+    /* Speicher nicht verfügbar: die Wahl gilt nur, bis die Seite neu lädt. */
+  }
+}
+
 /** Höhe der Kopfleiste: Die Anzeige haftet direkt darunter (`top-[58px]`). */
 const HEADER_OFFSET = 58;
 
@@ -414,6 +441,12 @@ const HEADER_OFFSET = 58;
  * Der Marker liegt außerhalb der Anzeige, ihre Höhe ändert ihn nicht — es gibt
  * kein Hin und Her. Ohne `IntersectionObserver` bleibt die volle Anzeige. Es
  * gibt keine Animation, `prefers-reduced-motion` ist damit erfüllt.
+ *
+ * NUR UNVOLLSTÄNDIG haftet die Anzeige und bleibt stehen. Ist alles vollständig,
+ * liegt sie normal im Fluss und lässt sich ausblenden (gemerkt im Browser). Das
+ * Ausblenden gilt nur für diesen vollständigen Zustand: Wird es wieder
+ * unvollständig, ist die Wahl vergessen (shortcut: gilt auch bei ungespeichertem
+ * Zwischenstand im Formular, wer ein Pflichtfeld kurz leert, sieht die Anzeige wieder).
  */
 function Progress({
   issues,
@@ -440,8 +473,18 @@ function Progress({
         : t('firma.savedIncomplete', { count: afterSave })
       : '';
 
+  const [dismissed, setDismissed] = useState(readDismissed);
+  useEffect(() => {
+    if (!complete && dismissed) {
+      writeDismissed(false);
+      setDismissed(false);
+    }
+  }, [complete, dismissed]);
+
   const sentinel = useRef<HTMLDivElement>(null);
-  const [stuck, setStuck] = useState(false);
+  const [stuckRaw, setStuck] = useState(false);
+  // Vollständig haftet nichts: dann gibt es auch nichts zu verkleinern.
+  const stuck = stuckRaw && !complete;
   useEffect(() => {
     const el = sentinel.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
@@ -457,6 +500,15 @@ function Progress({
     return () => observer.disconnect();
   }, []);
 
+  // Der Marker bleibt als Fragment-Kind an derselben Stelle, damit der Beobachter sein Element behält.
+  if (complete && dismissed) {
+    return (
+      <>
+        <div ref={sentinel} aria-hidden="true" />
+      </>
+    );
+  }
+
   return (
     <>
       <div ref={sentinel} aria-hidden="true" />
@@ -465,7 +517,7 @@ function Progress({
         data-testid={complete ? 'issuer-complete' : 'issuer-incomplete'}
         data-after-save={afterSave ?? undefined}
         data-stuck={stuck || undefined}
-        className={`sticky top-[58px] z-10 mb-4 rounded-lg border text-sm ${
+        className={`${complete ? '' : 'sticky top-[58px] z-10'} mb-4 rounded-lg border text-sm ${
           stuck ? 'p-2' : 'p-3'
         } ${
           complete
@@ -501,6 +553,19 @@ function Progress({
               style={{ width: `${Math.round((done / total) * 100)}%` }}
             />
           </div>
+          {complete && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ml-auto min-h-11 lg:min-h-8"
+              onClick={() => {
+                writeDismissed(true);
+                setDismissed(true);
+              }}
+            >
+              {t('firma.progressDismiss')}
+            </Button>
+          )}
           {!complete && firstOpen && (
             <Button
               variant="secondary"

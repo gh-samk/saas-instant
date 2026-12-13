@@ -3458,6 +3458,10 @@ export interface IssuerSettings {
   profile: IssuerProfile;
   accentColor: string;
   logo: IssuerLogoInfo | null;
+  /** Optionale Markenbilder; fehlen bei älteren Antworten. */
+  logoDark?: IssuerLogoInfo | null;
+  icon?: IssuerLogoInfo | null;
+  iconDark?: IssuerLogoInfo | null;
   missing: IssuerMissing[];
 }
 
@@ -3494,6 +3498,9 @@ function evidenceHeaders(evidence?: SecondFactorEvidence): Record<string, string
   return { 'x-second-factor': btoa(binary) };
 }
 
+/** Die vier Markenbilder; der Wert ist der Adress-Teil der Routen. */
+export type BrandImageSlug = 'logo' | 'logo-dark' | 'icon' | 'icon-dark';
+
 /**
  * Der Server liest den Rumpf ROH und prüft die Bildsignatur (PNG/JPEG) —
  * also die Datei selbst schicken, mit ihrem Typ, nicht als Multipart-Formular.
@@ -3503,8 +3510,9 @@ function evidenceHeaders(evidence?: SecondFactorEvidence): Record<string, string
 export function uploadIssuerLogo(
   file: File,
   evidence?: SecondFactorEvidence,
+  slug: BrandImageSlug = 'logo',
 ): Promise<unknown> {
-  return apiFetch<unknown>('/api/settings/issuer/logo', {
+  return apiFetch<unknown>(`/api/settings/issuer/${slug}`, {
     method: 'POST',
     body: file,
     headers: {
@@ -3514,16 +3522,23 @@ export function uploadIssuerLogo(
   });
 }
 
-export function deleteIssuerLogo(evidence?: SecondFactorEvidence): Promise<unknown> {
-  return apiFetch<unknown>('/api/settings/issuer/logo', {
+export function deleteIssuerLogo(
+  evidence?: SecondFactorEvidence,
+  slug: BrandImageSlug = 'logo',
+): Promise<unknown> {
+  return apiFetch<unknown>(`/api/settings/issuer/${slug}`, {
     method: 'DELETE',
     headers: evidenceHeaders(evidence),
   });
 }
 
 /** Öffentliche Logo-Adresse; `version` (z. B. der Hash) umgeht veraltete Browser-Zwischenspeicher. */
-export function publicLogoUrl(version?: string | number | null): string {
-  return version ? `/api/public/logo?v=${encodeURIComponent(String(version))}` : '/api/public/logo';
+export function publicLogoUrl(
+  version?: string | number | null,
+  slug: BrandImageSlug = 'logo',
+): string {
+  const path = slug === 'logo' ? '/api/public/logo' : `/api/public/logo/${slug}`;
+  return version ? `${path}?v=${encodeURIComponent(String(version))}` : path;
 }
 
 // --- Datenverschlüsselung (Tresor) -------------------------------------------

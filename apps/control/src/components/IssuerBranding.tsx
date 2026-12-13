@@ -5,6 +5,7 @@ import {
   deleteIssuerLogo,
   publicLogoUrl,
   uploadIssuerLogo,
+  type BrandImageSlug,
   type IssuerLogoInfo,
   type SecondFactorEvidence,
 } from '../lib/api';
@@ -19,7 +20,7 @@ import {
   lightAccentTokens,
   darkAccentTokens,
 } from '../lib/accent';
-import { validateLogoFile } from '../lib/issuer-logo';
+import { readImageSize, validateIconSize, validateLogoFile } from '../lib/issuer-logo';
 import { useT } from '../i18n';
 
 /** Normalisiert Eingaben wie „0369A1" zu „#0369a1" (nur das Raute-Zeichen wird ergänzt). */
@@ -33,33 +34,201 @@ export function accentCheck(hex: string) {
   return validateAccentColor(hex);
 }
 
-export function IssuerBranding({
-  logo,
-  accent,
-  onAccentChange,
-  onLogoChanged,
-  totpPossible = false,
+/** Die vier Markenbilder: Beschriftung, Hinweis, Vorschaugrund und ob sie quadratisch sein müssen. */
+const IMAGE_FIELDS: {
+  slug: BrandImageSlug;
+  key: 'logo' | 'logoDark' | 'icon' | 'iconDark';
+  label: 'imgLogo' | 'imgLogoDark' | 'imgIcon' | 'imgIconDark';
+  hint: 'imgHintLogo' | 'imgHintLogoDark' | 'imgHintIcon' | 'imgHintIconDark';
+  dark: boolean;
+  square: boolean;
+  inputId: string;
+}[] = [
+  { slug: 'logo', key: 'logo', label: 'imgLogo', hint: 'imgHintLogo', dark: false, square: false, inputId: 'firma-logo-datei' },
+  { slug: 'logo-dark', key: 'logoDark', label: 'imgLogoDark', hint: 'imgHintLogoDark', dark: true, square: false, inputId: 'firma-logo-dunkel-datei' },
+  { slug: 'icon', key: 'icon', label: 'imgIcon', hint: 'imgHintIcon', dark: false, square: true, inputId: 'firma-icon-datei' },
+  { slug: 'icon-dark', key: 'iconDark', label: 'imgIconDark', hint: 'imgHintIconDark', dark: true, square: true, inputId: 'firma-icon-dunkel-datei' },
+];
+
+/** Ein Markenbild: Vorschau auf dem passenden Grund, Ersetzen und Entfernen (je mit eigenem Nachweis-Dialog). */
+function ImageField({
+  field,
+  info,
+  onChanged,
+  totpPossible,
 }: {
-  logo: IssuerLogoInfo | null;
-  accent: string;
-  onAccentChange: (hex: string) => void;
-  /** Nach Hochladen oder Entfernen: Elternkomponente lädt den Stand neu. */
-  onLogoChanged: () => Promise<void> | void;
-  /** Ob der Nachweis-Dialog den Umschalter auf die Authenticator-App anbietet. */
-  totpPossible?: boolean;
+  field: (typeof IMAGE_FIELDS)[number];
+  info: IssuerLogoInfo | null | undefined;
+  onChanged: () => Promise<void> | void;
+  totpPossible: boolean;
 }) {
   const t = useT();
   const toast = useToast();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [logoError, setLogoError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // [M12] Logo hochladen und entfernen stehen hinter dem zweiten Faktor. Der
+  // [M12] Hochladen und Entfernen stehen hinter dem zweiten Faktor. Der
   // Upload ist ein rohes Bild, der Nachweis geht deshalb als Kopf mit; die
   // Handlung wird für die Wiederholung nach dem Dialog gemerkt.
   const evidenceState = useSecondFactorEvidence();
   const [pending, setPending] = useState<
     { kind: 'upload'; file: File } | { kind: 'remove' } | null
   >(null);
+  const label = t(`firma.${field.label}`);
+  const has = info?.hasLogo === true;
+  const src = has ? publicLogoUrl(info?.sha256, field.slug) : null;
+
+  async function chooseFile(file: File | undefined) {
+    if (!file) return;
+    let problem: string | null = null;
+    const fileProblem = validateLogoFile(file);
+    if (fileProblem) {
+      problem = t(
+        fileProblem === 'type' ? 'firma.imgErrType' : fileProblem === 'size' ? 'firma.imgErrSize' : 'firma.imgErrEmpty',
+      );
+    } else if (field.square) {
+      const size = await readImageSize(file);
+      const iconProblem = validateIconSize(size);
+      if (iconProblem === 'unreadable') problem = t('firma.imgErrUnreadable');
+      else if (iconProblem === 'not_square') {
+        problem = t('firma.imgErrSquare', { width: size!.width, height: size!.height });
+      } else if (iconProblem === 'too_small') problem = t('firma.imgErrSmall');
+    }
+    if (problem) {
+      setError(problem);
+      if (fileInput.current) fileInput.current.value = '';
+      return;
+    }
+    await run({ kind: 'upload', file });
+  }
+
+  async function run(
+    action: { kind: 'upload'; file: File } | { kind: 'remove' },
+    evidence?: SecondFactorEvidence,
+  ) {
+    setError(null);
+    setBusy(true);
+    try {
+      if (action.kind === 'upload') await uploadIssuerLogo(action.file, evidence, field.slug);
+      else await deleteIssuerLogo(evidence, field.slug);
+      evidenceState.close();
+      setPending(null);
+      await onChanged();
+      toast.show(action.kind === 'upload' ? t('firma.imgUploaded') : t('firma.imgRemoved'));
+    } catch (f) {
+      if (evidenceState.handle(f, evidence)) {
+        setPending(action);
+        return;
+      }
+      evidenceState.close();
+      setPending(null);
+      setError(
+        errorText(f, action.kind === 'upload' ? t('firma.imgUploadFailed') : t('firma.imgRemoveFailed')),
+      );
+    } finally {
+      setBusy(false);
+      if (fileInput.current) fileInput.current.value = '';
+    }
+  }
+
+  return (
+    <section
+      aria-labelledby={`${field.inputId}-titel`}
+      className="rounded-lg border border-rahmen bg-flaeche p-4"
+    >
+      <h4 id={`${field.inputId}-titel`} className="text-sm font-semibold text-text">
+        {label}
+      </h4>
+      <p className="mb-3 mt-1 text-sm text-leise">{t(`firma.${field.hint}`)}</p>
+      <div
+        className="mb-3 grid h-24 place-items-center rounded-md border border-rahmen p-2"
+        style={{ background: field.dark ? PREVIEW_DARK_BACKGROUND : PREVIEW_LIGHT_BACKGROUND }}
+      >
+        {src ? (
+          <img
+            src={src}
+            alt={t('firma.imgPreviewAlt', { label })}
+            className="max-h-full max-w-full object-contain"
+          />
+        ) : (
+          <span className={`text-sm ${field.dark ? 'text-white/70' : 'text-leise'}`}>{t('firma.imgNone')}</span>
+        )}
+      </div>
+      <input
+        ref={fileInput}
+        id={field.inputId}
+        type="file"
+        accept="image/png,image/jpeg"
+        hidden
+        onChange={(e) => void chooseFile(e.target.files?.[0])}
+      />
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="secondary"
+          loading={busy}
+          aria-label={t('firma.imgAction', { action: has ? t('firma.imgReplace') : t('firma.imgChoose'), label })}
+          onClick={() => fileInput.current?.click()}
+        >
+          {has ? t('firma.imgReplace') : t('firma.imgChoose')}
+        </Button>
+        {has && (
+          <Button
+            variant="ghost"
+            disabled={busy}
+            aria-label={t('firma.imgAction', { action: t('firma.imgRemove'), label })}
+            onClick={() => void run({ kind: 'remove' })}
+          >
+            {t('firma.imgRemove')}
+          </Button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-gefahr">
+          {error}
+        </p>
+      )}
+      <SecondFactorEvidenceDialog
+        open={evidenceState.open}
+        title={t('firma.logoEvidenceTitle')}
+        declaration={t('firma.logoEvidenceDeclaration')}
+        totpPossible={totpPossible}
+        loading={busy}
+        error={evidenceState.error}
+        onCancel={() => {
+          evidenceState.close();
+          setPending(null);
+        }}
+        onConfirm={(evidence) => {
+          if (pending) void run(pending, evidence);
+        }}
+      />
+    </section>
+  );
+}
+
+export function IssuerBranding({
+  logo,
+  logoDark,
+  icon,
+  iconDark,
+  accent,
+  onAccentChange,
+  onLogoChanged,
+  totpPossible = false,
+}: {
+  logo: IssuerLogoInfo | null;
+  logoDark?: IssuerLogoInfo | null;
+  icon?: IssuerLogoInfo | null;
+  iconDark?: IssuerLogoInfo | null;
+  accent: string;
+  onAccentChange: (hex: string) => void;
+  /** Nach Hochladen oder Entfernen eines Bildes: Elternkomponente lädt den Stand neu. */
+  onLogoChanged: () => Promise<void> | void;
+  /** Ob der Nachweis-Dialog den Umschalter auf die Authenticator-App anbietet. */
+  totpPossible?: boolean;
+}) {
+  const t = useT();
+  const infos = { logo, logoDark, icon, iconDark };
 
   const check = accentCheck(accent);
   const hexValid = check.error !== 'format';
@@ -75,128 +244,30 @@ export function IssuerBranding({
   const previewDark =
     hexValid && check.accentOnDark ? darkAccentTokens(check.accentOnDark) : null;
 
-  async function chooseFile(file: File | undefined) {
-    if (!file) return;
-    const problem = validateLogoFile(file);
-    if (problem) {
-      setLogoError(
-        problem === 'type'
-          ? t('firma.logoErrType')
-          : problem === 'size'
-            ? t('firma.logoErrSize')
-            : t('firma.logoErrEmpty'),
-      );
-      if (fileInput.current) fileInput.current.value = '';
-      return;
-    }
-    await runLogo({ kind: 'upload', file });
-  }
-
-  async function removeLogo() {
-    await runLogo({ kind: 'remove' });
-  }
-
-  async function runLogo(
-    action: { kind: 'upload'; file: File } | { kind: 'remove' },
-    evidence?: SecondFactorEvidence,
-  ) {
-    setLogoError(null);
-    setBusy(true);
-    try {
-      if (action.kind === 'upload') await uploadIssuerLogo(action.file, evidence);
-      else await deleteIssuerLogo(evidence);
-      evidenceState.close();
-      setPending(null);
-      await onLogoChanged();
-      toast.show(action.kind === 'upload' ? t('firma.logoUploaded') : t('firma.logoRemoved'));
-    } catch (f) {
-      if (evidenceState.handle(f, evidence)) {
-        setPending(action);
-        return;
-      }
-      evidenceState.close();
-      setPending(null);
-      setLogoError(
-        errorText(
-          f,
-          action.kind === 'upload' ? t('firma.logoUploadFailed') : t('firma.logoRemoveFailed'),
-        ),
-      );
-    } finally {
-      setBusy(false);
-      if (fileInput.current) fileInput.current.value = '';
-    }
-  }
-
-  const hasLogo = logo?.hasLogo === true;
-  const logoSrc = hasLogo ? publicLogoUrl(logo?.sha256) : null;
-
   return (
     <>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section
-          aria-labelledby="firma-logo-titel"
-          className="rounded-lg border border-rahmen bg-flaeche p-5"
-        >
-          <h3 id="firma-logo-titel" className="text-base font-semibold text-text">
-            {t('firma.logoHeading')}
-          </h3>
-          <p id="firma-logo-hinweis" className="mb-3 mt-1 text-sm text-leise">
-            {t('firma.logoHint')}
-          </p>
-          {logoSrc ? (
-            <div className="mb-3 grid grid-cols-2 gap-3">
-              {[
-                { id: 'hell', label: t('firma.logoPreviewLight'), background: PREVIEW_LIGHT_BACKGROUND },
-                { id: 'dunkel', label: t('firma.logoPreviewDark'), background: PREVIEW_DARK_BACKGROUND },
-              ].map((box) => (
-                <figure key={box.id} className="m-0">
-                  <div
-                    className="grid h-24 place-items-center rounded-md border border-rahmen p-2"
-                    style={{ background: box.background }}
-                  >
-                    <img
-                      src={logoSrc}
-                      alt={t('firma.logoPreviewAlt')}
-                      className="max-h-full max-w-full object-contain"
-                    />
-                  </div>
-                  <figcaption className="mt-1 text-sm text-leise">{box.label}</figcaption>
-                </figure>
-              ))}
-            </div>
-          ) : (
-            <p className="mb-3 text-sm text-leise">{t('firma.logoNone')}</p>
-          )}
-          <input
-            ref={fileInput}
-            id="firma-logo-datei"
-            type="file"
-            accept="image/png,image/jpeg"
-            hidden
-            onChange={(e) => void chooseFile(e.target.files?.[0])}
-          />
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="secondary"
-              loading={busy}
-              onClick={() => fileInput.current?.click()}
-            >
-              {hasLogo ? t('firma.logoReplace') : t('firma.logoChoose')}
-            </Button>
-            {hasLogo && (
-              <Button variant="ghost" disabled={busy} onClick={() => void removeLogo()}>
-                {t('firma.logoRemove')}
-              </Button>
-            )}
-          </div>
-          {logoError && (
-            <p role="alert" className="mt-2 text-sm text-gefahr">
-              {logoError}
-            </p>
-          )}
-        </section>
+      <section
+        aria-labelledby="firma-logo-titel"
+        className="mb-4 rounded-lg border border-rahmen bg-flaeche p-5"
+      >
+        <h3 id="firma-logo-titel" className="text-base font-semibold text-text">
+          {t('firma.logoHeading')}
+        </h3>
+        <p className="mb-3 mt-1 text-sm text-leise">{t('firma.logoHint')}</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {IMAGE_FIELDS.map((field) => (
+            <ImageField
+              key={field.slug}
+              field={field}
+              info={infos[field.key]}
+              onChanged={onLogoChanged}
+              totpPossible={totpPossible}
+            />
+          ))}
+        </div>
+      </section>
 
+      <div>
         <section
           aria-labelledby="firma-akzent-titel"
           className="rounded-lg border border-rahmen bg-flaeche p-5"
@@ -308,21 +379,6 @@ export function IssuerBranding({
         </section>
       </div>
 
-      <SecondFactorEvidenceDialog
-        open={evidenceState.open}
-        title={t('firma.logoEvidenceTitle')}
-        declaration={t('firma.logoEvidenceDeclaration')}
-        totpPossible={totpPossible}
-        loading={busy}
-        error={evidenceState.error}
-        onCancel={() => {
-          evidenceState.close();
-          setPending(null);
-        }}
-        onConfirm={(evidence) => {
-          if (pending) void runLogo(pending, evidence);
-        }}
-      />
     </>
   );
 }

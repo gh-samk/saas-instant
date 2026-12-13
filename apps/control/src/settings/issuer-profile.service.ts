@@ -25,11 +25,29 @@ import {
 } from '../invoices/document/issuer-mapping';
 import { ManifestService } from '../manifest/manifest.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { imageSize } from './image-size';
 
 export const LOGO_MAX_BYTES = 512 * 1024;
 const ID = 'singleton';
 
 export type LogoMime = 'image/png' | 'image/jpeg';
+
+/** Die vier Markenbilder; der Name ist zugleich das Spaltenpräfix in `IssuerProfile`. */
+export const IMAGE_KINDS = ['logo', 'logoDark', 'icon', 'iconDark'] as const;
+export type ImageKind = (typeof IMAGE_KINDS)[number];
+
+/** Adress-Teil in den Routen; `logo` ist das heutige, unveränderte Logo. */
+export const IMAGE_SLUGS: Record<string, ImageKind> = {
+  logo: 'logo',
+  'logo-dark': 'logoDark',
+  icon: 'icon',
+  'icon-dark': 'iconDark',
+};
+
+/** Icons müssen quadratisch sein (Seitenverhältnis 0,9–1,1) und mindestens 32 px messen. */
+export const ICON_MIN_PX = 32;
+export const ICON_RATIO = { min: 0.9, max: 1.1 } as const;
+const isIcon = (kind: ImageKind): boolean => kind === 'icon' || kind === 'iconDark';
 
 /** Die Akzentfarbe ist unbrauchbar (Format oder Kontrast), mit Grund. */
 export class AccentColorInvalidError extends BusinessError {
@@ -45,21 +63,26 @@ export class AccentColorInvalidError extends BusinessError {
   }
 }
 
-/** Das Logo ist kein zulässiges PNG/JPEG oder zu groß. */
+/** Das Bild ist kein zulässiges PNG/JPEG, zu groß oder (Icon) nicht quadratisch. */
 export class LogoInvalidError extends BusinessError {
-  constructor(reason: 'type' | 'too_large' | 'empty' | 'mismatch') {
+  constructor(reason: 'type' | 'too_large' | 'empty' | 'mismatch' | 'unreadable' | 'not_square' | 'too_small') {
     const messages = {
       type: 'Das Logo muss ein PNG oder JPEG sein.',
       too_large: `Das Logo darf höchstens ${LOGO_MAX_BYTES / 1024} KB groß sein.`,
       empty: 'Es wurde keine Bilddatei übermittelt.',
       mismatch: 'Der Dateityp stimmt nicht mit dem Inhalt der Datei überein.',
+      unreadable: 'Die Bilddatei ist beschädigt oder nicht lesbar.',
+      not_square: 'Das Icon muss quadratisch sein (Seitenverhältnis 1:1).',
+      too_small: `Das Icon muss mindestens ${ICON_MIN_PX} × ${ICON_MIN_PX} Pixel groß sein.`,
     } as const;
     super(
       'logo_invalid',
       messages[reason],
       reason === 'too_large'
         ? HttpStatus.PAYLOAD_TOO_LARGE
-        : HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+        : reason === 'not_square' || reason === 'too_small'
+          ? HttpStatus.UNPROCESSABLE_ENTITY
+          : HttpStatus.UNSUPPORTED_MEDIA_TYPE,
       { reason },
     );
   }
@@ -90,6 +113,9 @@ export interface StoredIssuer {
   profile: IssuerProfile;
   accentColor: string | null;
   logo: LogoMeta;
+  logoDark: LogoMeta;
+  icon: LogoMeta;
+  iconDark: LogoMeta;
   updatedAt: string | null;
 }
 
@@ -167,22 +193,36 @@ export class IssuerProfileService implements IssuerProfileSource {
         accentColor: true,
         logoMime: true,
         logoSha256: true,
+        logoDarkMime: true,
+        logoDarkSha256: true,
+        iconMime: true,
+        iconSha256: true,
+        iconDarkMime: true,
+        iconDarkSha256: true,
         updatedAt: true,
-        logo: false,
       },
     });
-    const size = row.logoSha256
-      ? ((await this.prisma.$queryRaw<{ n: number }[]>`SELECT octet_length("logo")::int AS n FROM "IssuerProfile" WHERE id = ${ID}`)[0]?.n ?? null)
-      : null;
+    const sizes = (
+      await this.prisma.$queryRaw<
+        { logo: number | null; logoDark: number | null; icon: number | null; iconDark: number | null }[]
+      >`SELECT octet_length("logo")::int AS "logo", octet_length("logoDark")::int AS "logoDark", octet_length("icon")::int AS "icon", octet_length("iconDark")::int AS "iconDark" FROM "IssuerProfile" WHERE id = ${ID}`
+    )[0];
+    const meta = (kind: ImageKind): LogoMeta => {
+      const sha256 = row[`${kind}Sha256`];
+      return {
+        hasLogo: sha256 !== null,
+        mime: (row[`${kind}Mime`] as LogoMime | null) ?? null,
+        sha256,
+        sizeBytes: sha256 ? (sizes?.[kind] ?? null) : null,
+      };
+    };
     return {
       profile: normalizeProfile(row.data),
       accentColor: row.accentColor,
-      logo: {
-        hasLogo: row.logoSha256 !== null,
-        mime: (row.logoMime as LogoMime | null) ?? null,
-        sha256: row.logoSha256,
-        sizeBytes: size,
-      },
+      logo: meta('logo'),
+      logoDark: meta('logoDark'),
+      icon: meta('icon'),
+      iconDark: meta('iconDark'),
       updatedAt: row.updatedAt.toISOString(),
     };
   }
@@ -220,10 +260,19 @@ export class IssuerProfileService implements IssuerProfileSource {
     accentColor: string | null;
     accentOnDark: string | null;
     hasLogo: boolean;
+    hasLogoDark: boolean;
+    hasIcon: boolean;
+    hasIconDark: boolean;
   }> {
     const row = await this.prisma.issuerProfile.findUnique({
       where: { id: ID },
-      select: { accentColor: true, logoSha256: true },
+      select: {
+        accentColor: true,
+        logoSha256: true,
+        logoDarkSha256: true,
+        iconSha256: true,
+        iconDarkSha256: true,
+      },
     });
     const accent = row?.accentColor ?? null;
     const check = accent !== null ? validateAccentColor(accent) : null;
@@ -231,6 +280,9 @@ export class IssuerProfileService implements IssuerProfileSource {
       accentColor: check?.valid ? accent : null,
       accentOnDark: check?.valid ? (check.accentOnDark ?? null) : null,
       hasLogo: (row?.logoSha256 ?? null) !== null,
+      hasLogoDark: (row?.logoDarkSha256 ?? null) !== null,
+      hasIcon: (row?.iconSha256 ?? null) !== null,
+      hasIconDark: (row?.iconDarkSha256 ?? null) !== null,
     };
   }
 
@@ -300,6 +352,7 @@ export class IssuerProfileService implements IssuerProfileSource {
     declaredMime: string | undefined,
     user: Pick<SessionUser, 'id' | 'username'>,
     source: InquirySource,
+    kind: ImageKind = 'logo',
   ): Promise<IssuerResponse> {
     if (data.length === 0) throw new LogoInvalidError('empty');
     if (data.length > LOGO_MAX_BYTES) throw new LogoInvalidError('too_large');
@@ -308,12 +361,19 @@ export class IssuerProfileService implements IssuerProfileSource {
     if (declaredMime !== undefined && declaredMime.split(';')[0]!.trim() !== mime) {
       throw new LogoInvalidError('mismatch');
     }
+    if (isIcon(kind)) {
+      const size = imageSize(data, mime);
+      if (!size || size.width === 0 || size.height === 0) throw new LogoInvalidError('unreadable');
+      const ratio = size.width / size.height;
+      if (ratio < ICON_RATIO.min || ratio > ICON_RATIO.max) throw new LogoInvalidError('not_square');
+      if (Math.min(size.width, size.height) < ICON_MIN_PX) throw new LogoInvalidError('too_small');
+    }
     const sha256 = createHash('sha256').update(data).digest('hex');
     await this.ensureRow();
     await this.prisma.$transaction(async (tx) => {
       await tx.issuerProfile.update({
         where: { id: ID },
-        data: { logo: data, logoMime: mime, logoSha256: sha256, updatedBy: user.id },
+        data: { [kind]: data, [`${kind}Mime`]: mime, [`${kind}Sha256`]: sha256, updatedBy: user.id },
       });
       await this.audit.log(
         {
@@ -322,7 +382,7 @@ export class IssuerProfileService implements IssuerProfileSource {
           action: AUDIT_ACTION.issuerUpdated,
           objectType: 'IssuerProfile',
           objectId: ID,
-          afterValue: { logo: 'set', mime, sha256, sizeBytes: data.length },
+          afterValue: { [kind]: 'set', mime, sha256, sizeBytes: data.length },
           ip: source.ip,
           userAgent: source.userAgent,
         },
@@ -335,12 +395,13 @@ export class IssuerProfileService implements IssuerProfileSource {
   async deleteLogo(
     user: Pick<SessionUser, 'id' | 'username'>,
     source: InquirySource,
+    kind: ImageKind = 'logo',
   ): Promise<IssuerResponse> {
     await this.ensureRow();
     await this.prisma.$transaction(async (tx) => {
       await tx.issuerProfile.update({
         where: { id: ID },
-        data: { logo: null, logoMime: null, logoSha256: null, updatedBy: user.id },
+        data: { [kind]: null, [`${kind}Mime`]: null, [`${kind}Sha256`]: null, updatedBy: user.id },
       });
       await this.audit.log(
         {
@@ -349,7 +410,7 @@ export class IssuerProfileService implements IssuerProfileSource {
           action: AUDIT_ACTION.issuerUpdated,
           objectType: 'IssuerProfile',
           objectId: ID,
-          afterValue: { logo: 'removed' },
+          afterValue: { [kind]: 'removed' },
           ip: source.ip,
           userAgent: source.userAgent,
         },
@@ -359,17 +420,18 @@ export class IssuerProfileService implements IssuerProfileSource {
     return this.getResponse();
   }
 
-  /** Die Logo-Bytes für die öffentliche Auslieferung. */
-  async logoFile(): Promise<{ data: Buffer; mime: LogoMime; sha256: string } | null> {
+  /** Die Bild-Bytes für die öffentliche Auslieferung. */
+  async logoFile(
+    kind: ImageKind = 'logo',
+  ): Promise<{ data: Buffer; mime: LogoMime; sha256: string } | null> {
     const row = await this.prisma.issuerProfile.findUnique({
       where: { id: ID },
-      select: { logo: true, logoMime: true, logoSha256: true },
+      select: { [kind]: true, [`${kind}Mime`]: true, [`${kind}Sha256`]: true },
     });
-    if (!row?.logo || !row.logoMime || !row.logoSha256) return null;
-    return {
-      data: Buffer.from(row.logo),
-      mime: row.logoMime as LogoMime,
-      sha256: row.logoSha256,
-    };
+    const data = row?.[kind] as Uint8Array | null | undefined;
+    const mime = row?.[`${kind}Mime`] as string | null | undefined;
+    const sha256 = row?.[`${kind}Sha256`] as string | null | undefined;
+    if (!data || !mime || !sha256) return null;
+    return { data: Buffer.from(data), mime: mime as LogoMime, sha256 };
   }
 }

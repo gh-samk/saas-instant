@@ -21,6 +21,11 @@ const fetchIssuer = vi.fn();
 const saveIssuer = vi.fn();
 const uploadIssuerLogo = vi.fn();
 const deleteIssuerLogo = vi.fn();
+const readImageSize = vi.fn();
+vi.mock('../lib/issuer-logo', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/issuer-logo')>()),
+  readImageSize: (...a: unknown[]) => readImageSize(...a),
+}));
 vi.mock('../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
   fetchIssuer: (...a: unknown[]) => fetchIssuer(...a),
@@ -83,6 +88,8 @@ beforeEach(() => {
   saveIssuer.mockReset();
   uploadIssuerLogo.mockReset();
   deleteIssuerLogo.mockReset();
+  readImageSize.mockReset();
+  window.localStorage.clear();
 });
 
 describe('Formularfelder je Rechtsform', () => {
@@ -239,6 +246,51 @@ describe('Vollständigkeitsanzeige', () => {
   it('haftet kompakt oben, damit die Anzeige beim Scrollen sichtbar bleibt', async () => {
     await renderCard(emptyIssuerProfile('gmbh'));
     expect(screen.getByTestId('issuer-incomplete').className).toMatch(/\bsticky\b/);
+  });
+
+  describe('Anzeige „vollständig"', () => {
+    const complete: IssuerProfile = {
+      ...emptyIssuerProfile('einzelunternehmen'),
+      name: 'Erika Mustermann',
+      ownerName: 'Erika Mustermann',
+      street: 'Musterstraße 1',
+      postalCode: '99999',
+      city: 'Musterstadt',
+      iban: 'DE89370400440532013000',
+      vatId: '',
+      taxNumber: '12/345/67890',
+    };
+
+    it('haftet nicht und lässt sich ausblenden; die Wahl bleibt nach dem Neuladen', async () => {
+      const view = await renderCard(complete);
+      const box = screen.getByTestId('issuer-complete');
+      expect(box.className).not.toMatch(/\bsticky\b/);
+      fireEvent.click(within(box).getByRole('button', { name: 'Ausblenden' }));
+      expect(screen.queryByTestId('issuer-complete')).toBeNull();
+      view.unmount();
+      await renderCard(complete);
+      expect(screen.queryByTestId('issuer-complete')).toBeNull();
+    });
+
+    it('unvollständig: haftet und hat keine Ausblenden-Schaltfläche', async () => {
+      await renderCard(emptyIssuerProfile('gmbh'));
+      const box = screen.getByTestId('issuer-incomplete');
+      expect(box.className).toMatch(/\bsticky\b/);
+      expect(within(box).queryByRole('button', { name: 'Ausblenden' })).toBeNull();
+    });
+
+    it('wird es wieder unvollständig, erscheint die Anzeige; danach wieder vollständig mit Ausblenden', async () => {
+      window.localStorage.setItem('saas-instant.issuer-complete-dismissed', '1');
+      await renderCard(complete);
+      expect(screen.queryByTestId('issuer-complete')).toBeNull();
+      fireEvent.change(screen.getByLabelText(/^Steuernummer/), { target: { value: '' } });
+      expect(screen.getByTestId('issuer-incomplete')).toBeInTheDocument();
+      expect(window.localStorage.getItem('saas-instant.issuer-complete-dismissed')).toBeNull();
+      fireEvent.change(screen.getByLabelText(/^Steuernummer/), { target: { value: '12/345/67890' } });
+      expect(
+        within(screen.getByTestId('issuer-complete')).getByRole('button', { name: 'Ausblenden' }),
+      ).toBeInTheDocument();
+    });
   });
 
   describe('haftend', () => {
@@ -427,7 +479,7 @@ describe('Speicherleiste', () => {
     fireEvent.change(document.getElementById('firma-logo-datei')!, {
       target: { files: [new File(['x'], 'logo.png', { type: 'image/png' })] },
     });
-    await screen.findAllByAltText('Vorschau des Logos');
+    await screen.findAllByAltText('Vorschau: Logo – heller Modus');
     expect(screen.queryByRole('region', { name: 'Firmendaten speichern' })).toBeNull();
   });
 });
@@ -463,11 +515,64 @@ describe('Logo', () => {
       target: { files: [new File(['x'], 'logo.png', { type: 'image/png' })] },
     });
     await waitFor(() => expect(uploadIssuerLogo).toHaveBeenCalledTimes(1));
-    const images = await screen.findAllByAltText('Vorschau des Logos');
-    expect(images).toHaveLength(2);
-    expect(images[0]).toHaveAttribute('src', '/api/public/logo?v=abc123');
-    expect(screen.getByText('Auf hellem Grund')).toBeInTheDocument();
-    expect(screen.getByText('Auf dunklem Grund')).toBeInTheDocument();
+    const image = await screen.findByAltText('Vorschau: Logo – heller Modus');
+    expect(image).toHaveAttribute('src', '/api/public/logo?v=abc123');
+    expect(uploadIssuerLogo.mock.calls[0]?.[2]).toBe('logo');
+    // Die drei optionalen Felder bleiben leer.
+    expect(screen.getAllByText('Noch nichts hinterlegt.')).toHaveLength(3);
+  });
+
+  it('zeigt vier Felder und lädt das dunkle Logo unter eigener Adresse hoch', async () => {
+    uploadIssuerLogo.mockResolvedValue(null);
+    await renderCard();
+    openBranding();
+    for (const label of ['Logo – heller Modus', 'Logo – dunkler Modus', 'Icon – heller Modus', 'Icon – dunkler Modus']) {
+      expect(screen.getByRole('heading', { name: label })).toBeInTheDocument();
+    }
+    fireEvent.change(document.getElementById('firma-logo-dunkel-datei')!, {
+      target: { files: [new File(['x'], 'dunkel.png', { type: 'image/png' })] },
+    });
+    await waitFor(() => expect(uploadIssuerLogo).toHaveBeenCalledTimes(1));
+    expect(uploadIssuerLogo.mock.calls[0]?.[2]).toBe('logo-dark');
+    expect(readImageSize).not.toHaveBeenCalled();
+  });
+
+  describe('Icon', () => {
+    const iconInput = () => document.getElementById('firma-icon-datei') as HTMLInputElement;
+    const png = () => new File(['x'], 'icon.png', { type: 'image/png' });
+
+    it('lehnt ein nicht quadratisches Icon mit verständlicher Meldung ab', async () => {
+      readImageSize.mockResolvedValue({ width: 400, height: 100 });
+      await renderCard();
+      openBranding();
+      fireEvent.change(iconInput(), { target: { files: [png()] } });
+      expect(await screen.findByRole('alert')).toHaveTextContent('muss quadratisch sein');
+      expect(screen.getByRole('alert')).toHaveTextContent('400 × 100');
+      expect(uploadIssuerLogo).not.toHaveBeenCalled();
+    });
+
+    it('lehnt ein zu kleines Icon ab, nimmt aber 32 px an', async () => {
+      readImageSize.mockResolvedValueOnce({ width: 16, height: 16 });
+      uploadIssuerLogo.mockResolvedValue(null);
+      await renderCard();
+      openBranding();
+      fireEvent.change(iconInput(), { target: { files: [png()] } });
+      expect(await screen.findByRole('alert')).toHaveTextContent('mindestens 32 × 32');
+      readImageSize.mockResolvedValueOnce({ width: 32, height: 34 });
+      fireEvent.change(iconInput(), { target: { files: [png()] } });
+      await waitFor(() => expect(uploadIssuerLogo).toHaveBeenCalledTimes(1));
+      expect(uploadIssuerLogo.mock.calls[0]?.[2]).toBe('icon');
+    });
+
+    it('prüft zuerst den Dateityp, dann erst die Maße', async () => {
+      await renderCard();
+      openBranding();
+      fireEvent.change(iconInput(), {
+        target: { files: [new File(['x'], 'icon.svg', { type: 'image/svg+xml' })] },
+      });
+      expect(await screen.findByRole('alert')).toHaveTextContent('Nur PNG oder JPEG');
+      expect(readImageSize).not.toHaveBeenCalled();
+    });
   });
 
   it('entfernt das Logo', async () => {
@@ -478,10 +583,10 @@ describe('Logo', () => {
     });
     openBranding();
     fetchIssuer.mockResolvedValue(settings(emptyIssuerProfile('einzelunternehmen')));
-    await user.click(screen.getByRole('button', { name: 'Logo entfernen' }));
+    await user.click(screen.getByRole('button', { name: 'Entfernen: Logo – heller Modus' }));
     await waitFor(() => expect(deleteIssuerLogo).toHaveBeenCalled());
-    await waitFor(() => expect(screen.queryByAltText('Vorschau des Logos')).toBeNull());
-    expect(screen.getByText('Noch kein Logo hinterlegt.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByAltText('Vorschau: Logo – heller Modus')).toBeNull());
+    expect(screen.getAllByText('Noch nichts hinterlegt.')).toHaveLength(4);
   });
 });
 

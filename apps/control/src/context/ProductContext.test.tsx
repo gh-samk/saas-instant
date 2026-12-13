@@ -173,3 +173,48 @@ describe('Akzentfarbe und Logo aus /api/public-config', () => {
     expect(styleText()).toBeNull();
   });
 });
+
+describe('Markenbilder je Farbschema', () => {
+  function Images() {
+    const p = useProduct();
+    return (
+      <p data-testid="img">
+        {p.logoUrl ?? '-'}|{p.iconUrl ?? '-'}
+      </p>
+    );
+  }
+  afterEach(() => document.documentElement.removeAttribute('data-theme'));
+
+  async function show(config: Record<string, unknown>, theme: 'light' | 'dark') {
+    document.documentElement.setAttribute('data-theme', theme);
+    stubConfig({ productName: 'X', bound: true, hasLogo: true, ...config });
+    render(
+      <ProductProvider>
+        <Images />
+      </ProductProvider>,
+    );
+  }
+
+  it('hell: Logo hell und Icon hell', async () => {
+    await show({ hasLogoDark: true, hasIcon: true, hasIconDark: true }, 'light');
+    await waitFor(() =>
+      expect(screen.getByTestId('img')).toHaveTextContent('/api/public/logo|/api/public/logo/icon'),
+    );
+  });
+
+  it('dunkel: nimmt die dunklen Bilder, ändert das Tab-Icon aber nicht', async () => {
+    await show({ hasLogoDark: true, hasIcon: true, hasIconDark: true }, 'dark');
+    await waitFor(() =>
+      expect(screen.getByTestId('img')).toHaveTextContent(
+        '/api/public/logo/logo-dark|/api/public/logo/icon-dark',
+      ),
+    );
+    expect(document.querySelector('link[rel="icon"]')).toHaveAttribute('href', '/api/public/logo/icon');
+  });
+
+  it('dunkel ohne dunkle Bilder: Rückfall auf hell, ohne Icon bleibt es leer', async () => {
+    await show({}, 'dark');
+    await waitFor(() => expect(screen.getByTestId('img')).toHaveTextContent('/api/public/logo|-'));
+  });
+});
+

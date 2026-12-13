@@ -4,6 +4,8 @@ import {
   Delete,
   Get,
   HttpCode,
+  NotFoundException,
+  Param,
   Post,
   Put,
   Req,
@@ -24,9 +26,11 @@ import { RoleGuard } from '../common/guards/role.guard';
 import { sourceFrom } from '../common/inquiry-source';
 import { IssuerUpdateDto } from './dto/issuer.dto';
 import {
+  IMAGE_SLUGS,
   IssuerProfileService,
   LOGO_MAX_BYTES,
   LogoInvalidError,
+  type ImageKind,
   type IssuerResponse,
 } from './issuer-profile.service';
 
@@ -51,6 +55,13 @@ export function readBody(req: Request, max: number): Promise<Buffer> {
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
+}
+
+/** `logo`, `logo-dark`, `icon`, `icon-dark` → Bildart; alles andere ist unbekannt (404). */
+function kindOf(slug: string): ImageKind {
+  const kind = IMAGE_SLUGS[slug];
+  if (!kind || !Object.hasOwn(IMAGE_SLUGS, slug)) throw new NotFoundException();
+  return kind;
 }
 
 /**
@@ -90,41 +101,61 @@ export class IssuerSettingsController {
   }
 
   @RequireAdmin()
-  @Post('logo')
+  @Post(':slug')
   @HttpCode(200)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   async uploadLogo(
+    @Param('slug') slug: string,
     @LoggedInUser() user: SessionUser,
     @Req() req: Request,
   ): Promise<IssuerResponse> {
+    const kind = kindOf(slug);
     const declared = req.headers['content-type'];
     const data = await readBody(req, LOGO_MAX_BYTES);
-    return this.issuer.setLogo(data, declared, user, sourceFrom(req));
+    return this.issuer.setLogo(data, declared, user, sourceFrom(req), kind);
   }
 
   @RequireAdmin()
-  @Delete('logo')
+  @Delete(':slug')
   @HttpCode(200)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   async deleteLogo(
+    @Param('slug') slug: string,
     @LoggedInUser() user: SessionUser,
     @Req() req: Request,
   ): Promise<IssuerResponse> {
-    return this.issuer.deleteLogo(user, sourceFrom(req));
+    return this.issuer.deleteLogo(user, sourceFrom(req), kindOf(slug));
   }
 }
 
-/** Das Logo, anonym und rein lesend: die Anmeldeseite braucht es vor der Anmeldung. */
-@AllowWhileLocked('Logo der Anmeldeseite, unverschlüsselt')
+/**
+ * Logo und Icons, anonym und rein lesend: Anmeldeseite und Tab-Icon brauchen
+ * sie vor der Anmeldung. `GET /public/logo` ist das Logo (hell), darunter
+ * `logo-dark`, `icon` und `icon-dark`.
+ */
+@AllowWhileLocked('Logo und Icons der Anmeldeseite, unverschlüsselt')
 @Controller('public/logo')
 export class PublicLogoController {
   constructor(private readonly issuer: IssuerProfileService) {}
 
   @Get()
   async logo(@Req() req: Request, @Res() res: Response): Promise<void> {
-    const file = await this.issuer.logoFile();
+    await this.send('logo', req, res);
+  }
+
+  @Get(':slug')
+  async image(
+    @Param('slug') slug: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
+    await this.send(kindOf(slug), req, res);
+  }
+
+  private async send(kind: ImageKind, req: Request, res: Response): Promise<void> {
+    const file = await this.issuer.logoFile(kind);
     if (!file) {
-      res.status(404).json({ error: { code: 'not_found', message: 'Kein Logo hinterlegt.' } });
+      res.status(404).json({ error: { code: 'not_found', message: 'Kein Bild hinterlegt.' } });
       return;
     }
     const etag = `"${file.sha256}"`;
