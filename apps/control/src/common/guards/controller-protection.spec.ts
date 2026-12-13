@@ -142,7 +142,7 @@ const WITHOUT_SECOND_FACTOR_CONTROLLER: Record<string, string> = {
     'Organisation — keine Geheimnisse, keine Kennzahlen. Jede Zeile führt in ' +
     'den Reiter „Instanz" der Organisation, und alles Schreibende bleibt ' +
     'dort hinter den Schranken, die es dort hat. Ein zweiter Faktor vor einer ' +
-    'Liste von Adressen schützte nichts. Dazu `latest-version/:slug`: liefert ' +
+    'Liste von Adressen schützte nichts. Dazu `POST latest-version/:slug` (CSRF-geschützt): liefert ' +
     'nur die neueste Release-Version (öffentliche Tags) und merkt sie in ' +
     '`App.latestVersion`; dieselbe Berechtigung wie das Anlegen.',
   OutboxController:

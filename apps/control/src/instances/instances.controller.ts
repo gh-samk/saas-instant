@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { SessionGuard } from '../common/guards/session.guard';
 import { InstanceListQueryDto } from './dto/instance.dto';
@@ -35,11 +35,12 @@ export class InstancesController {
   }
 
   /**
-   * Die wirklich neueste Release-Version einer App, für den Anlegen-Dialog. Dieselbe Berechtigung wie das Anlegen
+   * Die wirklich neueste Release-Version einer App, für den Anlegen-Dialog. POST, weil der Abruf extern geht und `App.latestVersion` fortschreibt (CSRF-Schutz greift). Dieselbe Berechtigung wie das Anlegen
    * (jede Sitzung, nicht nur Admin). Antwortet nur mit der Version — weder Repository-Adresse noch Fehlertext von git;
    * scheitert der Abruf, kommt ein Fehler, und der Dialog nimmt den gespeicherten Wert.
    */
-  @Get('latest-version/:slug')
+  @Post('latest-version/:slug')
+  @HttpCode(200)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   async latestVersion(@Param('slug') slug: string): Promise<{ latest: string | null }> {
     return { latest: (await this.releases.check(slug)).latest };

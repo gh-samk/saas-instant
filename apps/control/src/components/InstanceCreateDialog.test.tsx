@@ -132,14 +132,29 @@ describe('InstanceCreateDialog: Version', () => {
     expect(fetchLatestVersion).toHaveBeenCalledWith('termind');
   });
 
-  it('fällt bei Fehler der frischen Abfrage auf den gespeicherten Wert zurück, bietet ihn an und schickt ihn mit', async () => {
+  it('fällt bei Fehler der frischen Abfrage auf den gespeicherten Wert zurück und schickt unverändert KEINE Version mit', async () => {
     show();
     const version = await screen.findByLabelText('Version');
     expect(version).toHaveValue('v1.3.0');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Weiter' })).toBeEnabled(), WAIT);
     fireEvent.click(screen.getByRole('button', { name: 'Weiter' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Instanz jetzt anlegen' }));
-    await waitFor(() => expect(createInstance).toHaveBeenCalledWith('c1', { subdomain: 'muster', version: 'v1.3.0' }, undefined));
+    await waitFor(() => expect(createInstance).toHaveBeenCalledWith('c1', { subdomain: 'muster' }, undefined));
+  });
+
+  it('schickt eine vom Nutzer geänderte Version mit', async () => {
+    show();
+    fireEvent.change(await screen.findByLabelText('Version'), { target: { value: 'v1.2.0' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Weiter' })).toBeEnabled(), WAIT);
+    fireEvent.click(screen.getByRole('button', { name: 'Weiter' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Instanz jetzt anlegen' }));
+    await waitFor(() => expect(createInstance).toHaveBeenCalledWith('c1', { subdomain: 'muster', version: 'v1.2.0' }, undefined));
+  });
+
+  it('nimmt bei unbrauchbarem frischem Wert den gespeicherten', async () => {
+    fetchLatestVersion.mockResolvedValue({ latest: 'main' });
+    show();
+    expect(await screen.findByLabelText('Version')).toHaveValue('v1.3.0');
   });
 
   it('reicht die App an die Prüfung der Subdomain und an das Anlegen durch', async () => {
@@ -152,7 +167,7 @@ describe('InstanceCreateDialog: Version', () => {
     await waitFor(() => expect(generateInstancePreview).toHaveBeenCalledWith('c1', 'muster', 'termind'));
     fireEvent.click(await screen.findByRole('button', { name: 'Instanz jetzt anlegen' }));
     await waitFor(() =>
-      expect(createInstance).toHaveBeenCalledWith('c1', { subdomain: 'muster', version: 'v1.3.0' }, 'termind'),
+      expect(createInstance).toHaveBeenCalledWith('c1', { subdomain: 'muster' }, 'termind'),
     );
   });
 
