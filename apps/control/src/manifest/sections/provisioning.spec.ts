@@ -165,6 +165,13 @@ describe('Manifest-Abschnitt provisioning.backup', () => {
     }
   });
 
+  it('Postgres: uploadsPath "/" und Leerzeichen werden abgelehnt', () => {
+    for (const bad of ['/', '/data/a b']) {
+      const { error } = run({ backup: { dbName: 'a', dbUser: 'b', uploadsService: 'app', uploadsPath: bad } });
+      expect(error.join('\n')).toContain('provisioning.backup.uploadsPath');
+    }
+  });
+
   it('Postgres: uploadsPath mit abschliessendem / bleibt gueltig', () => {
     const { value, error } = run({ backup: { dbName: 'a', dbUser: 'b', uploadsService: 'app', uploadsPath: '/app/uploads/' } });
     expect(error).toEqual([]);

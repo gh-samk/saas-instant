@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, symlinkSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -60,6 +60,7 @@ describe('Validierung der Instanzbeschreibung', () => {
     ['/. am Ende uploadsPath', { uploadsService: 'web', uploadsPath: '/data/.' }],
     ['Wurzel-Punkt uploadsPath', { uploadsService: 'web', uploadsPath: '/.' }],
     ['Wurzel als uploadsPath', { uploadsService: 'web', uploadsPath: '/' }],
+    ['Leerzeichen im uploadsPath', { uploadsService: 'web', uploadsPath: '/data/a b' }],
     ['Sonderzeichen im Pfad', { sqlitePath: '/data/a;rm.db' }],
     ['unvollstaendiges Postgres', { sqliteService: undefined, sqlitePath: undefined, dbService: 'db' }],
   ])('lehnt ab: %s', (_n, over) => {
@@ -270,6 +271,27 @@ describe.skipIf(!sqliteModule)('Skripte im Container (echtes node:sqlite)', () =
     expect(run(sqliteRestoreCmd(db), b.stdout).status).toBe(0);
     expect(statSync(db).mode & 0o777).toBe(0o664);
     expect(readdirSync(dir).sort()).toEqual(['andere.db.restore-1', 'app.db']);
+  });
+
+  it('Symlink als Pfad: Zieldatei wird ersetzt, der Link bleibt ein Link', () => {
+    const vol = path.join(dir, 'vol');
+    mkdirSync(vol);
+    const real = path.join(vol, 'real.db');
+    const link = path.join(dir, 'link.db');
+    writeFileSync(real, readFileSync(db));
+    symlinkSync(real, link);
+    const b = run(sqliteBackupCmd(db));
+    expect(run(sqliteRestoreCmd(link), b.stdout).status).toBe(0);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(readFileSync(real).equals(b.stdout)).toBe(true);
+  });
+
+  it('Verzeichnis app.db.restore-5 blockiert die Wiederherstellung nicht', () => {
+    mkdirSync(db + '.restore-5');
+    const b = run(sqliteBackupCmd(db));
+    expect(run(sqliteRestoreCmd(db), b.stdout).status).toBe(0);
+    expect(readFileSync(db).equals(b.stdout)).toBe(true);
+    expect(lstatSync(db + '.restore-5').isDirectory()).toBe(true);
   });
 
   it('Sicherung hinterlaesst keine Arbeitskopie in tmpdir, auch nicht bei abgebrochenem stdout (EPIPE)', async () => {
