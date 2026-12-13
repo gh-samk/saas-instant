@@ -248,8 +248,10 @@ export class IssuerProfileService implements IssuerProfileSource {
   /** Aussteller, Profil, Logo (als data:-URI) und Farbe — für Festschreiben und Dokumente. */
   async currentIssuer(): Promise<CurrentIssuer> {
     await this.ensureRow();
+    // Nur das helle Logo: logoDark/icon/iconDark (je bis 512 KB) brauchen Dokumente nicht.
     const row = await this.prisma.issuerProfile.findUniqueOrThrow({
       where: { id: ID },
+      select: { data: true, accentColor: true, logo: true, logoMime: true },
     });
     const logo =
       row.logo && row.logoMime
