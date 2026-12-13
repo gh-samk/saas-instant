@@ -179,7 +179,7 @@ describe('Markenbilder je Farbschema', () => {
     const p = useProduct();
     return (
       <p data-testid="img">
-        {p.logoUrl ?? '-'}|{p.iconUrl ?? '-'}
+        {p.logoUrl ?? '-'}|{p.iconUrl ?? '-'}|{String(p.logoIsFallback)}|{String(p.iconIsFallback)}
       </p>
     );
   }
@@ -198,7 +198,7 @@ describe('Markenbilder je Farbschema', () => {
   it('hell: Logo hell und Icon hell', async () => {
     await show({ hasLogoDark: true, hasIcon: true, hasIconDark: true }, 'light');
     await waitFor(() =>
-      expect(screen.getByTestId('img')).toHaveTextContent('/api/public/logo|/api/public/logo/icon'),
+      expect(screen.getByTestId('img')).toHaveTextContent('/api/public/logo|/api/public/logo/icon|false|false'),
     );
   });
 
@@ -206,7 +206,7 @@ describe('Markenbilder je Farbschema', () => {
     await show({ hasLogoDark: true, hasIcon: true, hasIconDark: true }, 'dark');
     await waitFor(() =>
       expect(screen.getByTestId('img')).toHaveTextContent(
-        '/api/public/logo/logo-dark|/api/public/logo/icon-dark',
+        '/api/public/logo/logo-dark|/api/public/logo/icon-dark|false|false',
       ),
     );
     expect(document.querySelector('link[rel="icon"]')).toHaveAttribute('href', '/api/public/logo/icon');
@@ -214,7 +214,16 @@ describe('Markenbilder je Farbschema', () => {
 
   it('dunkel ohne dunkle Bilder: Rückfall auf hell, ohne Icon bleibt es leer', async () => {
     await show({}, 'dark');
-    await waitFor(() => expect(screen.getByTestId('img')).toHaveTextContent('/api/public/logo|-'));
+    await waitFor(() => expect(screen.getByTestId('img')).toHaveTextContent('/api/public/logo|-|true|false'));
+  });
+
+  it('dunkel mit Dunkel-Icon, aber hellem Logo: nur das Logo ist Rückfall', async () => {
+    await show({ hasIcon: true, hasIconDark: true }, 'dark');
+    await waitFor(() =>
+      expect(screen.getByTestId('img')).toHaveTextContent(
+        '/api/public/logo|/api/public/logo/icon-dark|true|false',
+      ),
+    );
   });
 });
 

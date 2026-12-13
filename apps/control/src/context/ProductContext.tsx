@@ -33,6 +33,9 @@ export interface ProductValues {
   logoUrl: string | null;
   /** Icon (quadratisch) für das aktive Farbschema, oder null = Seitenleiste fällt auf das Logo zurück. */
   iconUrl: string | null;
+  /** Dunkelmodus, aber das gezeigte Bild ist das helle (kein Dunkel-Logo bzw. -Icon): braucht eine helle Fläche. */
+  logoIsFallback: boolean;
+  iconIsFallback: boolean;
   /** Ist die Verwaltung an eine Software angebunden? */
   bound: boolean;
   /** Soll der Untertitel „Verwaltung" erscheinen? Nein, wenn der Name schon darauf endet. */
@@ -86,6 +89,8 @@ function valuesFor(
     productName: name,
     logoUrl,
     iconUrl: null,
+    logoIsFallback: false,
+    iconIsFallback: false,
     logoDarkUrl: url(extra.hasLogoDark, 'logo-dark'),
     iconLightUrl: url(extra.hasIcon, 'icon'),
     iconDarkUrl: url(extra.hasIconDark, 'icon-dark'),
@@ -274,6 +279,8 @@ export function ProductProvider({ children }: { children: ReactNode }) {
       ...values,
       logoUrl: pickForMode(values.logoUrl, values.logoDarkUrl, dark),
       iconUrl: pickForMode(values.iconLightUrl, values.iconDarkUrl, dark),
+      logoIsFallback: dark && !values.logoDarkUrl && !!values.logoUrl,
+      iconIsFallback: dark && !values.iconDarkUrl && !!values.iconLightUrl,
       refresh,
     }),
     [values, dark, refresh],

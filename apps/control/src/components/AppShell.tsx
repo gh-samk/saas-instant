@@ -194,7 +194,7 @@ export function AppShell() {
   const t = useT();
   const { logout, state } = useAuth();
   const showRole = state?.authMode === 'portal';
-  const { productName, logoUrl, iconUrl, showBrand } = useProduct();
+  const { productName, logoUrl, iconUrl, logoIsFallback, iconIsFallback, showBrand } = useProduct();
   const [drawerOpen, setDrawerOpen] = useState(false);
   // Ab `sm` steht in der Kopfzeile ein Suchfeld-Knopf, darunter ein Such-Knopf
   // (44 px). Beide öffnen dieselbe Kommandopalette; es gibt nur sie, nie ein
@@ -289,14 +289,22 @@ export function AppShell() {
           >
             {logoUrl && !iconUrl ? (
               // Nur ein (meist breites) Logo, kein Icon: eigene Zeile über dem Namen, damit der Name die volle Breite hat.
-              <img src={logoUrl} alt="" className="h-10 max-w-full shrink-0 object-contain object-left" />
+              <img
+                src={logoUrl}
+                alt=""
+                className={`h-10 max-w-full shrink-0 object-contain object-left ${logoIsFallback ? 'rounded-md bg-white p-1' : ''}`}
+              />
             ) : (
               <span
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primaer-soft text-base font-semibold text-primaer-softtext"
                 aria-hidden="true"
               >
                 {iconUrl ? (
-                  <img src={iconUrl} alt="" className="h-8 w-8 rounded-lg object-contain" />
+                  <img
+                    src={iconUrl}
+                    alt=""
+                    className={`h-8 w-8 rounded-lg object-contain ${iconIsFallback ? 'bg-white p-0.5' : ''}`}
+                  />
                 ) : (
                   productName.charAt(0).toUpperCase()
                 )}
@@ -335,7 +343,7 @@ export function AppShell() {
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
-            <span className="text-lg font-semibold text-primaer lg:hidden">
+            <span className="line-clamp-2 min-w-0 flex-1 break-words sm:flex-initial text-lg font-semibold leading-tight text-primaer [hyphens:auto] lg:hidden" lang="de">
               {productName}
             </span>
 
