@@ -416,6 +416,16 @@ export class InstanceService {
       const known = await this.releases.check(subscription.app.slug);
       if (!known.versions.includes(version)) throw new UnknownVersionError(version);
     }
+    // Ohne Angabe gilt die wirklich neueste Version; der Tages-Cron kann hinterherhinken. Schlägt die Abfrage fehl,
+    // bleibt es beim gespeicherten Wert — ein Netzfehler darf das Anlegen nicht verhindern.
+    let pinned = version ?? subscription.app.latestVersion;
+    if (version === undefined) {
+      try {
+        pinned = (await this.releases.check(subscription.app.slug)).latest ?? pinned;
+      } catch (exception) {
+        this.logger.warn(`Neueste Version von ${subscription.app.slug} nicht ermittelt: ${exception instanceof Error ? exception.message : String(exception)}`);
+      }
+    }
     if (subscription.instance !== null && subscription.instance.deletedAt === null) {
       throw new InstanceExistsAlreadyError(subscription.instance.subdomain);
     }
@@ -453,7 +463,7 @@ export class InstanceService {
         metricsTokenEncrypted: this.crypto.encrypt(metricsToken),
         setupTokenEncrypted: this.crypto.encrypt(setupToken),
         // Die Instanz entsteht gepinnt; ohne bekannte Version folgt sie dem Standard-Branch.
-        deployedVersion: version ?? subscription.app.latestVersion,
+        deployedVersion: pinned,
         updateState: 'idle' as const,
         updateMessage: null,
         updateStartedAt: null,

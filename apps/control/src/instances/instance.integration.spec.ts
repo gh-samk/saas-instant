@@ -63,7 +63,7 @@ const config = new ConfigService({
 const instanceContract = new InstanceContractService(config);
 
 /** Baut einen Dienst mit frischer Attrappe — je Fall eine eigene. */
-function build(): { service: InstanceService; mock: ProviderMock } {
+function build(releases: unknown = {}): { service: InstanceService; mock: ProviderMock } {
   const mock = new ProviderMock();
   const provisioning = new InstanceProvisioningService(
     prisma,
@@ -76,13 +76,13 @@ function build(): { service: InstanceService; mock: ProviderMock } {
     async () => true,
     crypto,
   );
-  const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)), undefined, {} as never);
+  const service = new InstanceService(prisma, audit, crypto, instanceContract, provisioning, registryOf(mockProvisioner(mock)), undefined, releases as never);
   return { service, mock };
 }
 
 /** Legt Organisation und bestätigte Vorschau an — der reguläre Weg. */
-async function withPreview(subdomain: string) {
-  const { service, mock } = build();
+async function withPreview(subdomain: string, releases: unknown = {}) {
+  const { service, mock } = build(releases);
   const company = await createCompany(PREFIX);
   await service.createPreview(company.subscriptionId, subdomain, ACTOR, SOURCE);
   return { service, mock, company };
@@ -150,6 +150,31 @@ describe('Pflicht-Vorschau — serverseitig erzwungen', () => {
     await expect(
       service.create(company.subscriptionId, 'vorschau-einmal', ACTOR, SOURCE),
     ).rejects.toBeInstanceOf(InstanceExistsAlreadyError);
+  });
+});
+
+describe('Version beim Anlegen ohne Angabe', () => {
+  async function createdVersion(subdomain: string, releases: unknown): Promise<string | null> {
+    const { service, company } = await withPreview(subdomain, releases);
+    const sub = await prisma.subscription.findUniqueOrThrow({ where: { id: company.subscriptionId }, select: { appId: true } });
+    await prisma.app.update({ where: { id: sub.appId }, data: { latestVersion: 'v1.0.0' } });
+    try {
+      await service.create(company.subscriptionId, subdomain, ACTOR, SOURCE);
+      return (await prisma.instance.findUniqueOrThrow({ where: { subscriptionId: company.subscriptionId } })).deployedVersion;
+    } finally {
+      await prisma.app.update({ where: { id: sub.appId }, data: { latestVersion: null } });
+    }
+  }
+
+  it('nimmt die frisch ermittelte neueste Version statt des gespeicherten Werts', async () => {
+    const check = jest.fn().mockResolvedValue({ versions: ['v1.1.0', 'v1.0.0'], latest: 'v1.1.0', checkedAt: '' });
+    await expect(createdVersion('version-frisch', { check })).resolves.toBe('v1.1.0');
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it('fällt bei Fehlern der Abfrage auf die gespeicherte Version zurück', async () => {
+    const check = jest.fn().mockRejectedValue(new Error('Repository nicht erreichbar'));
+    await expect(createdVersion('version-rueckfall', { check })).resolves.toBe('v1.0.0');
   });
 });
 
