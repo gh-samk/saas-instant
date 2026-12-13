@@ -524,3 +524,10 @@ export function validateAccentColor(hex: string): AccentColorCheck {
     accentOnDark: onDark,
   };
 }
+
+/** Grenzen der Markenbilder; Browser (Vorprüfung) und Server (maßgeblich) nutzen dieselben Werte. */
+export const ICON_MIN_PX = 32;
+export const ICON_MAX_PX = 4096;
+export const ICON_RATIO = { min: 0.9, max: 1.1 } as const;
+/** Höchstens 16 Megapixel (16 × 1024 × 1024) für jedes der vier Bilder, damit ein 4096-px-Icon noch passt. */
+export const IMAGE_MAX_PIXELS = 16 * 1024 * 1024;

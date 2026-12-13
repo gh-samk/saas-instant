@@ -1,4 +1,4 @@
-import { imageSize } from './image-size';
+import { imageSize, isComplete } from './image-size';
 
 function png(w: number, h: number): Buffer {
   const b = Buffer.alloc(33);
@@ -28,5 +28,36 @@ describe('imageSize', () => {
   it('gibt bei abgeschnittenen oder beschädigten Dateien null', () => {
     expect(imageSize(png(1, 1).subarray(0, 20), 'image/png')).toBeNull();
     expect(imageSize(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), 'image/jpeg')).toBeNull();
+  });
+  it('JPEG mit zwei SOF-Markern vor SOS ist nicht lesbar', () => {
+    const sof = jpeg(64, 64).subarray(18);
+    expect(imageSize(Buffer.concat([jpeg(64, 64), sof]), 'image/jpeg')).toBeNull();
+  });
+});
+
+describe('isComplete', () => {
+  const chunk = (type: string, len = 0) => {
+    const b = Buffer.alloc(12 + len);
+    b.writeUInt32BE(len, 0);
+    b.write(type, 4, 'latin1');
+    return b;
+  };
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = chunk('IHDR', 13);
+
+  it('PNG braucht IDAT und IEND als letzten Chunk', () => {
+    expect(isComplete(Buffer.concat([sig, ihdr, chunk('IDAT', 4), chunk('IEND')]), 'image/png')).toBe(true);
+    expect(isComplete(Buffer.concat([sig, ihdr, chunk('IDAT', 4)]), 'image/png')).toBe(false);
+    expect(isComplete(Buffer.concat([sig, ihdr, chunk('IEND')]), 'image/png')).toBe(false);
+    expect(isComplete(Buffer.concat([sig, ihdr, chunk('IDAT', 4), chunk('IEND'), Buffer.from([0])]), 'image/png')).toBe(false);
+    expect(isComplete(Buffer.concat([sig, ihdr, chunk('IDAT', 40)]).subarray(0, 40), 'image/png')).toBe(false);
+  });
+
+  it('JPEG braucht SOS und endet mit FF D9', () => {
+    const sos = Buffer.from([0xff, 0xda, 0x00, 0x02]);
+    const eoi = Buffer.from([0xff, 0xd9]);
+    expect(isComplete(Buffer.concat([jpeg(64, 64), sos, Buffer.from([1, 2]), eoi]), 'image/jpeg')).toBe(true);
+    expect(isComplete(Buffer.concat([jpeg(64, 64), sos, Buffer.from([1, 2])]), 'image/jpeg')).toBe(false);
+    expect(isComplete(Buffer.concat([jpeg(64, 64), eoi]), 'image/jpeg')).toBe(false);
   });
 });

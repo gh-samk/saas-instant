@@ -26,6 +26,8 @@ describe('validateIconSize', () => {
     expect(validateIconSize({ width: 89, height: 100 })).toBe('not_square');
     expect(validateIconSize({ width: 16, height: 16 })).toBe('too_small');
     expect(validateIconSize({ width: 32, height: 32 })).toBeNull();
+    expect(validateIconSize({ width: 4096, height: 4096 })).toBeNull();
+    expect(validateIconSize({ width: 4097, height: 4097 })).toBe('too_large');
     expect(validateIconSize(null)).toBe('unreadable');
   });
 });

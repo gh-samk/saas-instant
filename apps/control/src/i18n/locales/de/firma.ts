@@ -29,6 +29,7 @@ export default {
 
   progressComplete: 'Pflichtangaben vollständig',
   progressDismiss: 'Ausblenden',
+  progressDismissLabel: 'Pflichtangaben-Anzeige ausblenden',
   progressOpen_one: 'Noch {count} Pflichtangabe offen',
   progressOpen_other: 'Noch {count} Pflichtangaben offen',
   // Kurzform für die haftende, verdichtete Anzeige (eine Zeile).
@@ -153,8 +154,8 @@ export default {
   imgIconDark: 'Icon – dunkler Modus',
   imgHintLogo: 'Erscheint auf Rechnungen (immer dieses Logo) und auf den Anmeldeseiten im hellen Modus.',
   imgHintLogoDark: 'Optional. Erscheint auf den Anmeldeseiten im dunklen Modus. Fehlt es, wird das Logo für den hellen Modus verwendet.',
-  imgHintIcon: 'Optional, quadratisch (1:1), mindestens 32 × 32 Pixel. Erscheint oben links in der Seitenleiste und als Icon im Browser-Tab. Fehlt es, steht in der Seitenleiste das Logo.',
-  imgHintIconDark: 'Optional, quadratisch (1:1), mindestens 32 × 32 Pixel. Erscheint oben links in der Seitenleiste im dunklen Modus. Fehlt es, wird das Icon für den hellen Modus verwendet.',
+  imgHintIcon: 'Optional, quadratisch (etwa 1:1), mindestens 32 × 32 Pixel. Erscheint oben links in der Seitenleiste und als Icon im Browser-Tab. Fehlt es, steht in der Seitenleiste das Logo.',
+  imgHintIconDark: 'Optional, quadratisch (etwa 1:1), mindestens 32 × 32 Pixel. Erscheint oben links in der Seitenleiste im dunklen Modus. Fehlt es, wird das Icon für den hellen Modus verwendet.',
   imgChoose: 'Auswählen',
   imgReplace: 'Ersetzen',
   imgRemove: 'Entfernen',
@@ -167,7 +168,8 @@ export default {
   imgErrSize: 'Das Bild ist größer als 512 KB.',
   imgErrEmpty: 'Die Datei ist leer.',
   imgErrUnreadable: 'Die Bilddatei lässt sich nicht lesen.',
-  imgErrSquare: 'Das Icon muss quadratisch sein (Seitenverhältnis 1:1, zum Beispiel 256 × 256 Pixel). Dieses Bild misst {width} × {height} Pixel.',
+  imgErrSquare: 'Das Icon muss quadratisch sein (Seitenverhältnis etwa 1:1, zum Beispiel 256 × 256 Pixel). Dieses Bild misst {width} × {height} Pixel.',
+  imgErrLarge: 'Das Icon ist zu groß. Es darf höchstens 4096 × 4096 Pixel messen.',
   imgErrSmall: 'Das Icon ist zu klein. Es braucht mindestens 32 × 32 Pixel.',
   imgUploadFailed: 'Das Bild konnte nicht hochgeladen werden.',
   imgRemoveFailed: 'Das Bild konnte nicht entfernt werden.',

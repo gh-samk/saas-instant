@@ -93,6 +93,7 @@ function ImageField({
       else if (iconProblem === 'not_square') {
         problem = t('firma.imgErrSquare', { width: size!.width, height: size!.height });
       } else if (iconProblem === 'too_small') problem = t('firma.imgErrSmall');
+      else if (iconProblem === 'too_large') problem = t('firma.imgErrLarge');
     }
     if (problem) {
       setError(problem);
@@ -148,7 +149,7 @@ function ImageField({
           <img
             src={src}
             alt={t('firma.imgPreviewAlt', { label })}
-            className="max-h-full max-w-full object-contain"
+            className="max-h-[72px] max-w-full object-contain"
           />
         ) : (
           <span className={`text-sm ${field.dark ? 'text-white/70' : 'text-leise'}`}>{t('firma.imgNone')}</span>

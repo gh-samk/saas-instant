@@ -1,3 +1,5 @@
+import { ICON_MAX_PX, ICON_MIN_PX, ICON_RATIO } from '@saas-instant/shared';
+
 /** Logo-Vorgaben der Firmendaten; der Server prüft dieselben Grenzen erneut. */
 export const LOGO_MAX_BYTES = 512 * 1024;
 export const LOGO_TYPES = ['image/png', 'image/jpeg'] as const;
@@ -12,14 +14,14 @@ export function validateLogoFile(file: { type: string; size: number }): LogoProb
   return null;
 }
 
-/** Icons: quadratisch (Seitenverhältnis 0,9–1,1), mindestens 32 px. Der Server prüft dasselbe erneut. */
-export const ICON_MIN_PX = 32;
-export type IconProblem = 'not_square' | 'too_small' | 'unreadable';
+/** Icon-Grenzen kommen aus `@saas-instant/shared`; der Server prüft dasselbe erneut. */
+export type IconProblem = 'not_square' | 'too_small' | 'too_large' | 'unreadable';
 
 export function validateIconSize(size: { width: number; height: number } | null): IconProblem | null {
   if (!size || size.width <= 0 || size.height <= 0) return 'unreadable';
+  if (Math.max(size.width, size.height) > ICON_MAX_PX) return 'too_large';
   const ratio = size.width / size.height;
-  if (ratio < 0.9 || ratio > 1.1) return 'not_square';
+  if (ratio < ICON_RATIO.min || ratio > ICON_RATIO.max) return 'not_square';
   return Math.min(size.width, size.height) < ICON_MIN_PX ? 'too_small' : null;
 }
 

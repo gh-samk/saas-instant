@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  ICON_MAX_PX,
+  ICON_MIN_PX,
+  ICON_RATIO,
+  IMAGE_MAX_PIXELS,
   emptyIssuerProfile,
   validateAccentColor,
   validateIssuerProfile,
@@ -25,7 +29,7 @@ import {
 } from '../invoices/document/issuer-mapping';
 import { ManifestService } from '../manifest/manifest.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { imageSize } from './image-size';
+import { imageSize, isComplete } from './image-size';
 
 export const LOGO_MAX_BYTES = 512 * 1024;
 const ID = 'singleton';
@@ -44,9 +48,7 @@ export const IMAGE_SLUGS: Record<string, ImageKind> = {
   'icon-dark': 'iconDark',
 };
 
-/** Icons müssen quadratisch sein (Seitenverhältnis 0,9–1,1) und mindestens 32 px messen. */
-export const ICON_MIN_PX = 32;
-export const ICON_RATIO = { min: 0.9, max: 1.1 } as const;
+// Icon-Grenzen (32–4096 px, Seitenverhältnis 0,9–1,1) und 16 Megapixel stehen in `@saas-instant/shared`.
 const isIcon = (kind: ImageKind): boolean => kind === 'icon' || kind === 'iconDark';
 
 /** Die Akzentfarbe ist unbrauchbar (Format oder Kontrast), mit Grund. */
@@ -65,22 +67,23 @@ export class AccentColorInvalidError extends BusinessError {
 
 /** Das Bild ist kein zulässiges PNG/JPEG, zu groß oder (Icon) nicht quadratisch. */
 export class LogoInvalidError extends BusinessError {
-  constructor(reason: 'type' | 'too_large' | 'empty' | 'mismatch' | 'unreadable' | 'not_square' | 'too_small') {
+  constructor(reason: 'type' | 'too_large' | 'empty' | 'mismatch' | 'unreadable' | 'not_square' | 'too_small' | 'dimensions') {
     const messages = {
       type: 'Das Logo muss ein PNG oder JPEG sein.',
       too_large: `Das Logo darf höchstens ${LOGO_MAX_BYTES / 1024} KB groß sein.`,
       empty: 'Es wurde keine Bilddatei übermittelt.',
       mismatch: 'Der Dateityp stimmt nicht mit dem Inhalt der Datei überein.',
       unreadable: 'Die Bilddatei ist beschädigt oder nicht lesbar.',
-      not_square: 'Das Icon muss quadratisch sein (Seitenverhältnis 1:1).',
+      not_square: 'Das Icon muss quadratisch sein (Seitenverhältnis etwa 1:1).',
       too_small: `Das Icon muss mindestens ${ICON_MIN_PX} × ${ICON_MIN_PX} Pixel groß sein.`,
+      dimensions: `Die Bildmaße sind zu groß: höchstens 16 Megapixel, bei Icons höchstens ${ICON_MAX_PX} × ${ICON_MAX_PX} Pixel.`,
     } as const;
     super(
       'logo_invalid',
       messages[reason],
       reason === 'too_large'
         ? HttpStatus.PAYLOAD_TOO_LARGE
-        : reason === 'not_square' || reason === 'too_small'
+        : reason === 'not_square' || reason === 'too_small' || reason === 'dimensions'
           ? HttpStatus.UNPROCESSABLE_ENTITY
           : HttpStatus.UNSUPPORTED_MEDIA_TYPE,
       { reason },
@@ -361,9 +364,13 @@ export class IssuerProfileService implements IssuerProfileSource {
     if (declaredMime !== undefined && declaredMime.split(';')[0]!.trim() !== mime) {
       throw new LogoInvalidError('mismatch');
     }
+    const size = imageSize(data, mime);
+    if (size && size.width * size.height > IMAGE_MAX_PIXELS) throw new LogoInvalidError('dimensions');
     if (isIcon(kind)) {
-      const size = imageSize(data, mime);
+      // Nur Icons: Bestandslogos und deren Tests kennen keine vollständigen Dateien, daher keine Vollständigkeitsprüfung beim Logo.
+      if (!isComplete(data, mime)) throw new LogoInvalidError('unreadable');
       if (!size || size.width === 0 || size.height === 0) throw new LogoInvalidError('unreadable');
+      if (Math.max(size.width, size.height) > ICON_MAX_PX) throw new LogoInvalidError('dimensions');
       const ratio = size.width / size.height;
       if (ratio < ICON_RATIO.min || ratio > ICON_RATIO.max) throw new LogoInvalidError('not_square');
       if (Math.min(size.width, size.height) < ICON_MIN_PX) throw new LogoInvalidError('too_small');

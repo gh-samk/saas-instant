@@ -265,7 +265,7 @@ describe('Vollständigkeitsanzeige', () => {
       const view = await renderCard(complete);
       const box = screen.getByTestId('issuer-complete');
       expect(box.className).not.toMatch(/\bsticky\b/);
-      fireEvent.click(within(box).getByRole('button', { name: 'Ausblenden' }));
+      fireEvent.click(within(box).getByRole('button', { name: 'Pflichtangaben-Anzeige ausblenden' }));
       expect(screen.queryByTestId('issuer-complete')).toBeNull();
       view.unmount();
       await renderCard(complete);
@@ -276,7 +276,7 @@ describe('Vollständigkeitsanzeige', () => {
       await renderCard(emptyIssuerProfile('gmbh'));
       const box = screen.getByTestId('issuer-incomplete');
       expect(box.className).toMatch(/\bsticky\b/);
-      expect(within(box).queryByRole('button', { name: 'Ausblenden' })).toBeNull();
+      expect(within(box).queryByRole('button', { name: 'Pflichtangaben-Anzeige ausblenden' })).toBeNull();
     });
 
     it('wird es wieder unvollständig, erscheint die Anzeige; danach wieder vollständig mit Ausblenden', async () => {
@@ -288,7 +288,7 @@ describe('Vollständigkeitsanzeige', () => {
       expect(window.localStorage.getItem('saas-instant.issuer-complete-dismissed')).toBeNull();
       fireEvent.change(screen.getByLabelText(/^Steuernummer/), { target: { value: '12/345/67890' } });
       expect(
-        within(screen.getByTestId('issuer-complete')).getByRole('button', { name: 'Ausblenden' }),
+        within(screen.getByTestId('issuer-complete')).getByRole('button', { name: 'Pflichtangaben-Anzeige ausblenden' }),
       ).toBeInTheDocument();
     });
   });

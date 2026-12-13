@@ -445,8 +445,9 @@ const HEADER_OFFSET = 58;
  * NUR UNVOLLSTÄNDIG haftet die Anzeige und bleibt stehen. Ist alles vollständig,
  * liegt sie normal im Fluss und lässt sich ausblenden (gemerkt im Browser). Das
  * Ausblenden gilt nur für diesen vollständigen Zustand: Wird es wieder
- * unvollständig, ist die Wahl vergessen (shortcut: gilt auch bei ungespeichertem
- * Zwischenstand im Formular, wer ein Pflichtfeld kurz leert, sieht die Anzeige wieder).
+ * unvollständig, ist die Wahl vergessen (Abkürzung: Das gilt auch für den
+ * ungespeicherten Zwischenstand im Formular; wer ein Pflichtfeld kurz leert, sieht die Anzeige wieder.
+ * Besser wäre, nur den gespeicherten Stand zu prüfen.)
  */
 function Progress({
   issues,
@@ -557,7 +558,8 @@ function Progress({
             <Button
               variant="ghost"
               size="sm"
-              className="ml-auto min-h-11 lg:min-h-8"
+              aria-label={t('firma.progressDismissLabel')}
+              className="ml-auto min-h-11 lg:min-h-9!"
               onClick={() => {
                 writeDismissed(true);
                 setDismissed(true);
