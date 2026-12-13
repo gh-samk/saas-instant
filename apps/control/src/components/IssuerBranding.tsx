@@ -152,7 +152,7 @@ function ImageField({
             className="max-h-[72px] max-w-full object-contain"
           />
         ) : (
-          <span className={`text-sm ${field.dark ? 'text-white/70' : 'text-leise'}`}>{t('firma.imgNone')}</span>
+          <span className={`text-sm ${field.dark ? 'text-white/70' : 'text-[rgb(66,80,100)]'}`}>{t('firma.imgNone')}</span>
         )}
       </div>
       <input
@@ -255,7 +255,7 @@ export function IssuerBranding({
           {t('firma.logoHeading')}
         </h3>
         <p className="mb-3 mt-1 text-sm text-leise">{t('firma.logoHint')}</p>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 lg:grid-cols-2">
           {IMAGE_FIELDS.map((field) => (
             <ImageField
               key={field.slug}

@@ -444,10 +444,9 @@ const HEADER_OFFSET = 58;
  *
  * NUR UNVOLLSTÄNDIG haftet die Anzeige und bleibt stehen. Ist alles vollständig,
  * liegt sie normal im Fluss und lässt sich ausblenden (gemerkt im Browser). Das
- * Ausblenden gilt nur für diesen vollständigen Zustand: Wird es wieder
- * unvollständig, ist die Wahl vergessen (Abkürzung: Das gilt auch für den
- * ungespeicherten Zwischenstand im Formular; wer ein Pflichtfeld kurz leert, sieht die Anzeige wieder.
- * Besser wäre, nur den gespeicherten Stand zu prüfen.)
+ * Ausblenden gilt nur für diesen vollständigen Zustand: Wird es wieder unvollständig, ist die Wahl vergessen.
+ * Geprüft wird der ungespeicherte Stand im Formular; wer ein Pflichtfeld kurz
+ * leert, sieht die Anzeige wieder.
  */
 function Progress({
   issues,

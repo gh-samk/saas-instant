@@ -284,10 +284,10 @@ export function AppShell() {
 
       <div className="flex">
         <aside className="sticky top-0 hidden h-dvh w-[268px] shrink-0 flex-col border-r border-rahmen bg-flaeche lg:flex">
-          <div className="flex items-center gap-2.5 px-4 pb-2 pt-4">
+          <div className="flex min-w-0 items-center gap-2.5 px-4 pb-2 pt-4">
             {logoUrl && !iconUrl ? (
               // Nur ein (meist breites) Logo, kein Icon: Höhe festhalten, Breite folgt dem Bild.
-              <img src={logoUrl} alt="" className="h-8 max-w-[6rem] shrink-0 object-contain" />
+              <img src={logoUrl} alt="" className="h-10 max-w-[10rem] shrink-0 object-contain object-left" />
             ) : (
               <span
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primaer-soft text-base font-semibold text-primaer-softtext"
@@ -300,8 +300,8 @@ export function AppShell() {
                 )}
               </span>
             )}
-            <span className="leading-tight">
-              <span className="block text-lg font-semibold text-primaer">
+            <span className="min-w-0 leading-tight">
+              <span className="block break-words text-lg font-semibold text-primaer [overflow-wrap:anywhere]">
                 {productName}
               </span>
               {showBrand && (
