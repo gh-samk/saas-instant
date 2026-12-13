@@ -42,6 +42,8 @@ export class FakeDocker implements DockerClient {
   calls: string[] = [];
   own: string | null = 'saas-instant-main';
   failRestore = false;
+  /** Laesst das Entpacken (tar xzf) scheitern. */
+  failTar = false;
 
   add(c: FakeContainer): FakeContainer {
     this.containers.push(c);
@@ -102,6 +104,7 @@ export class FakeDocker implements DockerClient {
         if (this.failRestore) return { exitCode: 1, stderr: 'boom password=hunter2' };
         c.db = Buffer.concat(chunks).toString('utf8');
       } else if (cmd[0] === 'tar') {
+        if (this.failTar) return { exitCode: 1, stderr: 'tar kaputt' };
         c.tarArgs = cmd;
         c.uploads = Buffer.concat(chunks).toString('utf8');
       }

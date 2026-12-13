@@ -148,6 +148,7 @@ export async function runRestore(
   const spool: string[] = [];
   const stopped: ContainerRef[] = [];
   let started = false;
+  let swapped = false; // SQLite-Datei ausgetauscht, der DB-Container haelt noch die alte offen
   try {
     // Vorbereiten, ohne das Ziel anzufassen: laden, Pruefsumme, Schluessel testen.
     const dumpFile = await download(ctx, objectKey, dumpEntry);
@@ -196,6 +197,7 @@ export async function runRestore(
       const swap = ctx.docker.exec(db.id, sqliteRestoreCmd(target.sqlitePath!), { stdin: plainDump, signal: ctx.signal });
       swap.stdout.resume();
       await expectExit(ctx, swap, 'SQLite-Wiederherstellung');
+      swapped = true;
       await restoreUploads(); // erst nach dem Austausch: scheitert dieser, bleibt alles am Ziel unveraendert
       // Die laufende App haelt die alte Datei noch offen: Neustart, damit sie die wiederhergestellte oeffnet.
       await ctx.docker.stop(db.id);
@@ -222,6 +224,12 @@ export async function runRestore(
       for (const c of stopped) {
         await ctx.docker.start(c.id).catch((e: unknown) => {
           ctx.log.warn('Container konnte nicht wieder gestartet werden', { error: safeMessage(ctx.redactor, e) });
+        });
+      }
+      // tar scheiterte nach dem Austausch: der DB-Container haelt noch die alte Datei offen, Neustart noetig.
+      if (swapped && !stopped.includes(db)) {
+        await ctx.docker.stop(db.id).then(() => ctx.docker.start(db.id)).catch((e: unknown) => {
+          ctx.log.warn('Container konnte nicht neu gestartet werden', { error: safeMessage(ctx.redactor, e) });
         });
       }
     }

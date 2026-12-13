@@ -52,7 +52,7 @@ function secret(
 }
 
 function noDotDot(field: string, v: string) {
-  if (v.split('/').includes('..')) throw new ValidationError(`Feld ${field} ist ungueltig`);
+  if (v.includes('//') || v.includes('/./') || v.split('/').includes('..')) throw new ValidationError(`Feld ${field} ist ungueltig`);
 }
 
 export function parseInstanceSpec(v: unknown, field = 'instance'): InstanceSpec {

@@ -382,7 +382,10 @@ wiederherstellen“; `POST /api/instances/:id/restores`):
    `PRAGMA integrity_check`, ersetzt die Datei atomar (`rename`, danach werden `-wal`/`-shm`
    der alten Datei entfernt), entpackt erst dann die Daten (liegt die Datenbank darin, bleiben
    Datei, `-wal`, `-shm` und `-journal` im Archiv unberücksichtigt; scheitert der Austausch,
-   wird nichts entpackt) und startet den Container neu. Eine „leere Zieldatenbank“ lässt sich
+   wird nichts entpackt) und startet den Container neu. Scheitert das Entpacken nach dem
+   Austausch, endet der Job mit `failed`; die App läuft mit der wiederhergestellten Datenbank
+   wieder (der Container wird neu gestartet), die Uploads können unvollständig sein. Dann die
+   Wiederherstellung erneut starten. Eine „leere Zieldatenbank“ lässt sich
    bei SQLite nicht prüfen; den Schutz tragen die Prüfungen „nur neue Stacks“ und Sperrliste.
 4. Die Verwaltung prüft die Gesundheit der neuen Instanz. Status `ready`
    („wiederhergestellt, wartet auf Übernahme“) oder `failed` mit lesbarem Grund.

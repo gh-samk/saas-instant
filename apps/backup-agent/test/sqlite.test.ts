@@ -48,6 +48,10 @@ describe('Validierung der Instanzbeschreibung', () => {
     ['relativer Pfad', { sqlitePath: 'data/app.db' }],
     ['.. im Pfad', { sqlitePath: '/data/../etc/x.db' }],
     ['Pfad endet auf /', { sqlitePath: '/data/' }],
+    ['// im Pfad', { sqlitePath: '/data//app.db' }],
+    ['/./ im Pfad', { sqlitePath: '/data/./app.db' }],
+    ['// im uploadsPath', { uploadsService: 'web', uploadsPath: '/data//up' }],
+    ['/./ im uploadsPath', { uploadsService: 'web', uploadsPath: '/data/./up' }],
     ['Sonderzeichen im Pfad', { sqlitePath: '/data/a;rm.db' }],
     ['unvollstaendiges Postgres', { sqliteService: undefined, sqlitePath: undefined, dbService: 'db' }],
   ])('lehnt ab: %s', (_n, over) => {
@@ -145,6 +149,23 @@ describe('SQLite sichern, pruefen, wiederherstellen', () => {
     expect((await job(req)).status).toBe('succeeded');
     expect(nw.tarArgs).toEqual(['tar', 'xzf', '-', ...['', '-wal', '-shm', '-journal'].map((x) => `--exclude=./app.db${x}`), '-C', '/data']);
     expect(nw.sqlite).toBe('SQLITE-KUNDE1');
+  });
+
+  it('tar scheitert nach dem Austausch: Job failed, DB-Container neu gestartet, alle laufen wieder', async () => {
+    const spec = sqliteApp({ uploadsService: 'web', uploadsPath: '/data' });
+    h.control.plan = [spec];
+    h.docker.containers.find((c) => c.id === 'src-web')!.uploads = 'DATEN';
+    const b = await job({ kind: 'backup', instance: spec });
+    h.docker.failTar = true;
+    h.docker.calls.length = 0;
+    const r = await job({
+      kind: 'restore', objectKey: b.result.objectKey, sha256: b.result.sha256, uploadsSha256: h.control.reports[0]!.uploadsSha256,
+      ageIdentity: identity, target: { ...spec, composeProject: 'coolify-kunde1-neu', subdomain: 'kunde1-neu' },
+    });
+    expect(r.status).toBe('failed');
+    expect(h.docker.containers.find((c) => c.id === 'new-web')!.sqlite).toBe('SQLITE-KUNDE1'); // Austausch ist erfolgt
+    expect(h.docker.calls).toEqual(['stop:new-worker', 'exec:new-web:node', 'exec:new-web:tar', 'start:new-worker', 'stop:new-web', 'start:new-web']);
+    expect(h.docker.containers.every((c) => c.running)).toBe(true);
   });
 
   it('Fehler beim Austausch: alte Datei bleibt, angehaltene Container laufen wieder', async () => {
