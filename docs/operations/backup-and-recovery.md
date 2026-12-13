@@ -378,10 +378,11 @@ wiederherstellen“; `POST /api/instances/:id/restores`):
    (bei einem Fehler bleibt der Stand unverändert), startet die Container wieder und
    entpackt die Uploads. **SQLite-Apps:** `docker exec` geht nur in einem laufenden
    Container, darum bleibt der Container mit der Datenbankdatei (`sqliteService`) bis zum
-   Austausch an; alle anderen Container des Stacks stehen. Der Agent entpackt zuerst die
-   Daten (damit ihr Archiv die Datenbank nicht überschreibt), prüft die Kopie mit
-   `PRAGMA integrity_check`, ersetzt die Datei atomar (`rename`, `-wal`/`-shm` der alten
-   Datei werden entfernt) und startet den Container neu. Eine „leere Zieldatenbank“ lässt sich
+   Austausch an; alle anderen Container des Stacks stehen. Der Agent prüft die Kopie mit
+   `PRAGMA integrity_check`, ersetzt die Datei atomar (`rename`, danach werden `-wal`/`-shm`
+   der alten Datei entfernt), entpackt erst dann die Daten (liegt die Datenbank darin, bleiben
+   Datei, `-wal`, `-shm` und `-journal` im Archiv unberücksichtigt; scheitert der Austausch,
+   wird nichts entpackt) und startet den Container neu. Eine „leere Zieldatenbank“ lässt sich
    bei SQLite nicht prüfen; den Schutz tragen die Prüfungen „nur neue Stacks“ und Sperrliste.
 4. Die Verwaltung prüft die Gesundheit der neuen Instanz. Status `ready`
    („wiederhergestellt, wartet auf Übernahme“) oder `failed` mit lesbarem Grund.

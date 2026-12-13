@@ -174,7 +174,11 @@ export async function runRestore(
       const up = await ctx.docker.findContainer(target.composeProject, target.uploadsService);
       if (!up || up.project !== target.composeProject) throw new Error('Container fuer die Uploads im Ziel-Stack nicht gefunden');
       const plainUp = await decryptStream(ageIdentity, createReadStream(upFile));
-      const tar = ctx.docker.exec(up.id, ['tar', 'xzf', '-', '-C', target.uploadsPath], { stdin: plainUp, signal: ctx.signal });
+      // SQLite-Datei im Uploads-Pfad: die Archivkopie (inkonsistent, aus dem laufenden Betrieb) darf die frisch eingespielte nicht ueberschreiben.
+      const base = target.uploadsPath.replace(/\/+$/, '');
+      const rel = sqlite && target.sqlitePath!.startsWith(base + '/') ? target.sqlitePath!.slice(base.length + 1) : undefined;
+      const skip = rel ? ['', '-wal', '-shm', '-journal'].map((x) => `--exclude=./${rel}${x}`) : [];
+      const tar = ctx.docker.exec(up.id, ['tar', 'xzf', '-', ...skip, '-C', target.uploadsPath], { stdin: plainUp, signal: ctx.signal });
       tar.stdout.resume();
       await expectExit(ctx, tar, 'tar (Uploads)');
     };
@@ -189,10 +193,10 @@ export async function runRestore(
       stopped.push(c);
     }
     if (sqlite) {
-      await restoreUploads();
       const swap = ctx.docker.exec(db.id, sqliteRestoreCmd(target.sqlitePath!), { stdin: plainDump, signal: ctx.signal });
       swap.stdout.resume();
       await expectExit(ctx, swap, 'SQLite-Wiederherstellung');
+      await restoreUploads(); // erst nach dem Austausch: scheitert dieser, bleibt alles am Ziel unveraendert
       // Die laufende App haelt die alte Datei noch offen: Neustart, damit sie die wiederhergestellte oeffnet.
       await ctx.docker.stop(db.id);
       stopped.push(db);

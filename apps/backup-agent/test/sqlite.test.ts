@@ -1,12 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { decryptBuffer } from '../src/age.js';
 import { sqliteBackupCmd, sqliteRestoreCmd } from '../src/jobs/sqlite.js';
 import { ValidationError, parseInstanceSpec } from '../src/validate.js';
-import { instance, s3Body, startHarness, type Harness } from './helpers.js';
+import { S3_SECRET, instance, s3Body, startHarness, type Harness } from './helpers.js';
 
 let h: Harness;
 let identity: string;
@@ -88,6 +88,7 @@ describe('SQLite sichern, pruefen, wiederherstellen', () => {
     expect(j.status).toBe('failed');
     expect(j.message).toContain('SQLite-Sicherung fehlgeschlagen');
     expect(j.message).toContain('integrity_check');
+    expect(j.message).not.toContain(S3_SECRET);
     expect(h.storage.objects.size).toBe(0);
   });
 
@@ -111,7 +112,7 @@ describe('SQLite sichern, pruefen, wiederherstellen', () => {
     expect(h.docker.containers.find((c) => c.id === 'src-web')!.sqlite).toBe('SQLITE-KUNDE1'); // Quelle unberuehrt
   });
 
-  it('Wiederherstellung mit Uploads: Archiv zuerst (vor dem Austausch der Datei)', async () => {
+  it('Wiederherstellung mit Uploads: Archiv nach dem Austausch der Datei', async () => {
     const spec = sqliteApp({ uploadsService: 'web', uploadsPath: '/data' });
     h.control.plan = [spec];
     h.docker.containers.find((c) => c.id === 'src-web')!.uploads = 'DATEN';
@@ -122,8 +123,28 @@ describe('SQLite sichern, pruefen, wiederherstellen', () => {
       ageIdentity: identity, target: { ...spec, composeProject: 'coolify-kunde1-neu', subdomain: 'kunde1-neu' },
     });
     expect(r.status).toBe('succeeded');
-    expect(h.docker.calls).toEqual(['stop:new-worker', 'exec:new-web:tar', 'exec:new-web:node', 'stop:new-web', 'start:new-worker', 'start:new-web']);
+    expect(h.docker.calls).toEqual(['stop:new-worker', 'exec:new-web:node', 'exec:new-web:tar', 'stop:new-web', 'start:new-worker', 'start:new-web']);
     expect(h.docker.containers.find((c) => c.id === 'new-web')!.uploads).toBe('DATEN');
+  });
+
+  it('Datei im Uploads-Pfad: tar schliesst sie und -wal/-shm/-journal aus; scheitert der Austausch, wird nichts entpackt', async () => {
+    const spec = sqliteApp({ uploadsService: 'web', uploadsPath: '/data' });
+    h.control.plan = [spec];
+    h.docker.containers.find((c) => c.id === 'src-web')!.uploads = 'DATEN';
+    const b = await job({ kind: 'backup', instance: spec });
+    const target = { ...spec, composeProject: 'coolify-kunde1-neu', subdomain: 'kunde1-neu' };
+    const req = { kind: 'restore', objectKey: b.result.objectKey, sha256: b.result.sha256, uploadsSha256: h.control.reports[0]!.uploadsSha256, ageIdentity: identity, target };
+    const nw = h.docker.containers.find((c) => c.id === 'new-web')!;
+    nw.failSqlite = true;
+    h.docker.calls.length = 0;
+    expect((await job(req)).status).toBe('failed');
+    expect(nw.sqlite).toBe('LEER');
+    expect(nw.tarArgs).toBeUndefined();
+    expect(h.docker.calls).not.toContain('exec:new-web:tar');
+    nw.failSqlite = false;
+    expect((await job(req)).status).toBe('succeeded');
+    expect(nw.tarArgs).toEqual(['tar', 'xzf', '-', ...['', '-wal', '-shm', '-journal'].map((x) => `--exclude=./app.db${x}`), '-C', '/data']);
+    expect(nw.sqlite).toBe('SQLITE-KUNDE1');
   });
 
   it('Fehler beim Austausch: alte Datei bleibt, angehaltene Container laufen wieder', async () => {
@@ -195,6 +216,12 @@ describe.skipIf(!sqliteModule)('Skripte im Container (echtes node:sqlite)', () =
     const r = run(sqliteRestoreCmd(db), Buffer.from('das ist keine sqlite-datei'.repeat(100)));
     expect(r.status).toBe(1);
     expect(readFileSync(db).equals(before)).toBe(true);
+  });
+
+  it('Sicherung einer fehlenden Datei im vorhandenen Verzeichnis scheitert und legt nichts an', () => {
+    const missing = path.join(dir, 'fehlt.db');
+    expect(run(sqliteBackupCmd(missing)).status).toBe(1);
+    expect(existsSync(missing)).toBe(false);
   });
 
   it('Sicherung einer fehlenden Datenbank scheitert mit Exit 1', () => {

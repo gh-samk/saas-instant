@@ -22,6 +22,8 @@ export const S3_KEY_ID = 'AKIATESTACCESSKEYID';
 export interface FakeContainer extends ContainerRef {
   db?: string; // Inhalt der "Datenbank" (Klartext-Dump)
   uploads?: string;
+  /** Argumente des letzten tar-Entpackens. */
+  tarArgs?: string[];
   /** Anzahl Nutzerobjekte in der "Datenbank" (psql-Pruefung vor der Wiederherstellung). */
   tables?: number;
   /** Inhalt der "SQLite-Datei" (node-Skript mit VACUUM INTO bzw. Austausch per stdin). */
@@ -80,7 +82,7 @@ export class FakeDocker implements DockerClient {
         c.sqlitePathSeen = cmd[4];
         if (c.failSqlite) {
           stdout.end();
-          return { exitCode: 1, stderr: 'integrity_check: [{"integrity_check":"row 1 missing"}] password=hunter2' };
+          return { exitCode: 1, stderr: 'integrity_check: [{"integrity_check":"row 1 missing"}] secret=' + S3_SECRET };
         }
         stdout.end(Buffer.from(c.sqlite ?? ''));
         return { exitCode: 0, stderr: '' };
@@ -99,7 +101,10 @@ export class FakeDocker implements DockerClient {
       } else if (cmd[0] === 'pg_restore') {
         if (this.failRestore) return { exitCode: 1, stderr: 'boom password=hunter2' };
         c.db = Buffer.concat(chunks).toString('utf8');
-      } else if (cmd[0] === 'tar') c.uploads = Buffer.concat(chunks).toString('utf8');
+      } else if (cmd[0] === 'tar') {
+        c.tarArgs = cmd;
+        c.uploads = Buffer.concat(chunks).toString('utf8');
+      }
       return { exitCode: 0, stderr: '' };
     })();
     return { stdout, done };
