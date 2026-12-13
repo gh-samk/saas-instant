@@ -334,7 +334,7 @@ export function AppShell() {
         </aside>
 
         <div className="min-w-0 flex-1 overflow-x-clip">
-          <header className="sticky top-0 z-30 flex h-[58px] items-center gap-3 border-b border-rahmen bg-flaeche px-4 lg:px-6">
+          <header className="sticky top-0 z-30 flex min-h-[58px] items-center py-1 lg:py-0 gap-3 border-b border-rahmen bg-flaeche px-4 lg:px-6">
             <button
               className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-text hover:bg-flaeche-3 lg:hidden"
               aria-label={t('components.appShell.ariaLabel')}
@@ -343,12 +343,12 @@ export function AppShell() {
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
-            <span className="line-clamp-2 min-w-0 flex-1 break-words sm:flex-initial text-lg font-semibold leading-tight text-primaer [hyphens:auto] lg:hidden" lang="de">
+            <span title={productName} className="line-clamp-3 min-w-0 flex-1 break-words sm:line-clamp-none sm:max-w-[40%] sm:flex-initial sm:truncate text-lg font-semibold leading-tight text-primaer [hyphens:auto] lg:hidden" lang="de">
               {productName}
             </span>
 
             {searchInline && (
-              <div className="relative min-w-0 flex-1 lg:max-w-[460px]">
+              <div className="relative min-w-[16rem] flex-1 lg:max-w-[460px]">
                 <Search
                   className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-still"
                   aria-hidden="true"
