@@ -65,10 +65,7 @@ export function parseInstanceSpec(v: unknown, field = 'instance'): InstanceSpec 
   if (!isRecord(v)) throw new ValidationError(`Feld ${field} fehlt`);
   const uploadsService = str(v, 'uploadsService', SERVICE, true);
   const uploadsPath = str(v, 'uploadsPath', UPLOADS_PATH, true);
-  if (uploadsPath) {
-    noDotDot('uploadsPath', uploadsPath);
-    normalizedPath('uploadsPath', uploadsPath);
-  }
+  if (uploadsPath) noDotDot('uploadsPath', uploadsPath);
   if (!!uploadsService !== !!uploadsPath) {
     throw new ValidationError('uploadsService und uploadsPath gehoeren zusammen');
   }
@@ -80,6 +77,7 @@ export function parseInstanceSpec(v: unknown, field = 'instance'): InstanceSpec 
   if (sqlitePath) {
     noDotDot('sqlitePath', sqlitePath);
     normalizedPath('sqlitePath', sqlitePath);
+    if (uploadsPath) normalizedPath('uploadsPath', uploadsPath); // nur bei SQLite: der tar-Ausschluss vergleicht Praefixe als Text
   }
   const postgres = [dbService, dbName, dbUser].filter(Boolean).length;
   if (postgres !== 0 && postgres !== 3) throw new ValidationError('dbService, dbName und dbUser gehoeren zusammen');

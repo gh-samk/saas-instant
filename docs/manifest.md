@@ -170,7 +170,7 @@ Sagt dem Backup-Agent, wo er die Daten einer Instanz findet. **Genau eine Datenq
 | `dbName` | Name | Pflicht bei Postgres | Datenbankname für `pg_dump` |
 | `dbUser` | Name | Pflicht bei Postgres | Datenbankbenutzer |
 | `sqliteService`, `sqlitePath` | Dienstname, absoluter, normalisierter Dateipfad (ohne `..`, `//`, `/./`, abschließendes `/`) | Pflicht bei SQLite | Für Apps mit SQLite statt Postgres: Dienst, der die Datenbankdatei einhängt, und Pfad der `.db`-Datei in diesem Dienst. Nur zusammen angeben |
-| `uploadsService`, `uploadsPath` | Dienstname, absoluter, normalisierter Pfad (ohne `..`, `//`, `/./`, abschließendes `/`; nicht `/`) | keine | Dienst und Verzeichnis mit Uploads bzw. Daten (bei SQLite z. B. Medien); nur zusammen angeben (beide oder keines) |
+| `uploadsService`, `uploadsPath` | Dienstname, absoluter Pfad ohne `..`; bei SQLite (`sqlitePath` gesetzt) zusätzlich normalisiert (ohne `//`, `/./`, abschließendes `/`; nicht `/`) | keine | Dienst und Verzeichnis mit Uploads bzw. Daten (bei SQLite z. B. Medien); nur zusammen angeben (beide oder keines) |
 | `composeProjectPattern` | Text mit `{subdomain}` und/oder `{applicationId}` | `{subdomain}` | Compose-Projektname der Instanz im Docker-Host; `{applicationId}` ist die Coolify-UUID. Darf nicht mit `saas-instant-` beginnen (Sperrliste der Wiederherstellung) |
 
 ## `ui` (`admin.yaml`)

@@ -158,10 +158,17 @@ describe('Manifest-Abschnitt provisioning.backup', () => {
     expect(run({ backup: { sqliteService: 'web/x', sqlitePath: '/data/a.db' } }).error.join('\n')).toContain('provisioning.backup.sqliteService');
   });
 
-  it('lehnt nicht normalisierte uploadsPath ab', () => {
+  it('lehnt bei SQLite nicht normalisierte uploadsPath ab', () => {
     for (const bad of ['/data//up', '/data/./up', '/data/.', '/.', '/', '/data/']) {
-      expect(run({ backup: { uploadsService: 'web', uploadsPath: bad } }).error.join('\n')).toContain('provisioning.backup.uploadsPath');
+      const backup = { sqliteService: 'web', sqlitePath: '/data/a.db', uploadsService: 'web', uploadsPath: bad };
+      expect(run({ backup }).error.join('\n')).toContain('provisioning.backup.uploadsPath');
     }
+  });
+
+  it('Postgres: uploadsPath mit abschliessendem / bleibt gueltig', () => {
+    const { value, error } = run({ backup: { dbName: 'a', dbUser: 'b', uploadsService: 'app', uploadsPath: '/app/uploads/' } });
+    expect(error).toEqual([]);
+    expect(value.backup).toMatchObject({ uploadsPath: '/app/uploads/' });
   });
 
   it('lehnt Postgres und SQLite zugleich ab', () => {

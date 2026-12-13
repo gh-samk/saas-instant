@@ -2,30 +2,46 @@
 // (nur exec/start/stop), und die App-Images haben kein sqlite3, aber node: Die Skripte nutzen `node:sqlite`
 // (Node >= 22.13, ohne Flag). shortcut: aelteres Node im Image faellt mit klarer Fehlermeldung durch, dann Image anheben.
 
-/** Argument 1 = Pfad der Datenbank. Schreibt eine konsistente Kopie (VACUUM INTO, auch mit WAL im Betrieb) auf stdout. */
+/**
+ * Argument 1 = Pfad der Datenbank. Schreibt eine konsistente Kopie (VACUUM INTO, auch mit WAL im Betrieb) auf stdout.
+ * Die unverschluesselte Arbeitskopie ist nur fuer den Nutzer lesbar (umask 077) und wird vor dem Streamen geloescht
+ * (Lesen ueber den offenen fd), damit sie bei Abbruch (EPIPE, Kill nach dem Oeffnen) nicht liegen bleibt.
+ */
 const BACKUP_SCRIPT = `
 const {DatabaseSync}=require('node:sqlite'),fs=require('fs'),os=require('os'),path=require('path');
+process.umask(0o077);process.stdout.on('error',()=>process.exit(1));
 const tmp=path.join(os.tmpdir(),'si-backup-'+process.pid+'.db');
 (async()=>{try{
 const db=new DatabaseSync(process.argv[1],{readOnly:true});db.exec('PRAGMA busy_timeout=10000');db.prepare('VACUUM INTO ?').run(tmp);db.close();
 const c=new DatabaseSync(tmp,{readOnly:true});const r=c.prepare('PRAGMA integrity_check').all();c.close();
 if(r.length!==1||r[0].integrity_check!=='ok')throw new Error('integrity_check: '+JSON.stringify(r).slice(0,200));
-await new Promise((ok,no)=>{const s=fs.createReadStream(tmp);s.on('error',no);s.on('end',ok);s.pipe(process.stdout,{end:false})});
+const fd=fs.openSync(tmp,'r');fs.unlinkSync(tmp);
+await new Promise((ok,no)=>{const s=fs.createReadStream(null,{fd});s.on('error',no);s.on('end',ok);s.pipe(process.stdout,{end:false})});
 }catch(e){console.error(e.message);process.exitCode=1}finally{fs.rmSync(tmp,{force:true})}})();
 `;
 
 /**
- * Argument 1 = Pfad der Datenbank. Liest die Kopie von stdin, prueft sie (integrity_check) und ersetzt die Datei
- * per rename (gleiches Verzeichnis, atomar); danach werden -wal und -shm der alten Datei entfernt
- * (scheitert der Austausch, bleibt die alte Datei samt WAL unberuehrt).
+ * Argument 1 = Pfad der Datenbank. Liest die Kopie von stdin und prueft sie: SQLite-Kopfzeile, Groesse >= 512,
+ * Groesse == page_count*page_size (faengt leere/abgeschnittene Eingaben, die integrity_check durchlaesst) und
+ * integrity_check. Dann bekommt sie Modus und Besitzer der alten Datei (sonst des Verzeichnisses, 0644) und ersetzt
+ * sie per rename (gleiches Verzeichnis, atomar); danach werden -wal und -shm der alten Datei entfernt
+ * (scheitert etwas, bleibt die alte Datei samt WAL unberuehrt). Reste frueherer abgebrochener Laeufe
+ * (<datei>.restore-<zahl>) werden vorab entfernt; die Arbeitsdatei ist bis zum chmod 0600.
  */
 const RESTORE_SCRIPT = `
-const {DatabaseSync}=require('node:sqlite'),fs=require('fs');
-const dest=process.argv[1],tmp=dest+'.restore-'+process.pid;
+const {DatabaseSync}=require('node:sqlite'),fs=require('fs'),path=require('path');
+const dest=process.argv[1],dir=path.dirname(dest),pre=path.basename(dest)+'.restore-',tmp=dest+'.restore-'+process.pid;
 (async()=>{try{
+for(const f of fs.readdirSync(dir))if(f.startsWith(pre)&&/^[0-9]+$/.test(f.slice(pre.length)))fs.rmSync(path.join(dir,f),{force:true});
 await require('stream/promises').pipeline(process.stdin,fs.createWriteStream(tmp,{mode:0o600}));
-const c=new DatabaseSync(tmp,{readOnly:true});const r=c.prepare('PRAGMA integrity_check').all();c.close();
+const size=fs.statSync(tmp).size,h=Buffer.alloc(16),fd=fs.openSync(tmp,'r');fs.readSync(fd,h,0,16,0);fs.closeSync(fd);
+if(size<512||h.toString('latin1')!=='SQLite format 3\\0')throw new Error('keine SQLite-Datenbank ('+size+' Bytes)');
+const c=new DatabaseSync(tmp,{readOnly:true});const r=c.prepare('PRAGMA integrity_check').all();
+const n=c.prepare('PRAGMA page_count').get().page_count*c.prepare('PRAGMA page_size').get().page_size;c.close();
 if(r.length!==1||r[0].integrity_check!=='ok')throw new Error('integrity_check: '+JSON.stringify(r).slice(0,200));
+if(n!==size)throw new Error('Groesse '+size+' passt nicht zu page_count*page_size '+n);
+let st;try{st=fs.statSync(dest)}catch{const d=fs.statSync(dir);st={mode:0o644,uid:d.uid,gid:d.gid}}
+fs.chmodSync(tmp,st.mode&0o7777);try{fs.chownSync(tmp,st.uid,st.gid)}catch{}
 fs.renameSync(tmp,dest);fs.rmSync(dest+'-wal',{force:true});fs.rmSync(dest+'-shm',{force:true});
 }catch(e){console.error(e.message);process.exitCode=1;fs.rmSync(tmp,{force:true})}})();
 `;

@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -36,6 +36,9 @@ async function job(body: unknown) {
 describe('Validierung der Instanzbeschreibung', () => {
   it('Postgres bleibt gueltig (Rueckwaertskompatibilitaet)', () => {
     expect(parseInstanceSpec(instance())).toMatchObject({ dbService: 'db', dbName: 'app', dbUser: 'app' });
+  });
+  it('Postgres: uploadsPath mit abschliessendem / bleibt gueltig', () => {
+    expect(parseInstanceSpec(instance({ uploadsService: 'app', uploadsPath: '/app/uploads/' }))).toMatchObject({ uploadsPath: '/app/uploads/' });
   });
   it('SQLite ohne Postgres-Felder ist gueltig', () => {
     expect(parseInstanceSpec(sqliteApp())).toEqual({ subdomain: 'kunde1', composeProject: 'coolify-kunde1', sqliteService: 'web', sqlitePath: '/data/app.db' });
@@ -242,6 +245,44 @@ describe.skipIf(!sqliteModule)('Skripte im Container (echtes node:sqlite)', () =
     const r = run(sqliteRestoreCmd(db), Buffer.from('das ist keine sqlite-datei'.repeat(100)));
     expect(r.status).toBe(1);
     expect(readFileSync(db).equals(before)).toBe(true);
+  });
+
+  it.each([0, 1])('Wiederherstellung mit %i Byte Eingabe scheitert, alte Datei und Verzeichnis bleiben unberuehrt', (n) => {
+    const before = readFileSync(db);
+    const files = readdirSync(dir).sort();
+    expect(run(sqliteRestoreCmd(db), Buffer.alloc(n)).status).toBe(1);
+    expect(readFileSync(db).equals(before)).toBe(true);
+    expect(readdirSync(dir).sort()).toEqual(files);
+  });
+
+  it('Wiederherstellung einer abgeschnittenen Kopie scheitert', () => {
+    const before = readFileSync(db);
+    const b = run(sqliteBackupCmd(db));
+    expect(run(sqliteRestoreCmd(db), b.stdout.subarray(0, b.stdout.length - 4096)).status).toBe(1);
+    expect(readFileSync(db).equals(before)).toBe(true);
+  });
+
+  it('Wiederherstellung behaelt den Modus der alten Datei und raeumt alte .restore-Reste derselben DB weg', () => {
+    chmodSync(db, 0o664);
+    writeFileSync(db + '.restore-99999', 'rest');
+    writeFileSync(path.join(dir, 'andere.db.restore-1'), 'fremd');
+    const b = run(sqliteBackupCmd(db));
+    expect(run(sqliteRestoreCmd(db), b.stdout).status).toBe(0);
+    expect(statSync(db).mode & 0o777).toBe(0o664);
+    expect(readdirSync(dir).sort()).toEqual(['andere.db.restore-1', 'app.db']);
+  });
+
+  it('Sicherung hinterlaesst keine Arbeitskopie in tmpdir, auch nicht bei abgebrochenem stdout (EPIPE)', async () => {
+    const d = new sqliteModule!.DatabaseSync(db);
+    d.exec("CREATE TABLE big(v TEXT); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<20000) INSERT INTO big SELECT hex(randomblob(100)) FROM n;");
+    d.close();
+    const tmp = mkdtempSync(path.join(tmpdir(), 'sqlite-tmp-'));
+    expect(spawnSync(process.execPath, sqliteBackupCmd(db).slice(1), { env: { ...process.env, TMPDIR: tmp }, maxBuffer: 1 << 26 }).status).toBe(0);
+    expect(readdirSync(tmp)).toEqual([]);
+    const child = spawn(process.execPath, sqliteBackupCmd(db).slice(1), { env: { ...process.env, TMPDIR: tmp } });
+    child.stdout.once('data', () => child.stdout.destroy());
+    await new Promise((ok) => child.on('close', ok));
+    expect(readdirSync(tmp)).toEqual([]);
   });
 
   it('Sicherung einer fehlenden Datei im vorhandenen Verzeichnis scheitert und legt nichts an', () => {

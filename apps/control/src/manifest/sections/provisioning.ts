@@ -98,8 +98,10 @@ function checkBackup(raw: unknown, error: ErrorList): BackupManifest | null {
   if ((uploadsService === null) !== (uploadsPath === null)) {
     error.push(`${where}: uploadsService und uploadsPath gehören zusammen (beide oder keines)`);
   }
-  if (uploadsPath !== null && (!uploadsPath.startsWith('/') || uploadsPath.includes('..') || uploadsPath.endsWith('/') || posix.normalize(uploadsPath) !== uploadsPath)) {
-    error.push(`${where}.uploadsPath: muss ein normalisierter absoluter Pfad ohne ".." sein (kein "//", "/./" oder abschließendes "/")`);
+  if (uploadsPath !== null && (!uploadsPath.startsWith('/') || uploadsPath.includes('..'))) {
+    error.push(`${where}.uploadsPath: muss ein absoluter Pfad ohne ".." sein`);
+  } else if (uploadsPath !== null && sqlitePath !== null && (uploadsPath.endsWith('/') || posix.normalize(uploadsPath) !== uploadsPath)) {
+    error.push(`${where}.uploadsPath: muss bei SQLite ein normalisierter Pfad sein (kein "//", "/./" oder abschließendes "/")`);
   }
   if (uploadsService !== null && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(uploadsService)) {
     error.push(`${where}.uploadsService: nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich`);
