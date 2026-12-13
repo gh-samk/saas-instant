@@ -98,12 +98,17 @@ function checkBackup(raw: unknown, error: ErrorList): BackupManifest | null {
   if ((uploadsService === null) !== (uploadsPath === null)) {
     error.push(`${where}: uploadsService und uploadsPath gehören zusammen (beide oder keines)`);
   }
-  if (uploadsPath !== null && !/^\/[A-Za-z0-9_./-]{1,200}$/.test(uploadsPath)) {
-    error.push(`${where}.uploadsPath: muss ein absoluter Pfad sein, nicht "/" (Buchstaben, Ziffern, Punkt, Binde- und Unterstrich, Schrägstrich)`);
-  } else if (uploadsPath !== null && uploadsPath.includes('..')) {
-    error.push(`${where}.uploadsPath: muss ein absoluter Pfad ohne ".." sein`);
-  } else if (uploadsPath !== null && sqlitePath !== null && (uploadsPath.endsWith('/') || posix.normalize(uploadsPath) !== uploadsPath)) {
-    error.push(`${where}.uploadsPath: muss bei SQLite ein normalisierter Pfad sein (kein "//", "/./" oder abschließendes "/")`);
+  if (uploadsPath !== null && sqlitePath === null) {
+    // Postgres: Regel wie bisher (bestehende Manifeste bleiben gültig), nur der Wurzelpfad kommt dazu
+    if (!uploadsPath.startsWith('/') || uploadsPath.includes('..') || posix.normalize(uploadsPath) === '/') {
+      error.push(`${where}.uploadsPath: muss ein absoluter Pfad ohne ".." sein und darf nicht die Wurzel "/" sein`);
+    }
+  } else if (uploadsPath !== null) {
+    if (!/^\/[A-Za-z0-9_./-]{1,200}$/.test(uploadsPath) || uploadsPath.includes('..')) {
+      error.push(`${where}.uploadsPath: muss bei SQLite ein absoluter Pfad ohne ".." sein, nicht "/" (Buchstaben, Ziffern, Punkt, Binde- und Unterstrich, Schrägstrich)`);
+    } else if (uploadsPath.endsWith('/') || posix.normalize(uploadsPath) !== uploadsPath) {
+      error.push(`${where}.uploadsPath: muss bei SQLite ein normalisierter Pfad sein (kein "//", "/./" oder abschließendes "/")`);
+    }
   }
   if (uploadsService !== null && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(uploadsService)) {
     error.push(`${where}.uploadsService: nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich`);

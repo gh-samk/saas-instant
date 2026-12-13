@@ -65,7 +65,10 @@ export function parseInstanceSpec(v: unknown, field = 'instance'): InstanceSpec 
   if (!isRecord(v)) throw new ValidationError(`Feld ${field} fehlt`);
   const uploadsService = str(v, 'uploadsService', SERVICE, true);
   const uploadsPath = str(v, 'uploadsPath', UPLOADS_PATH, true);
-  if (uploadsPath) noDotDot('uploadsPath', uploadsPath);
+  if (uploadsPath) {
+    noDotDot('uploadsPath', uploadsPath);
+    if (posix.normalize(uploadsPath) === '/') throw new ValidationError('Feld uploadsPath ist ungueltig');
+  }
   if (!!uploadsService !== !!uploadsPath) {
     throw new ValidationError('uploadsService und uploadsPath gehoeren zusammen');
   }

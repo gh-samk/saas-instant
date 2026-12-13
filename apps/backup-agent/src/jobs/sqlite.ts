@@ -5,7 +5,8 @@
 /**
  * Argument 1 = Pfad der Datenbank. Schreibt eine konsistente Kopie (VACUUM INTO, auch mit WAL im Betrieb) auf stdout.
  * Die unverschluesselte Arbeitskopie ist nur fuer den Nutzer lesbar (umask 077) und wird vor dem Streamen geloescht
- * (Lesen ueber den offenen fd), damit sie bei Abbruch (EPIPE, Kill nach dem Oeffnen) nicht liegen bleibt.
+ * (Lesen ueber den offenen fd), damit sie bei Abbruch (EPIPE, SIGTERM) nicht liegen bleibt. shortcut: bei SIGKILL laeuft kein Aufraeumen, dann kann ein leeres 0700-Verzeichnis
+ * (si-backup-*) zurueckbleiben (Arbeitskopie nur, wenn der Kill vor dem Loeschen kam), bei Bedarf manuell entfernen.
  * Sie liegt in einem frisch angelegten privaten Verzeichnis (mkdtemp), nicht unter vorhersagbarem Namen im gemeinsamen tmpdir.
  */
 const BACKUP_SCRIPT = `
@@ -29,11 +30,11 @@ await new Promise((ok,no)=>{const s=fs.createReadStream(null,{fd});s.on('error',
  * sie per rename (gleiches Verzeichnis, atomar); danach werden -wal und -shm der alten Datei entfernt
  * (scheitert etwas, bleibt die alte Datei samt WAL unberuehrt). Reste frueherer abgebrochener Laeufe
  * (<datei>.restore-<zahl>, nur Dateien/Symlinks, keine Verzeichnisse) werden vorab entfernt; ein Symlink als Pfad wird
- * aufgeloest, sodass die Zieldatei und nicht der Link ersetzt wird; die Arbeitsdatei ist bis zum chmod 0600.
+ * aufgeloest, sodass die Zieldatei und nicht der Link ersetzt wird (hängender Link/Schleife: Abbruch mit Exit 1, nichts angelegt); die Arbeitsdatei ist bis zum chmod 0600.
  */
 const RESTORE_SCRIPT = `
 const {DatabaseSync}=require('node:sqlite'),fs=require('fs'),path=require('path');
-let dest=process.argv[1];try{dest=fs.realpathSync(dest)}catch{}
+let dest=process.argv[1];try{dest=fs.realpathSync(dest)}catch{let l;try{l=fs.lstatSync(dest)}catch{}if(l&&l.isSymbolicLink()){console.error('Symlink ohne aufloesbares Ziel');process.exit(1)}}
 const dir=path.dirname(dest),pre=path.basename(dest)+'.restore-',tmp=dest+'.restore-'+process.pid;
 (async()=>{try{
 for(const f of fs.readdirSync(dir))if(f.startsWith(pre)&&/^[0-9]+$/.test(f.slice(pre.length))){const p=path.join(dir,f);if(!fs.lstatSync(p).isDirectory())fs.rmSync(p,{force:true})}

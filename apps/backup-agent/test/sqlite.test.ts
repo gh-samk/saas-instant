@@ -40,6 +40,9 @@ describe('Validierung der Instanzbeschreibung', () => {
   it('Postgres: uploadsPath mit abschliessendem / bleibt gueltig', () => {
     expect(parseInstanceSpec(instance({ uploadsService: 'app', uploadsPath: '/app/uploads/' }))).toMatchObject({ uploadsPath: '/app/uploads/' });
   });
+  it.each(['/', '/.', '/./', '//'])('Postgres: wurzelgleicher uploadsPath %s wird abgelehnt', (bad) => {
+    expect(() => parseInstanceSpec(instance({ uploadsService: 'app', uploadsPath: bad }))).toThrow(ValidationError);
+  });
   it('SQLite ohne Postgres-Felder ist gueltig', () => {
     expect(parseInstanceSpec(sqliteApp())).toEqual({ subdomain: 'kunde1', composeProject: 'coolify-kunde1', sqliteService: 'web', sqlitePath: '/data/app.db' });
   });
@@ -284,6 +287,24 @@ describe.skipIf(!sqliteModule)('Skripte im Container (echtes node:sqlite)', () =
     expect(run(sqliteRestoreCmd(link), b.stdout).status).toBe(0);
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(readFileSync(real).equals(b.stdout)).toBe(true);
+  });
+
+  it('haengender Symlink und Symlink-Schleife: Abbruch, nichts angelegt', () => {
+    const dangling = path.join(dir, 'dangling.db');
+    const a = path.join(dir, 'a.db');
+    const b2 = path.join(dir, 'b.db');
+    symlinkSync(path.join(dir, 'fehlt.db'), dangling);
+    symlinkSync(b2, a);
+    symlinkSync(a, b2);
+    const b = run(sqliteBackupCmd(db));
+    const files = readdirSync(dir).sort();
+    for (const l of [dangling, a]) {
+      const r = run(sqliteRestoreCmd(l), b.stdout);
+      expect(r.status).toBe(1);
+      expect(r.stderr.toString()).toContain('Symlink ohne aufloesbares Ziel');
+      expect(lstatSync(l).isSymbolicLink()).toBe(true);
+    }
+    expect(readdirSync(dir).sort()).toEqual(files);
   });
 
   it('Verzeichnis app.db.restore-5 blockiert die Wiederherstellung nicht', () => {

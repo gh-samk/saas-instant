@@ -165,17 +165,19 @@ describe('Manifest-Abschnitt provisioning.backup', () => {
     }
   });
 
-  it('Postgres: uploadsPath "/" und Leerzeichen werden abgelehnt', () => {
-    for (const bad of ['/', '/data/a b']) {
+  it('Postgres: wurzelgleiche uploadsPath werden abgelehnt', () => {
+    for (const bad of ['/', '/.', '/./', '//']) {
       const { error } = run({ backup: { dbName: 'a', dbUser: 'b', uploadsService: 'app', uploadsPath: bad } });
       expect(error.join('\n')).toContain('provisioning.backup.uploadsPath');
     }
   });
 
-  it('Postgres: uploadsPath mit abschliessendem / bleibt gueltig', () => {
-    const { value, error } = run({ backup: { dbName: 'a', dbUser: 'b', uploadsService: 'app', uploadsPath: '/app/uploads/' } });
-    expect(error).toEqual([]);
-    expect(value.backup).toMatchObject({ uploadsPath: '/app/uploads/' });
+  it('Postgres: uploadsPath mit abschliessendem / oder Leerzeichen bleibt gueltig (wie auf main)', () => {
+    for (const ok of ['/app/uploads/', '/app/My Uploads']) {
+      const { value, error } = run({ backup: { dbName: 'a', dbUser: 'b', uploadsService: 'app', uploadsPath: ok } });
+      expect(error).toEqual([]);
+      expect(value.backup).toMatchObject({ uploadsPath: ok });
+    }
   });
 
   it('lehnt Postgres und SQLite zugleich ab', () => {
