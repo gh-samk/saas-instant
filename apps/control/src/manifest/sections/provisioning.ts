@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import {
   sectionAsObject,
   optionalTextField,
@@ -86,8 +87,8 @@ function checkBackup(raw: unknown, error: ErrorList): BackupManifest | null {
   }
   if (sqlitePath !== null && !/^\/[A-Za-z0-9_./-]{1,200}$/.test(sqlitePath)) {
     error.push(`${where}.sqlitePath: muss ein absoluter Dateipfad sein (Buchstaben, Ziffern, Punkt, Binde- und Unterstrich, Schrägstrich)`);
-  } else if (sqlitePath !== null && (sqlitePath.endsWith('/') || sqlitePath.includes('//') || sqlitePath.includes('/./') || sqlitePath.split('/').includes('..'))) {
-    error.push(`${where}.sqlitePath: muss ein Dateipfad ohne "..", "//" und "/./" sein`);
+  } else if (sqlitePath !== null && (sqlitePath.endsWith('/') || posix.normalize(sqlitePath) !== sqlitePath || sqlitePath.split('/').includes('..'))) {
+    error.push(`${where}.sqlitePath: muss ein normalisierter Dateipfad ohne ".." sein (kein "//", "/./" oder abschließendes "/")`);
   }
   if (sqliteService !== null && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(sqliteService)) {
     error.push(`${where}.sqliteService: ${pgHint}`);
@@ -97,8 +98,8 @@ function checkBackup(raw: unknown, error: ErrorList): BackupManifest | null {
   if ((uploadsService === null) !== (uploadsPath === null)) {
     error.push(`${where}: uploadsService und uploadsPath gehören zusammen (beide oder keines)`);
   }
-  if (uploadsPath !== null && (!uploadsPath.startsWith('/') || uploadsPath.includes('..') || uploadsPath.includes('//') || uploadsPath.includes('/./'))) {
-    error.push(`${where}.uploadsPath: muss ein absoluter Pfad ohne "..", "//" und "/./" sein`);
+  if (uploadsPath !== null && (!uploadsPath.startsWith('/') || uploadsPath.includes('..') || uploadsPath.endsWith('/') || posix.normalize(uploadsPath) !== uploadsPath)) {
+    error.push(`${where}.uploadsPath: muss ein normalisierter absoluter Pfad ohne ".." sein (kein "//", "/./" oder abschließendes "/")`);
   }
   if (uploadsService !== null && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(uploadsService)) {
     error.push(`${where}.uploadsService: nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich`);

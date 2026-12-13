@@ -220,16 +220,16 @@ export async function runRestore(
     return { objectKey, ...(note ? { note } : {}) };
   } finally {
     if (!started) {
+      // tar scheiterte nach dem Austausch: der DB-Container haelt noch die alte Datei offen, Neustart noetig (zuerst, die App haengt daran).
+      if (swapped && !stopped.includes(db)) {
+        await ctx.docker.stop(db.id).then(() => ctx.docker.start(db.id)).catch((e: unknown) => {
+          ctx.log.warn('Container konnte nicht neu gestartet werden', { error: safeMessage(ctx.redactor, e) });
+        });
+      }
       // Fehlerfall: vorher laufende Container wieder starten, damit das Ziel nicht still stehen bleibt.
       for (const c of stopped) {
         await ctx.docker.start(c.id).catch((e: unknown) => {
           ctx.log.warn('Container konnte nicht wieder gestartet werden', { error: safeMessage(ctx.redactor, e) });
-        });
-      }
-      // tar scheiterte nach dem Austausch: der DB-Container haelt noch die alte Datei offen, Neustart noetig.
-      if (swapped && !stopped.includes(db)) {
-        await ctx.docker.stop(db.id).then(() => ctx.docker.start(db.id)).catch((e: unknown) => {
-          ctx.log.warn('Container konnte nicht neu gestartet werden', { error: safeMessage(ctx.redactor, e) });
         });
       }
     }

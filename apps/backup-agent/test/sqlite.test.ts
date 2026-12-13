@@ -52,6 +52,11 @@ describe('Validierung der Instanzbeschreibung', () => {
     ['/./ im Pfad', { sqlitePath: '/data/./app.db' }],
     ['// im uploadsPath', { uploadsService: 'web', uploadsPath: '/data//up' }],
     ['/./ im uploadsPath', { uploadsService: 'web', uploadsPath: '/data/./up' }],
+    ['/. am Ende', { sqlitePath: '/data/.' }],
+    ['Wurzel-Punkt', { sqlitePath: '/.' }],
+    ['/. am Ende uploadsPath', { uploadsService: 'web', uploadsPath: '/data/.' }],
+    ['Wurzel-Punkt uploadsPath', { uploadsService: 'web', uploadsPath: '/.' }],
+    ['Wurzel als uploadsPath', { uploadsService: 'web', uploadsPath: '/' }],
     ['Sonderzeichen im Pfad', { sqlitePath: '/data/a;rm.db' }],
     ['unvollstaendiges Postgres', { sqliteService: undefined, sqlitePath: undefined, dbService: 'db' }],
   ])('lehnt ab: %s', (_n, over) => {
@@ -164,7 +169,7 @@ describe('SQLite sichern, pruefen, wiederherstellen', () => {
     });
     expect(r.status).toBe('failed');
     expect(h.docker.containers.find((c) => c.id === 'new-web')!.sqlite).toBe('SQLITE-KUNDE1'); // Austausch ist erfolgt
-    expect(h.docker.calls).toEqual(['stop:new-worker', 'exec:new-web:node', 'exec:new-web:tar', 'start:new-worker', 'stop:new-web', 'start:new-web']);
+    expect(h.docker.calls).toEqual(['stop:new-worker', 'exec:new-web:node', 'exec:new-web:tar', 'stop:new-web', 'start:new-web', 'start:new-worker']);
     expect(h.docker.containers.every((c) => c.running)).toBe(true);
   });
 

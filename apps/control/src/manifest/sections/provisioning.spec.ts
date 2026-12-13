@@ -152,14 +152,14 @@ describe('Manifest-Abschnitt provisioning.backup', () => {
   it('verlangt sqliteService und sqlitePath gemeinsam, absolut, ohne ".." und als Dateipfad', () => {
     expect(run({ backup: { sqliteService: 'web' } }).error.join('\n')).toContain('provisioning.backup.sqlitePath');
     expect(run({ backup: { sqlitePath: '/data/a.db' } }).error.join('\n')).toContain('provisioning.backup.sqliteService');
-    for (const bad of ['data/a.db', '/data/../a.db', '/data/', '/data/a b.db', '/data//a.db', '/data/./a.db']) {
+    for (const bad of ['data/a.db', '/data/../a.db', '/data/', '/data/a b.db', '/data//a.db', '/data/./a.db', '/data/.', '/.']) {
       expect(run({ backup: { sqliteService: 'web', sqlitePath: bad } }).error.join('\n')).toContain('provisioning.backup.sqlitePath');
     }
     expect(run({ backup: { sqliteService: 'web/x', sqlitePath: '/data/a.db' } }).error.join('\n')).toContain('provisioning.backup.sqliteService');
   });
 
-  it('lehnt "//" und "/./" im uploadsPath ab', () => {
-    for (const bad of ['/data//up', '/data/./up']) {
+  it('lehnt nicht normalisierte uploadsPath ab', () => {
+    for (const bad of ['/data//up', '/data/./up', '/data/.', '/.', '/', '/data/']) {
       expect(run({ backup: { uploadsService: 'web', uploadsPath: bad } }).error.join('\n')).toContain('provisioning.backup.uploadsPath');
     }
   });

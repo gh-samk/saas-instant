@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import type { InstanceSpec, S3Config, StorageBoxConfig, TargetConfig } from './types.js';
 
 /** Fehlertext nennt nur Feldnamen, nie Werte (koennten Geheimnisse sein). */
@@ -52,14 +53,22 @@ function secret(
 }
 
 function noDotDot(field: string, v: string) {
-  if (v.includes('//') || v.includes('/./') || v.split('/').includes('..')) throw new ValidationError(`Feld ${field} ist ungueltig`);
+  if (v.split('/').includes('..')) throw new ValidationError(`Feld ${field} ist ungueltig`);
+}
+
+/** Pfad muss schon normalisiert sein und darf nicht auf "/" enden: der tar-Ausschluss in restore.ts vergleicht Praefixe als Text. */
+function normalizedPath(field: string, v: string) {
+  if (posix.normalize(v) !== v || v.endsWith('/')) throw new ValidationError(`Feld ${field} ist ungueltig`);
 }
 
 export function parseInstanceSpec(v: unknown, field = 'instance'): InstanceSpec {
   if (!isRecord(v)) throw new ValidationError(`Feld ${field} fehlt`);
   const uploadsService = str(v, 'uploadsService', SERVICE, true);
   const uploadsPath = str(v, 'uploadsPath', UPLOADS_PATH, true);
-  if (uploadsPath) noDotDot('uploadsPath', uploadsPath);
+  if (uploadsPath) {
+    noDotDot('uploadsPath', uploadsPath);
+    normalizedPath('uploadsPath', uploadsPath);
+  }
   if (!!uploadsService !== !!uploadsPath) {
     throw new ValidationError('uploadsService und uploadsPath gehoeren zusammen');
   }
@@ -70,7 +79,7 @@ export function parseInstanceSpec(v: unknown, field = 'instance'): InstanceSpec 
   const sqlitePath = str(v, 'sqlitePath', UPLOADS_PATH, true);
   if (sqlitePath) {
     noDotDot('sqlitePath', sqlitePath);
-    if (sqlitePath.endsWith('/')) throw new ValidationError('Feld sqlitePath ist ungueltig');
+    normalizedPath('sqlitePath', sqlitePath);
   }
   const postgres = [dbService, dbName, dbUser].filter(Boolean).length;
   if (postgres !== 0 && postgres !== 3) throw new ValidationError('dbService, dbName und dbUser gehoeren zusammen');
