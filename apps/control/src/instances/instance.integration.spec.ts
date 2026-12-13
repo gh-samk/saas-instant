@@ -19,6 +19,7 @@ import {
   PreviewMissingError,
 } from './instance.errors';
 import { InstanceService } from './instance.service';
+import { ReleaseSourceError } from '../updates/instance-update.errors';
 import { ProviderMock, mockProvisioner, registryOf, unreachableReleases } from '../test-support/provider-mock';
 
 /**
@@ -154,12 +155,12 @@ describe('Pflicht-Vorschau — serverseitig erzwungen', () => {
 });
 
 describe('Version beim Anlegen ohne Angabe', () => {
-  async function createdVersion(subdomain: string, releases: unknown): Promise<string | null> {
+  async function createdVersion(subdomain: string, releases: unknown, version?: string): Promise<string | null> {
     const { service, company } = await withPreview(subdomain, releases);
     const sub = await prisma.subscription.findUniqueOrThrow({ where: { id: company.subscriptionId }, select: { appId: true } });
     await prisma.app.update({ where: { id: sub.appId }, data: { latestVersion: 'v1.0.0' } });
     try {
-      await service.create(company.subscriptionId, subdomain, ACTOR, SOURCE);
+      await service.create(company.subscriptionId, subdomain, ACTOR, SOURCE, undefined, version);
       return (await prisma.instance.findUniqueOrThrow({ where: { subscriptionId: company.subscriptionId } })).deployedVersion;
     } finally {
       await prisma.app.update({ where: { id: sub.appId }, data: { latestVersion: null } });
@@ -175,6 +176,12 @@ describe('Version beim Anlegen ohne Angabe', () => {
   it('fällt bei Fehlern der Abfrage auf die gespeicherte Version zurück', async () => {
     const check = jest.fn().mockRejectedValue(new Error('Repository nicht erreichbar'));
     await expect(createdVersion('version-rueckfall', { check })).resolves.toBe('v1.0.0');
+  });
+
+  it('nimmt bei nicht erreichbarer Quelle eine übergebene Version nur an, wenn sie dem gespeicherten Wert gleicht', async () => {
+    const down = { check: jest.fn().mockRejectedValue(new ReleaseSourceError('nicht abrufbar')) };
+    await expect(createdVersion('version-gleich', down, 'v1.0.0')).resolves.toBe('v1.0.0');
+    await expect(createdVersion('version-anders', down, 'v1.1.0')).rejects.toBeInstanceOf(ReleaseSourceError);
   });
 });
 

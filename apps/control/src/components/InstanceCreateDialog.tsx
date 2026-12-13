@@ -115,8 +115,6 @@ export function InstanceCreateDialog({
   const [createError, setCreateError] = useState<string | null>(null);
   /** Versionsfeld: erst da, wenn die App eine neueste Version kennt (sonst entfällt es, der Server nimmt seine Vorgabe). */
   const [version, setVersion] = useState<string | null>(null);
-  /** Der vorbelegte Wert: nur eine vom Nutzer geänderte Version wird mitgeschickt, sonst nimmt der Server frisch die neueste. */
-  const presetRef = useRef<string | null>(null);
   /** Läuft die Abfrage der Version noch? Dann steht ein Platzhalter da, kein Hinweis „Standardversion“. */
   const [versionLoading, setVersionLoading] = useState(true);
 
@@ -154,7 +152,6 @@ export function InstanceCreateDialog({
     setPreview(null);
     setCreateError(null);
     setVersion(null);
-    presetRef.current = null;
     setVersionLoading(true);
     void fetchSubdomainSuggestion(companyId)
       .then((response) => {
@@ -174,10 +171,7 @@ export function InstanceCreateDialog({
         const fresh = slug ? await fetchLatestVersion(slug).then((r) => r.latest).catch(() => null) : null;
         // Nur eine Version in der erwarteten Form wird vorbelegt; alles andere ließe das Anlegen am Server scheitern.
         const latest = [fresh, stored].find((v): v is string => !!v && VERSION_FORM.test(v));
-        if (!discarded && latest) {
-          presetRef.current = latest;
-          setVersion(latest);
-        }
+        if (!discarded && latest) setVersion(latest);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -290,7 +284,7 @@ export function InstanceCreateDialog({
       onCreated(
         await createInstance(
           companyId,
-          { subdomain, ...(versionTrimmed !== '' && versionTrimmed !== presetRef.current ? { version: versionTrimmed } : {}) },
+          { subdomain, ...(versionTrimmed !== '' ? { version: versionTrimmed } : {}) },
           app,
         ),
       );

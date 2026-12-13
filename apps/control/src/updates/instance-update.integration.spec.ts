@@ -332,6 +332,8 @@ describe('Update einer Instanz', () => {
   it('lehnt beim Anlegen eine Version ab, die es als Release-Tag nicht gibt', async () => {
     const { mock } = build();
     const { instance } = await addInstance(mock);
+    // Die Bestandsprüfung kommt vor der Versionsprüfung: die Instanz gilt hier als gelöscht.
+    await prisma.instance.update({ where: { id: instance.id }, data: { deletedAt: new Date() } });
     const releases = { check: jest.fn().mockResolvedValue({ versions: ['v1.1.0', 'v1.0.0'], latest: 'v1.1.0', checkedAt: '' }) };
     const instances = new InstanceService(prisma, audit, {} as never, {} as never, {} as never, {} as never, undefined, releases as never);
     await expect(instances.create(instance.subscriptionId, 'neu', ACTOR, undefined, undefined, 'v9.9.9')).rejects.toBeInstanceOf(UnknownVersionError);

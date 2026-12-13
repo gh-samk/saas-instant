@@ -30,7 +30,7 @@ import {
   SubdomainTakenError,
   DiscardNotPossibleError,
 } from './instance.errors';
-import { UnknownVersionError } from '../updates/instance-update.errors';
+import { ReleaseSourceError, UnknownVersionError } from '../updates/instance-update.errors';
 import { ReleaseCheckService } from '../updates/release-check.service';
 import { updateAvailable } from '../updates/release-source';
 import { consumePreview } from './instance.preview';
@@ -411,23 +411,20 @@ export class InstanceService {
     });
     if (subscription === null) throw new SubscriptionNotFoundError();
     if (subscription.awaitingApproval) throw new AwaitingApprovalError();
-    // Eine gewünschte Version muss es als Release-Tag der App wirklich geben (frisch von der Quelle).
-    if (version !== undefined) {
-      const known = await this.releases.check(subscription.app.slug);
-      if (!known.versions.includes(version)) throw new UnknownVersionError(version);
-    }
-    // Ohne Angabe gilt die wirklich neueste Version; der Tages-Cron kann hinterherhinken. Schlägt die Abfrage fehl,
-    // bleibt es beim gespeicherten Wert — ein Netzfehler darf das Anlegen nicht verhindern.
-    let pinned = version ?? subscription.app.latestVersion;
-    if (version === undefined) {
-      try {
-        pinned = (await this.releases.check(subscription.app.slug)).latest ?? pinned;
-      } catch (exception) {
-        this.logger.warn(`Neueste Version von ${subscription.app.slug} nicht ermittelt: ${exception instanceof Error ? exception.message : String(exception)}`);
-      }
-    }
     if (subscription.instance !== null && subscription.instance.deletedAt === null) {
       throw new InstanceExistsAlreadyError(subscription.instance.subdomain);
+    }
+    // Eine gewünschte Version muss es als Release-Tag der App wirklich geben (frisch von der Quelle). Ist die Quelle
+    // nicht erreichbar, gilt nur der gespeicherte `latestVersion` — ein Netzfehler darf das Anlegen nicht verhindern,
+    // aber auch keine ungeprüfte Version durchlassen.
+    if (version !== undefined) {
+      try {
+        const known = await this.releases.check(subscription.app.slug);
+        if (!known.versions.includes(version)) throw new UnknownVersionError(version);
+      } catch (exception) {
+        if (!(exception instanceof ReleaseSourceError) || version !== subscription.app.latestVersion) throw exception;
+        this.logger.warn(`Versionen von ${subscription.app.slug} nicht abrufbar, gespeicherte Version ${version} gilt: ${exception.message}`);
+      }
     }
     // Ein Abo hat höchstens EINE Instanzzeile (`subscriptionId` unique). Hatte es eine gelöschte, wird diese Zeile für
     // die neue Instanz wiederverwendet; der Eckdatensatz der alten steht dann nur noch im Audit-Log (`instance.purged`).
@@ -445,6 +442,18 @@ export class InstanceService {
     // Und noch einmal hier: Zwischen Vorschau und Bestätigung kann die
     // Konfiguration sich ändern. Geprüft wird, BEVOR die Zeile entsteht.
     this.checkSendData();
+
+    // Ohne Angabe gilt die wirklich neueste Version; der Tages-Cron kann hinterherhinken. Schlägt die Abfrage fehl,
+    // bleibt es beim gespeicherten Wert — ein Netzfehler darf das Anlegen nicht verhindern. Erst hier, nach den
+    // Ablehnungen ohne externe Abfrage und vor der Transaktion (keine externe Abfrage unter der Sperre).
+    let pinned = version ?? subscription.app.latestVersion;
+    if (version === undefined) {
+      try {
+        pinned = (await this.releases.check(subscription.app.slug)).latest ?? pinned;
+      } catch (exception) {
+        this.logger.warn(`Neueste Version von ${subscription.app.slug} nicht ermittelt: ${exception instanceof Error ? exception.message : String(exception)}`);
+      }
+    }
 
     const metricsToken = randomBytes(32).toString('hex');
     // Das Geheimnis des Einladungslinks ([K4]). Ohne es wäre der Link die frei
