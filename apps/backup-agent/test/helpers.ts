@@ -24,6 +24,12 @@ export interface FakeContainer extends ContainerRef {
   uploads?: string;
   /** Anzahl Nutzerobjekte in der "Datenbank" (psql-Pruefung vor der Wiederherstellung). */
   tables?: number;
+  /** Inhalt der "SQLite-Datei" (node-Skript mit VACUUM INTO bzw. Austausch per stdin). */
+  sqlite?: string;
+  /** Pfad, mit dem das node-Skript zuletzt aufgerufen wurde. */
+  sqlitePathSeen?: string;
+  /** Laesst das node-Skript scheitern (z. B. integrity_check). */
+  failSqlite?: boolean;
   /** Erzwingt die Ausgabe der psql-Pruefung (z. B. nicht numerisch). */
   psqlOut?: string;
 }
@@ -70,6 +76,15 @@ export class FakeDocker implements DockerClient {
         stdout.end(Buffer.from(c.uploads ?? ''));
         return { exitCode: 0, stderr: '' };
       }
+      if (cmd[0] === 'node' && cmd[3]?.includes('VACUUM INTO')) {
+        c.sqlitePathSeen = cmd[4];
+        if (c.failSqlite) {
+          stdout.end();
+          return { exitCode: 1, stderr: 'integrity_check: [{"integrity_check":"row 1 missing"}] password=hunter2' };
+        }
+        stdout.end(Buffer.from(c.sqlite ?? ''));
+        return { exitCode: 0, stderr: '' };
+      }
       if (cmd[0] === 'psql') {
         stdout.end(c.psqlOut ?? `${c.tables ?? 0}\n`);
         return { exitCode: 0, stderr: '' };
@@ -77,7 +92,11 @@ export class FakeDocker implements DockerClient {
       const chunks: Buffer[] = [];
       for await (const ch of opts!.stdin!) chunks.push(Buffer.from(ch as Uint8Array));
       stdout.end();
-      if (cmd[0] === 'pg_restore') {
+      if (cmd[0] === 'node') {
+        if (c.failSqlite) return { exitCode: 1, stderr: 'integrity_check kaputt' };
+        c.sqlitePathSeen = cmd[4];
+        c.sqlite = Buffer.concat(chunks).toString('utf8');
+      } else if (cmd[0] === 'pg_restore') {
         if (this.failRestore) return { exitCode: 1, stderr: 'boom password=hunter2' };
         c.db = Buffer.concat(chunks).toString('utf8');
       } else if (cmd[0] === 'tar') c.uploads = Buffer.concat(chunks).toString('utf8');

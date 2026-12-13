@@ -76,9 +76,13 @@ provisioning:
   # OPTIONAL: Sicherung/Wiederherstellung der Instanzen. Sagt dem Sicherungs-Agent,
   # wo er die Daten einer Instanz findet. Ohne den Abschnitt gibt es keinen Plan.
   backup:
+    # Genau eine Datenquelle: Postgres (dbName + dbUser) ODER SQLite (sqliteService + sqlitePath).
     dbServiceName: db                    # Compose-Dienst der Datenbank (Standard: db)
     dbName: app
     dbUser: app
+    # SQLite statt Postgres (dbServiceName/dbName/dbUser dann weglassen):
+    #   sqliteService: web               # Dienst, der die Datenbankdatei einhängt (Image mit node >= 22.13)
+    #   sqlitePath: /data/app.db         # absoluter Pfad der .db-Datei in diesem Dienst
     uploadsService: app                  # optional, zusammen mit uploadsPath
     uploadsPath: /app/uploads
     composeProjectPattern: "{subdomain}" # Compose-Projektname; {subdomain}, {applicationId}

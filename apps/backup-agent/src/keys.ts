@@ -5,7 +5,7 @@ export function stamp(d: Date): string {
   return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
 }
 
-const SET_SUFFIX = /(\.dump\.age|\.uploads\.tar\.age|\.tar\.age|\.meta\.json)$/;
+const SET_SUFFIX = /(\.dump\.age|\.sqlite\.age|\.uploads\.tar\.age|\.tar\.age|\.meta\.json)$/;
 
 export function setBase(key: string): string {
   return key.replace(SET_SUFFIX, '');
@@ -30,7 +30,7 @@ export function isProtectedKey(key: string): boolean {
 }
 
 export function kindOfKey(key: string): BackupKind | null {
-  if (/(^|\/)instances\/[^/]+\/[^/]+\.dump\.age$/.test(key)) return 'instance';
+  if (/(^|\/)instances\/[^/]+\/[^/]+\.(dump|sqlite)\.age$/.test(key)) return 'instance';
   if (/(^|\/)control\/[^/]+\.dump\.age$/.test(key)) return 'control';
   if (/(^|\/)invoices\/\d{4}\/[^/]+\.tar\.age$/.test(key)) return 'invoices';
   return null;

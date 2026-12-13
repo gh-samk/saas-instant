@@ -109,6 +109,8 @@ describe('Manifest-Abschnitt provisioning.backup', () => {
       dbServiceName: 'db',
       dbName: 'app',
       dbUser: 'app',
+      sqliteService: null,
+      sqlitePath: null,
       uploadsService: null,
       uploadsPath: null,
       composeProjectPattern: '{subdomain}',
@@ -130,10 +132,35 @@ describe('Manifest-Abschnitt provisioning.backup', () => {
     expect(value.backup).toMatchObject({ dbServiceName: 'postgres', uploadsPath: '/app/uploads' });
   });
 
-  it('verlangt dbName und dbUser', () => {
-    const text = run({ backup: {} }).error.join('\n');
-    expect(text).toContain('provisioning.backup.dbName');
-    expect(text).toContain('provisioning.backup.dbUser');
+  it('verlangt eine Datenquelle', () => {
+    expect(run({ backup: {} }).error.join('\n')).toContain('genau eine Datenquelle');
+  });
+
+  it('verlangt dbName und dbUser gemeinsam', () => {
+    expect(run({ backup: { dbName: 'app' } }).error.join('\n')).toContain('provisioning.backup.dbUser');
+    expect(run({ backup: { dbUser: 'app' } }).error.join('\n')).toContain('provisioning.backup.dbName');
+  });
+
+  it('liest eine SQLite-Sicherung ohne Postgres-Angaben', () => {
+    const { value, error } = run({
+      backup: { sqliteService: 'web', sqlitePath: '/data/termind.db', uploadsService: 'web', uploadsPath: '/data' },
+    });
+    expect(error).toEqual([]);
+    expect(value.backup).toMatchObject({ dbName: null, dbUser: null, sqliteService: 'web', sqlitePath: '/data/termind.db' });
+  });
+
+  it('verlangt sqliteService und sqlitePath gemeinsam, absolut, ohne ".." und als Dateipfad', () => {
+    expect(run({ backup: { sqliteService: 'web' } }).error.join('\n')).toContain('provisioning.backup.sqlitePath');
+    expect(run({ backup: { sqlitePath: '/data/a.db' } }).error.join('\n')).toContain('provisioning.backup.sqliteService');
+    for (const bad of ['data/a.db', '/data/../a.db', '/data/', '/data/a b.db']) {
+      expect(run({ backup: { sqliteService: 'web', sqlitePath: bad } }).error.join('\n')).toContain('provisioning.backup.sqlitePath');
+    }
+    expect(run({ backup: { sqliteService: 'web/x', sqlitePath: '/data/a.db' } }).error.join('\n')).toContain('provisioning.backup.sqliteService');
+  });
+
+  it('lehnt Postgres und SQLite zugleich ab', () => {
+    const text = run({ backup: { dbName: 'a', dbUser: 'b', sqliteService: 'web', sqlitePath: '/data/a.db' } }).error.join('\n');
+    expect(text).toContain('genau eine Datenquelle');
   });
 
   it('verlangt Upload-Dienst und -Pfad gemeinsam, absolut und ohne ".."', () => {

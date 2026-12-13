@@ -162,14 +162,15 @@ Fehlen `metricsPath` oder `setupStatusPath`, gilt der jeweilige Endpunkt als nic
 
 ### `provisioning.backup`, Sicherung der Instanzen (optional)
 
-Sagt dem Backup-Agent, wo er die Daten einer Instanz findet. **Ohne diesen Abschnitt gibt es für die Instanzen dieser App keinen Sicherungsplan**: keine Sicherung, keine Prüfung, keine Wiederherstellung ([operations/backup-and-recovery.md](operations/backup-and-recovery.md)).
+Sagt dem Backup-Agent, wo er die Daten einer Instanz findet. **Genau eine Datenquelle ist Pflicht: Postgres (`dbName` und `dbUser`) oder SQLite (`sqliteService` und `sqlitePath`).** Beides zugleich ist ein Fehler. Bei SQLite sichert der Agent eine konsistente Kopie im laufenden Betrieb (`VACUUM INTO` per `node:sqlite` im Dienst, Node ≥ 22.13 im Image nötig) und prüft sie mit `PRAGMA integrity_check`; die Datei darf nicht auf einem Netzwerk-Mount liegen. Liegt die `.db` unter dem Uploads-Verzeichnis, steht dort auch eine (nicht konsistente) Kopie im Archiv; die Wiederherstellung ersetzt sie anschließend durch die geprüfte. **Ohne diesen Abschnitt gibt es für die Instanzen dieser App keinen Sicherungsplan**: keine Sicherung, keine Prüfung, keine Wiederherstellung ([operations/backup-and-recovery.md](operations/backup-and-recovery.md)).
 
 | Feld | Typ | Vorgabe | Bedeutung |
 |---|---|---|---|
 | `dbServiceName` | Compose-Dienstname | `db` | Dienst der Instanz-Compose, der die Datenbank (Postgres) trägt |
-| `dbName` | Name | **Pflicht** | Datenbankname für `pg_dump` |
-| `dbUser` | Name | **Pflicht** | Datenbankbenutzer |
-| `uploadsService`, `uploadsPath` | Dienstname, absoluter Pfad ohne `..` | keine | Dienst und Verzeichnis mit Uploads; nur zusammen angeben (beide oder keines) |
+| `dbName` | Name | Pflicht bei Postgres | Datenbankname für `pg_dump` |
+| `dbUser` | Name | Pflicht bei Postgres | Datenbankbenutzer |
+| `sqliteService`, `sqlitePath` | Dienstname, absoluter Dateipfad ohne `..` | Pflicht bei SQLite | Für Apps mit SQLite statt Postgres: Dienst, der die Datenbankdatei einhängt, und Pfad der `.db`-Datei in diesem Dienst. Nur zusammen angeben |
+| `uploadsService`, `uploadsPath` | Dienstname, absoluter Pfad ohne `..` | keine | Dienst und Verzeichnis mit Uploads bzw. Daten (bei SQLite z. B. Medien); nur zusammen angeben (beide oder keines) |
 | `composeProjectPattern` | Text mit `{subdomain}` und/oder `{applicationId}` | `{subdomain}` | Compose-Projektname der Instanz im Docker-Host; `{applicationId}` ist die Coolify-UUID. Darf nicht mit `saas-instant-` beginnen (Sperrliste der Wiederherstellung) |
 
 ## `ui` (`admin.yaml`)

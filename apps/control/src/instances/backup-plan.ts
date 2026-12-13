@@ -18,9 +18,12 @@ export function agentInstanceFor(
   return {
     subdomain: instance.subdomain,
     composeProject,
-    dbService: manifest.dbServiceName,
-    dbName: manifest.dbName,
-    dbUser: manifest.dbUser,
+    ...(manifest.dbName !== null && manifest.dbUser !== null
+      ? { dbService: manifest.dbServiceName, dbName: manifest.dbName, dbUser: manifest.dbUser }
+      : {}),
+    ...(manifest.sqliteService !== null && manifest.sqlitePath !== null
+      ? { sqliteService: manifest.sqliteService, sqlitePath: manifest.sqlitePath }
+      : {}),
     ...(manifest.uploadsService !== null && manifest.uploadsPath !== null
       ? { uploadsService: manifest.uploadsService, uploadsPath: manifest.uploadsPath }
       : {}),

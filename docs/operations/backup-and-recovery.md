@@ -85,6 +85,7 @@ keine Geheimnisse. Quelle: `apps/backup-agent/src/hmac.ts`, `app.ts`,
 | Was | Wie | Ablage im Ziel |
 |---|---|---|
 | Datenbank je Kundeninstanz | `pg_dump -Fc`, per `docker exec` im Datenbank-Container der Instanz, verschlüsselt | `<Präfix>/instances/<subdomain>/<JJJJ-MM-TT>T<HHMMSS>Z.dump.age` |
+| Datenbank je Kundeninstanz (SQLite-Apps) | `node:sqlite` per `docker exec` im App-Container: `VACUUM INTO` (konsistente Kopie im laufenden Betrieb, auch mit WAL), dann `PRAGMA integrity_check`; verschlüsselt. Nur, wenn das Manifest `sqliteService` und `sqlitePath` statt `dbName`/`dbUser` nennt. Das Image braucht `node` ≥ 22.13 | `<Präfix>/instances/<subdomain>/<JJJJ-MM-TT>T<HHMMSS>Z.sqlite.age` |
 | Uploads je Instanz | `tar czf` im Container, der das Volume einhängt, verschlüsselt (nur, wenn das Manifest `uploadsService` und `uploadsPath` nennt) | `….uploads.tar.age` |
 | Datenbank der Verwaltung | `pg_dump -Fc` über `CONTROL_DATABASE_URL` (Rolle `backup_agent`, siehe unten), verschlüsselt (age). **Der Dump enthält überwiegend Chiffretext**, siehe unten | `<Präfix>/control/<Zeitstempel>.dump.age` |
 | Rechnungsarchiv | je Jahr alle PDFs und XMLs plus `hashes.sha256`, verschlüsselt (age). Der Agent holt sie **über die Verwaltung**, nicht per SQL | `<Präfix>/invoices/<JJJJ>/<Zeitstempel>.tar.age` |
@@ -375,7 +376,13 @@ wiederherstellen“; `POST /api/instances/:id/restores`):
    geändert wird), hält die App-Container des **Ziel**-Stacks an, spielt die
    Datenbank mit `pg_restore --clean --if-exists --no-owner --single-transaction` ein
    (bei einem Fehler bleibt der Stand unverändert), startet die Container wieder und
-   entpackt die Uploads.
+   entpackt die Uploads. **SQLite-Apps:** `docker exec` geht nur in einem laufenden
+   Container, darum bleibt der Container mit der Datenbankdatei (`sqliteService`) bis zum
+   Austausch an; alle anderen Container des Stacks stehen. Der Agent entpackt zuerst die
+   Daten (damit ihr Archiv die Datenbank nicht überschreibt), prüft die Kopie mit
+   `PRAGMA integrity_check`, ersetzt die Datei atomar (`rename`, `-wal`/`-shm` der alten
+   Datei werden entfernt) und startet den Container neu. Eine „leere Zieldatenbank“ lässt sich
+   bei SQLite nicht prüfen; den Schutz tragen die Prüfungen „nur neue Stacks“ und Sperrliste.
 4. Die Verwaltung prüft die Gesundheit der neuen Instanz. Status `ready`
    („wiederhergestellt, wartet auf Übernahme“) oder `failed` mit lesbarem Grund.
 
@@ -569,7 +576,8 @@ Kunden:
 ## 10. Das Risiko des Docker-Zugriffs
 
 Der Agent muss in Datenbank-Container fremder Stacks `pg_dump`, `pg_restore` und
-`tar` ausführen. Dafür braucht er Docker-Zugriff. **Dieser Zugriff ist im Kern
+`tar` (bei SQLite-Apps `node` mit `node:sqlite`) ausführen. Der Proxy bleibt dafür unverändert:
+kein Hilfscontainer, kein `create`. Dafür braucht er Docker-Zugriff. **Dieser Zugriff ist im Kern
 ein Zugriff auf den Server.**
 
 Gelöst ist das so, mit begrenztem Schaden:

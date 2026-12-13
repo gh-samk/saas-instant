@@ -4,9 +4,10 @@ import type { BackupMeta, InstanceSpec, JobResult } from '../types.js';
 import type { JobContext } from './context.js';
 import { encryptToFile, expectExit, putFile, putMeta, rmQuiet, tmpFile } from './common.js';
 import { pruneOldBackups } from './retention.js';
+import { sqliteBackupCmd } from './sqlite.js';
 import { isDeniedProject } from './restore.js';
 
-const SPEC_FIELDS = ['subdomain', 'dbService', 'dbUser', 'dbName', 'uploadsService', 'uploadsPath'] as const;
+const SPEC_FIELDS = ['subdomain', 'dbService', 'dbUser', 'dbName', 'sqliteService', 'sqlitePath', 'uploadsService', 'uploadsPath'] as const;
 
 /**
  * Der Docker-Proxy zeigt alle Container des Hosts; der Agent fasst nur Instanzen aus dem Sicherungsplan an.
@@ -33,16 +34,20 @@ async function assertPlanned(ctx: JobContext, spec: InstanceSpec): Promise<void>
   if (!planned) throw new Error('Instanz steht nicht (so) im Sicherungsplan der Verwaltung; Sicherung abgelehnt');
 }
 
-/** Sicherung einer Instanz: pg_dump (und optional Uploads) per Exec, verschluesselt, hochgeladen, gemeldet. */
+/**
+ * Sicherung einer Instanz: pg_dump oder (SQLite-Apps) eine konsistente SQLite-Kopie, optional dazu Uploads,
+ * jeweils per Exec, verschluesselt, hochgeladen, gemeldet. Die Hauptdatei heisst `.dump.age` bzw. `.sqlite.age`.
+ */
 export async function runBackup(ctx: JobContext, spec: InstanceSpec): Promise<JobResult> {
   await assertPlanned(ctx, spec);
-  const db = await ctx.docker.findContainer(spec.composeProject, spec.dbService);
+  const sqlite = spec.sqliteService !== undefined && spec.sqlitePath !== undefined;
+  const db = await ctx.docker.findContainer(spec.composeProject, (sqlite ? spec.sqliteService : spec.dbService)!);
   if (!db) throw new Error('Datenbank-Container der Instanz nicht gefunden');
   if (!db.running) throw new Error('Datenbank-Container der Instanz laeuft nicht');
 
   const ts = stamp(ctx.now());
   const base = `${ctx.keyPrefix}instances/${spec.subdomain}/${ts}`;
-  const dumpKey = `${base}.dump.age`;
+  const dumpKey = `${base}${sqlite ? '.sqlite.age' : '.dump.age'}`;
   const uploadsKey = `${base}.uploads.tar.age`;
   const files: BackupMeta['files'] = [];
   const written: string[] = [];
@@ -52,9 +57,11 @@ export async function runBackup(ctx: JobContext, spec: InstanceSpec): Promise<Jo
     // 1) Datenbank
     const dumpFile = await tmpFile(ctx, '.dump.age');
     spool.push(dumpFile);
-    const dump = ctx.docker.exec(db.id, ['pg_dump', '-Fc', '-U', spec.dbUser, spec.dbName], { signal: ctx.signal });
+    const dump = ctx.docker.exec(db.id, sqlite ? sqliteBackupCmd(spec.sqlitePath!) : ['pg_dump', '-Fc', '-U', spec.dbUser!, spec.dbName!], {
+      signal: ctx.signal,
+    });
     const dumpSpool = await encryptToFile(ctx, dump.stdout, dumpFile);
-    await expectExit(ctx, dump, 'pg_dump');
+    await expectExit(ctx, dump, sqlite ? 'SQLite-Sicherung' : 'pg_dump');
     await putFile(ctx, dumpKey, dumpFile);
     written.push(dumpKey);
     files.push({ name: dumpKey.split('/').pop()!, sizeBytes: dumpSpool.size, sha256: dumpSpool.sha256 });

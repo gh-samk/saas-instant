@@ -7,9 +7,13 @@ export type BackupKind = 'instance' | 'control' | 'invoices';
 export interface InstanceSpec {
   subdomain: string;
   composeProject: string;
-  dbService: string;
-  dbName: string;
-  dbUser: string;
+  /** Postgres: dbService, dbName und dbUser gehoeren zusammen. */
+  dbService?: string;
+  dbName?: string;
+  dbUser?: string;
+  /** SQLite statt Postgres: Dienst mit der Datenbankdatei und deren absoluter Pfad. Genau eine der beiden Quellen. */
+  sqliteService?: string;
+  sqlitePath?: string;
   uploadsService?: string;
   uploadsPath?: string;
 }

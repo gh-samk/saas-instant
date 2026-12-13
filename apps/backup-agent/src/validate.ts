@@ -63,12 +63,25 @@ export function parseInstanceSpec(v: unknown, field = 'instance'): InstanceSpec 
   if (!!uploadsService !== !!uploadsPath) {
     throw new ValidationError('uploadsService und uploadsPath gehoeren zusammen');
   }
+  const dbService = str(v, 'dbService', SERVICE, true);
+  const dbName = str(v, 'dbName', DBIDENT, true);
+  const dbUser = str(v, 'dbUser', DBIDENT, true);
+  const sqliteService = str(v, 'sqliteService', SERVICE, true);
+  const sqlitePath = str(v, 'sqlitePath', UPLOADS_PATH, true);
+  if (sqlitePath) {
+    noDotDot('sqlitePath', sqlitePath);
+    if (sqlitePath.endsWith('/')) throw new ValidationError('Feld sqlitePath ist ungueltig');
+  }
+  const postgres = [dbService, dbName, dbUser].filter(Boolean).length;
+  if (postgres !== 0 && postgres !== 3) throw new ValidationError('dbService, dbName und dbUser gehoeren zusammen');
+  if (!!sqliteService !== !!sqlitePath) throw new ValidationError('sqliteService und sqlitePath gehoeren zusammen');
+  if ((postgres === 3) === !!sqliteService) {
+    throw new ValidationError('Genau eine Datenquelle angeben: Postgres (dbService, dbName, dbUser) oder SQLite (sqliteService, sqlitePath)');
+  }
   return {
     subdomain: str(v, 'subdomain', SUBDOMAIN)!,
     composeProject: str(v, 'composeProject', PROJECT)!,
-    dbService: str(v, 'dbService', SERVICE)!,
-    dbName: str(v, 'dbName', DBIDENT)!,
-    dbUser: str(v, 'dbUser', DBIDENT)!,
+    ...(postgres === 3 ? { dbService, dbName, dbUser } : { sqliteService, sqlitePath }),
     ...(uploadsService ? { uploadsService, uploadsPath } : {}),
   };
 }

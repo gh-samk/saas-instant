@@ -12,10 +12,14 @@ import {
  * Instanzen dieser Software keinen Sicherungsplan.
  */
 export interface BackupManifest {
-  /** Compose-Dienst der Datenbank (Std "db"). */
+  /** Compose-Dienst der Datenbank (Std "db"). Nur bei Postgres. */
   dbServiceName: string;
-  dbName: string;
-  dbUser: string;
+  /** Postgres-Datenbank und -Benutzer; beide null = die App sichert SQLite (sqliteService/sqlitePath). */
+  dbName: string | null;
+  dbUser: string | null;
+  /** SQLite statt Postgres: Compose-Dienst, der die Datenbankdatei einhängt, und deren absoluter Pfad. */
+  sqliteService: string | null;
+  sqlitePath: string | null;
   /** Compose-Dienst, der das Upload-Volume einhängt; null = keine Uploads. */
   uploadsService: string | null;
   /** Pfad des Upload-Verzeichnisses im Dienst; null = keine Uploads. */
@@ -61,16 +65,33 @@ function checkBackup(raw: unknown, error: ErrorList): BackupManifest | null {
     pattern: /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/,
     patternHint: 'nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich',
   });
-  const dbName = textField(o, 'dbName', where, '', error, {
-    pattern: identifier,
-    patternHint: 'nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich',
-  });
-  const dbUser = textField(o, 'dbUser', where, '', error, {
-    pattern: identifier,
-    patternHint: 'nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich',
-  });
-  if (dbName === '') error.push(`${where}.dbName: ist Pflicht`);
-  if (dbUser === '') error.push(`${where}.dbUser: ist Pflicht`);
+  const pgHint = 'nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich';
+  const dbName = optionalTextField(o, 'dbName', where, error);
+  const dbUser = optionalTextField(o, 'dbUser', where, error);
+  for (const [key, value] of [['dbName', dbName], ['dbUser', dbUser]] as const) {
+    if (value !== null && !identifier.test(value)) error.push(`${where}.${key}: ${pgHint}`);
+  }
+  const sqliteService = optionalTextField(o, 'sqliteService', where, error);
+  const sqlitePath = optionalTextField(o, 'sqlitePath', where, error);
+  const hasPostgres = dbName !== null || dbUser !== null;
+  const hasSqlite = sqliteService !== null || sqlitePath !== null;
+  if (hasPostgres === hasSqlite) {
+    error.push(`${where}: genau eine Datenquelle angeben, entweder Postgres (dbName, dbUser) oder SQLite (sqliteService, sqlitePath)`);
+  } else if (hasPostgres) {
+    if (dbName === null) error.push(`${where}.dbName: ist Pflicht`);
+    if (dbUser === null) error.push(`${where}.dbUser: ist Pflicht`);
+  } else {
+    if (sqliteService === null) error.push(`${where}.sqliteService: ist Pflicht`);
+    if (sqlitePath === null) error.push(`${where}.sqlitePath: ist Pflicht`);
+  }
+  if (sqlitePath !== null && !/^\/[A-Za-z0-9_./-]{1,200}$/.test(sqlitePath)) {
+    error.push(`${where}.sqlitePath: muss ein absoluter Dateipfad sein (Buchstaben, Ziffern, Punkt, Binde- und Unterstrich, Schrägstrich)`);
+  } else if (sqlitePath !== null && (sqlitePath.endsWith('/') || sqlitePath.split('/').includes('..'))) {
+    error.push(`${where}.sqlitePath: muss ein Dateipfad ohne ".." sein`);
+  }
+  if (sqliteService !== null && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(sqliteService)) {
+    error.push(`${where}.sqliteService: ${pgHint}`);
+  }
   const uploadsService = optionalTextField(o, 'uploadsService', where, error);
   const uploadsPath = optionalTextField(o, 'uploadsPath', where, error);
   if ((uploadsService === null) !== (uploadsPath === null)) {
@@ -105,6 +126,8 @@ function checkBackup(raw: unknown, error: ErrorList): BackupManifest | null {
     dbServiceName,
     dbName,
     dbUser,
+    sqliteService,
+    sqlitePath,
     uploadsService,
     uploadsPath,
     composeProjectPattern,

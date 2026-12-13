@@ -8,6 +8,7 @@ import { safeMessage } from '../log.js';
 import type { InstanceSpec, JobResult } from '../types.js';
 import type { JobContext } from './context.js';
 import { expectExit, readAll, readMeta, rmQuiet, tmpFile } from './common.js';
+import { sqliteRestoreCmd } from './sqlite.js';
 
 /** Laedt ein Chiffrat in eine Arbeitsdatei und prueft Groesse und SHA-256 gegen die Meta-Datei. */
 async function download(ctx: JobContext, key: string, expected: { sizeBytes: number; sha256: string }): Promise<string> {
@@ -54,7 +55,7 @@ const USER_OBJECTS_SQL =
   "AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')";
 
 async function assertTargetEmpty(ctx: JobContext, dbId: string, target: InstanceSpec): Promise<void> {
-  const q = ctx.docker.exec(dbId, ['psql', '-U', target.dbUser, '-d', target.dbName, '-tA', '-v', 'ON_ERROR_STOP=1', '-c', USER_OBJECTS_SQL], {
+  const q = ctx.docker.exec(dbId, ['psql', '-U', target.dbUser!, '-d', target.dbName!, '-tA', '-v', 'ON_ERROR_STOP=1', '-c', USER_OBJECTS_SQL], {
     ...(ctx.signal ? { signal: ctx.signal } : {}),
   });
   const out = (await readAll(q.stdout, 1024)).toString('utf8').trim();
@@ -77,6 +78,11 @@ async function assertTargetEmpty(ctx: JobContext, dbId: string, target: Instance
  *    passen, sonst Abbruch. Hat sie keine (Altbestand oder Sicherung ohne Uploads), wird ein im Speicher liegendes
  *    Uploads-Archiv NICHT eingespielt (nur die Datenbank) und das im Job-Ergebnis und Log gemeldet;
  *  - alle Container-Zugriffe laufen nur ueber Container mit dem Projekt-Label des Ziels.
+ * SQLite-Apps (sqliteService/sqlitePath): es gibt keine "leere Datenbank" zu pruefen, die Schutzwirkung tragen die
+ * Plan- und Sperrlistenpruefung oben (nur NEUE Stacks). Eine Exec laeuft nur in einem laufenden Container; darum bleibt
+ * der Container mit der Datei bis zum Austausch an (Uploads zuerst, damit ihr Archiv die Datenbank nicht ueberschreibt),
+ * die Kopie ersetzt die Datei atomar per rename und der Container wird danach neu gestartet. Alle anderen Container
+ * des Stacks stehen waehrenddessen.
  * ageIdentity liegt nur im Arbeitsspeicher dieses Aufrufs.
  */
 export async function runRestore(
@@ -110,9 +116,11 @@ export async function runRestore(
     throw new Error('Ziel ist eine laufende Instanz laut Sicherungsplan; es wird nur in NEUE Stacks wiederhergestellt; abgelehnt');
   }
 
-  const db = await ctx.docker.findContainer(target.composeProject, target.dbService);
+  const sqlite = target.sqliteService !== undefined && target.sqlitePath !== undefined;
+  const db = await ctx.docker.findContainer(target.composeProject, (sqlite ? target.sqliteService : target.dbService)!);
   if (!db) throw new Error('Datenbank-Container im Ziel-Stack nicht gefunden');
   if (db.project !== target.composeProject || own.has(db.project)) throw new Error('Container gehoert nicht zum Ziel-Stack; abgelehnt');
+  if (sqlite && !db.running) throw new Error('Container mit der SQLite-Datei im Ziel-Stack laeuft nicht; Wiederherstellung abgelehnt');
 
   const meta = await readMeta(ctx, objectKey);
   if (!meta) throw new Error('Meta-Datei fehlt; Wiederherstellung abgelehnt');
@@ -149,43 +157,60 @@ export async function runRestore(
     const plainDump = await decryptStream(ageIdentity, createReadStream(dumpFile)); // wirft bei falschem Schluessel
 
     // Ziel-DB muss leer sein (nur lesend geprueft, bevor irgendetwas angehalten oder veraendert wird).
-    const startedDb = !db.running;
-    if (startedDb) await ctx.docker.start(db.id);
-    try {
-      await assertTargetEmpty(ctx, db.id, target);
-    } catch (e) {
-      // Zurueck in den vorherigen Zustand: nur stoppen, was der Agent selbst gestartet hat.
-      if (startedDb) await ctx.docker.stop(db.id).catch(() => undefined);
-      throw e;
+    const startedDb = !sqlite && !db.running;
+    if (!sqlite) {
+      if (startedDb) await ctx.docker.start(db.id);
+      try {
+        await assertTargetEmpty(ctx, db.id, target);
+      } catch (e) {
+        // Zurueck in den vorherigen Zustand: nur stoppen, was der Agent selbst gestartet hat.
+        if (startedDb) await ctx.docker.stop(db.id).catch(() => undefined);
+        throw e;
+      }
     }
 
-    // Ab hier wird das Ziel veraendert: App-Container des Ziel-Stacks anhalten (nicht die Datenbank).
-    const project = await ctx.docker.listProject(target.composeProject);
-    for (const c of project) {
-      if (c.project !== target.composeProject || c.id === db.id || !c.running) continue;
-      await ctx.docker.stop(c.id);
-      stopped.push(c);
-    }
-    // --single-transaction: bei einem Fehler bleibt der alte Datenstand unveraendert.
-    const restore = ctx.docker.exec(
-      db.id,
-      ['pg_restore', '--clean', '--if-exists', '--no-owner', '--single-transaction', '-U', target.dbUser, '-d', target.dbName],
-      { stdin: plainDump, signal: ctx.signal },
-    );
-    restore.stdout.resume();
-    await expectExit(ctx, restore, 'pg_restore');
-
-    for (const c of stopped) await ctx.docker.start(c.id);
-    started = true;
-
-    if (upFile && target.uploadsService && target.uploadsPath) {
+    const restoreUploads = async () => {
+      if (!upFile || !target.uploadsService || !target.uploadsPath) return;
       const up = await ctx.docker.findContainer(target.composeProject, target.uploadsService);
       if (!up || up.project !== target.composeProject) throw new Error('Container fuer die Uploads im Ziel-Stack nicht gefunden');
       const plainUp = await decryptStream(ageIdentity, createReadStream(upFile));
       const tar = ctx.docker.exec(up.id, ['tar', 'xzf', '-', '-C', target.uploadsPath], { stdin: plainUp, signal: ctx.signal });
       tar.stdout.resume();
       await expectExit(ctx, tar, 'tar (Uploads)');
+    };
+
+    // Ab hier wird das Ziel veraendert: App-Container des Ziel-Stacks anhalten (nicht die Datenbank).
+    // SQLite: auch der Uploads-Container bleibt an, die Exec braucht einen laufenden Container.
+    const project = await ctx.docker.listProject(target.composeProject);
+    for (const c of project) {
+      if (c.project !== target.composeProject || c.id === db.id || !c.running) continue;
+      if (sqlite && upFile && c.service === target.uploadsService) continue;
+      await ctx.docker.stop(c.id);
+      stopped.push(c);
     }
+    if (sqlite) {
+      await restoreUploads();
+      const swap = ctx.docker.exec(db.id, sqliteRestoreCmd(target.sqlitePath!), { stdin: plainDump, signal: ctx.signal });
+      swap.stdout.resume();
+      await expectExit(ctx, swap, 'SQLite-Wiederherstellung');
+      // Die laufende App haelt die alte Datei noch offen: Neustart, damit sie die wiederhergestellte oeffnet.
+      await ctx.docker.stop(db.id);
+      stopped.push(db);
+    } else {
+      // --single-transaction: bei einem Fehler bleibt der alte Datenstand unveraendert.
+      const restore = ctx.docker.exec(
+        db.id,
+        ['pg_restore', '--clean', '--if-exists', '--no-owner', '--single-transaction', '-U', target.dbUser!, '-d', target.dbName!],
+        { stdin: plainDump, signal: ctx.signal },
+      );
+      restore.stdout.resume();
+      await expectExit(ctx, restore, 'pg_restore');
+    }
+
+    for (const c of stopped) await ctx.docker.start(c.id);
+    started = true;
+
+    if (!sqlite) await restoreUploads();
     return { objectKey, ...(note ? { note } : {}) };
   } finally {
     if (!started) {

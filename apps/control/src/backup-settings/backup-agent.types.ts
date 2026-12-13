@@ -53,9 +53,12 @@ export interface AgentTargetUpdate {
 export interface AgentInstance {
   subdomain: string;
   composeProject: string;
-  dbService: string;
-  dbName: string;
-  dbUser: string;
+  /** Postgres (dbService, dbName, dbUser zusammen) ODER SQLite (sqliteService, sqlitePath zusammen). */
+  dbService?: string;
+  dbName?: string;
+  dbUser?: string;
+  sqliteService?: string;
+  sqlitePath?: string;
   uploadsService?: string;
   uploadsPath?: string;
 }
