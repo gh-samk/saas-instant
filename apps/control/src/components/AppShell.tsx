@@ -284,10 +284,12 @@ export function AppShell() {
 
       <div className="flex">
         <aside className="sticky top-0 hidden h-dvh w-[268px] shrink-0 flex-col border-r border-rahmen bg-flaeche lg:flex">
-          <div className="flex min-w-0 items-center gap-2.5 px-4 pb-2 pt-4">
+          <div
+            className={`flex min-w-0 gap-2.5 px-4 pb-2 pt-4 ${logoUrl && !iconUrl ? 'flex-col items-start' : 'items-center'}`}
+          >
             {logoUrl && !iconUrl ? (
-              // Nur ein (meist breites) Logo, kein Icon: Höhe festhalten, Breite folgt dem Bild.
-              <img src={logoUrl} alt="" className="h-10 max-w-[10rem] shrink-0 object-contain object-left" />
+              // Nur ein (meist breites) Logo, kein Icon: eigene Zeile über dem Namen, damit der Name die volle Breite hat.
+              <img src={logoUrl} alt="" className="h-10 max-w-full shrink-0 object-contain object-left" />
             ) : (
               <span
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primaer-soft text-base font-semibold text-primaer-softtext"
@@ -300,12 +302,12 @@ export function AppShell() {
                 )}
               </span>
             )}
-            <span className="min-w-0 leading-tight">
-              <span className="block break-words text-lg font-semibold text-primaer [overflow-wrap:anywhere]">
+            <span className="w-full min-w-0 leading-tight" lang="de">
+              <span className="block break-words text-lg font-semibold text-primaer [hyphens:auto] [overflow-wrap:anywhere]">
                 {productName}
               </span>
               {showBrand && (
-                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-still">
+                <span className="block min-w-0 truncate text-[11px] font-semibold uppercase tracking-[0.06em] text-still">
                   {t('components.appShell.label7')}</span>
               )}
             </span>
