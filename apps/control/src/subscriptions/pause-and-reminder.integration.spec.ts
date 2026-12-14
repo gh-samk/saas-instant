@@ -51,7 +51,9 @@ function mailer(fail = false): MailService {
 }
 
 let pausedMails: { email: string; subject: string }[];
+const setupLinkMails = jest.fn();
 const pauseMailer = {
+  sendSetupLink: setupLinkMails,
   pausedContent: (name: string, slug?: string) => ({ subject: `Pausiert (${slug})`, text: `Hallo ${name}` }),
   sendPausedNotice: async (email: string, content: { subject: string }) => {
     pausedMails.push({ email, subject: content.subject });
@@ -201,6 +203,8 @@ describe('Phase paused', () => {
     await expect(subscriptions.update(a.subscription.id, { phase: 'paying' }, staff, source)).rejects.toMatchObject({ errorCode: 'phase_transition_invalid' });
     await pauseService().resumeAfterPayment(a.company.id, staff, source);
     expect(await phaseOf(a.subscription.id)).toBe('paying');
+    // Pause und Wiederaufnahme setzen die Instanz auf aktiv, schicken aber nie einen Einrichtungslink.
+    expect(setupLinkMails).not.toHaveBeenCalled();
   });
 
   it('pausiert nur versendete und angemahnte Rechnungen: nur festgeschrieben oder ohne Erinnerung bleibt das Abo zahlend', async () => {

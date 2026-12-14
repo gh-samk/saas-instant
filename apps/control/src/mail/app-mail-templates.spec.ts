@@ -328,6 +328,13 @@ describe('MailService: Knöpfe in den Kundenmails', () => {
     expect(text).toContain('  https://kunde.termind.de');
   });
 
+  it('Einrichtung: weder Link noch Token stehen im gespeicherten Schnappschuss', async () => {
+    const sent = await mailWith(null).sendSetupLink('a@example.com', 'Verein', 'https://v.example/setup?token=geheim123', 'https://kunde.termind.de', 'alpha');
+    expect(sent.snapshot).not.toContain('geheim123');
+    expect(sent.snapshot).not.toContain('https://v.example/setup');
+    expect(sent.snapshot).not.toContain('token=');
+  });
+
   it('Demo: Adresse bleibt in der Zugangsdaten-Tabelle Text, dazu der Knopf „Zur Demo"', async () => {
     CONFIG['DEMO_URL'] = 'https://demo.example';
     CONFIG['DEMO_LOGIN_USER'] = 'demo';

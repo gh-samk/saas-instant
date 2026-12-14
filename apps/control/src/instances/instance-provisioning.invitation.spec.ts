@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { CryptoService } from '../crypto/crypto.service';
 import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provider-mock';
@@ -54,6 +55,15 @@ describe('Einladung beim Aktivwerden', () => {
     send.mockResolvedValue({ sent: false, email: '', reason: 'no_address' });
     await expect(recheck()).resolves.toBe(true);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('wirft der Versand, bleibt der Aufbau heil und der Fehler steht nur im Log', async () => {
+    const { send, recheck } = setup({ registrationKind: null, confirmedAt: null });
+    send.mockRejectedValue(new Error('SMTP weg'));
+    const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    await expect(recheck()).resolves.toBe(true);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('SMTP weg'));
+    log.mockRestore();
   });
 
   it('meldet zweimal fertig (Aufbau und „Erneut prüfen"): es geht nur eine Mail hinaus', async () => {

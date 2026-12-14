@@ -447,6 +447,8 @@ export class InstanceRestoreService {
     const after = {
       subdomain: keep ? old.subdomain : restore.newSubdomain,
       providerRef: restore.providerRef,
+      // Ohne Einladung mit Absicht: Die wiederhergestellte Instanz ist schon eingerichtet; ein neuer Einrichtungslink
+      // wäre wirkungslos (`invitationLinkFrom` liefert bei abgeschlossener Einrichtung keinen Link).
       status: 'active',
       ...(keep ? { domain: originalHost, oldDomain: renamedHost, interimSubdomain: restore.newSubdomain } : {}),
     };
