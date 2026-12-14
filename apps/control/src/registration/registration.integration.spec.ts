@@ -467,7 +467,7 @@ describe('Zugänge und Einladung je Abo', () => {
       return row?.status === 'active' && env.box.setupLinks.length === 1;
     }, 'Instanz aktiv und erste Einladung');
     const instance = await prisma.instance.findUniqueOrThrow({ where: { subscriptionId } });
-    const invite = (env.provisioning as unknown as { inviteIfRegistered(id: string): Promise<void> }).inviteIfRegistered.bind(
+    const invite = (env.provisioning as unknown as { inviteWhenActive(id: string): Promise<void> }).inviteWhenActive.bind(
       env.provisioning,
     );
     await prisma.subscription.update({ where: { id: subscriptionId }, data: { confirmedAt: null } });

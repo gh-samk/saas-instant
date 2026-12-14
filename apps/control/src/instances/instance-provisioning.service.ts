@@ -264,27 +264,30 @@ export class InstanceProvisioningService {
       afterValue: { subdomain, status: 'active' },
     });
     this.logger.log(`Instanz ${fqdn} ist bereit.`);
-    if (adopted.count === 1) await this.inviteIfRegistered(instanceId);
+    // Nur der Lauf, der `provisioning` → `active` wirklich gesetzt hat, verschickt: so geht es auch dann genau einmal hinaus,
+    // wenn Aufbau und „Erneut prüfen" zugleich fertigmelden.
+    if (adopted.count === 1) await this.inviteWhenActive(instanceId);
   }
 
   /**
-   * Eine Instanz, die ein Kunde über den öffentlichen Weg selbst bestätigt und angefordert hat
-   * (`Subscription.registrationKind`), bekommt ihre Einladung automatisch, sobald sie aktiv ist. Von Hand
-   * angelegte Instanzen nicht: dort schickt die Betreiberin sie, wann sie will. Ein Fehler hier darf den
-   * Aufbau nicht zurückdrehen; er steht im Log (und die Einladung lässt sich von Hand schicken).
+   * Jede Instanz bekommt ihre Einladung automatisch, sobald sie aktiv ist: Wer sie bekommt, hat keinen Zugang zum Server.
+   * Bei Selbstregistrierung (`Subscription.registrationKind`) nur nach bestätigter Adresse (Double-Opt-in); im Admin
+   * angelegte Instanzen gehen an die hinterlegte Ansprechperson. Ohne Adresse geht nichts hinaus (steht im Log). Ein Fehler
+   * hier darf den Aufbau nicht zurückdrehen; er steht im Log (und die Einladung lässt sich von Hand schicken).
    */
-  private async inviteIfRegistered(instanceId: string): Promise<void> {
+  private async inviteWhenActive(instanceId: string): Promise<void> {
     if (this.invitation === undefined) return;
     try {
       const instance = await this.prisma.instance.findUnique({
         where: { id: instanceId },
         select: { subscriptionId: true, subscription: { select: { registrationKind: true, confirmedAt: true } } },
       });
-      // Nur nach bestätigter Adresse (Double-Opt-in): ohne Bestätigung geht keine Einladung an eine fremde Adresse.
-      if (instance === null || instance.subscription.registrationKind === null || instance.subscription.confirmedAt === null) return;
+      if (instance === null) return;
+      // Selbstregistrierung: ohne Bestätigung (Double-Opt-in) geht keine Einladung an eine fremde Adresse.
+      if (instance.subscription.registrationKind !== null && instance.subscription.confirmedAt === null) return;
       const result = await this.invitation.send(
         instance.subscriptionId,
-        { name: 'registration', userId: null },
+        { name: instance.subscription.registrationKind === null ? 'instanz-aufbau' : 'registration', userId: null },
         { ip: null, userAgent: null },
       );
       if (!result.sent) {

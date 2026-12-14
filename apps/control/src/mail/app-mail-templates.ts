@@ -75,21 +75,11 @@ export const APP_MAIL: Record<AppMailKind, AppMailDefinition> = {
     text:
       'Hallo,\n\ndie {{app}}-Instanz für {{organisation}} ist bereit:\n\n' +
       '  {{adresse}}\n\n' +
-      'Mit dem folgenden Link richtet ihr sie ein. Wer ihn öffnet, legt die ' +
-      'ersten Personen an und bestimmt damit, wer die Instanz verwaltet — ' +
+      'Mit dem folgenden Knopf richtet ihr sie ein. Wer den Link öffnet, bestimmt, wer die Instanz verwaltet — ' +
       'bitte gebt ihn deshalb nicht weiter:\n\n' +
-      '[[Organisation einrichten|{{link}}]]\n\n' +
-      'Die Einrichtung dauert etwa zehn Minuten und hat vier Schritte:\n\n' +
-      '  1. Organisation — der Name, unter dem ihr in {{app}} erscheint.\n' +
-      '  2. Hauptdomäne — Name, Ziel und Aufgaben eures ersten Kreises.\n' +
-      '  3. Startpersonen — drei Personen mit Name und E-Mail-Adresse: eine ' +
-      'für die Verwaltung (Admin), eine für die Moderation und eine ' +
-      'teilhabende Person.\n' +
-      '  4. Zusammenfassung — prüfen und abschließen.\n\n' +
-      'Danach bekommen die drei Startpersonen je eine Einladung per E-Mail, ' +
-      'mit der sie ihr eigenes Passwort festlegen. Der Link gilt, bis die ' +
-      'Einrichtung abgeschlossen ist; danach ist er gesperrt, und angemeldet ' +
-      'wird sich unter {{adresse}}.\n\n' +
+      '[[Instanz einrichten|{{link}}]]\n\n' +
+      'Der Link gilt, bis die Einrichtung abgeschlossen ist; danach ist er gesperrt, und angemeldet wird sich unter ' +
+      '{{adresse}}.\n\n' +
       'Fragen? Antwortet einfach auf diese Mail.\n',
     placeholders: ['app', 'organisation', 'link', 'adresse'],
     required: ['link'],

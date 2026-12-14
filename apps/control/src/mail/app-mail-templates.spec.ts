@@ -317,14 +317,14 @@ describe('MailService: Knöpfe in den Kundenmails', () => {
     expect(text).not.toContain('[[');
   });
 
-  it('Einrichtung: Knopf „Organisation einrichten"; die ausgeschriebene Instanzadresse bleibt Text', async () => {
+  it('Einrichtung: Knopf „Instanz einrichten"; die ausgeschriebene Instanzadresse bleibt Text', async () => {
     await mailWith(null).sendSetupLink('a@example.com', 'Verein', 'https://v.example/setup/t', 'https://kunde.termind.de', 'alpha');
     const { html, text } = mailbox[0]!;
-    expect(html).toContain('>Organisation einrichten</a>');
+    expect(html).toContain('>Instanz einrichten</a>');
     expect(html).toContain('href="https://v.example/setup/t"');
     expect(html).toContain('https://kunde.termind.de');
     expect(html).not.toContain('href="https://kunde.termind.de"');
-    expect(text).toContain('Organisation einrichten: https://v.example/setup/t');
+    expect(text).toContain('Instanz einrichten: https://v.example/setup/t');
     expect(text).toContain('  https://kunde.termind.de');
   });
 

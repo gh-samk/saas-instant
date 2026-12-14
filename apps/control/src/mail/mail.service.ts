@@ -801,19 +801,11 @@ export class MailService {
   }
 
   /**
-   * Schickt den Einrichtungslink einer frischen Kundeninstanz — mit kurzer
-   * Anleitung.
+   * Schickt den Einrichtungslink einer frischen Kundeninstanz.
    *
-   * DIE SCHRITTE SIND DIE DES ASSISTENTEN, nicht ausgedacht: Organisation,
-   * Hauptdomäne, Startpersonen, Zusammenfassung (`apps/web/src/pages/
-   * SetupWizard.tsx`, `SCHRITTE`). Der SMTP-Schritt fehlt, weil jede Instanz
-   * ihren Postausgang aus der Umgebung bekommt. Ändert sich der Assistent,
-   * muss dieser Text mit — sonst beschreibt die Mail einen Weg, den es nicht
-   * gibt.
-   *
-   * KEIN PASSWORT IM ASSISTENTEN: Die drei Startpersonen bekommen danach je
-   * eine Einladung und legen ihr Passwort selbst fest. Die Mail sagt das,
-   * damit niemand im Assistenten nach einem Passwortfeld sucht.
+   * Der Standardtext ist app-neutral und beschreibt keine Assistentenschritte; wer
+   * die Schritte seiner App nennen will, hinterlegt einen eigenen Text je App
+   * (`AppMailTemplate`).
    */
   async sendSetupLink(
     email: string,
