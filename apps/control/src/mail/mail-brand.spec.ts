@@ -27,8 +27,8 @@ describe('appMailBrand', () => {
   const app = (mail: Partial<AppMailManifest>) =>
     ({ product: { name: 'Alpha', slug: 'alpha' }, mail: { ...noAppBrand('Alpha'), ...mail } }) as unknown as AppManifest;
 
-  it('ist ohne Markenwerte und ohne Icon undefined (Rahmen des Hauses)', () => {
-    expect(appMailBrand(app({}), null, HOUSE)).toBeUndefined();
+  it('trägt ohne Markenwerte und ohne Icon trotzdem den Namen der App, nie den des Hauses', () => {
+    expect(appMailBrand(app({}), null, HOUSE).name).toBe('Alpha');
   });
 
   it('nur die Farbe: App-Name und Farbe, Zeilen und Verweise bleiben die des Hauses', () => {
@@ -60,6 +60,6 @@ describe('appMailBrand', () => {
   });
 
   it('allein ein Icon genügt für den App-Rahmen', () => {
-    expect(appMailBrand(app({}), 'https://v.example/i.png', HOUSE)?.name).toBe('Alpha');
+    expect(appMailBrand(app({}), 'https://v.example/i.png', HOUSE).name).toBe('Alpha');
   });
 });

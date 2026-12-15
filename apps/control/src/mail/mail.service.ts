@@ -365,12 +365,12 @@ export class DemoAccessNotSetUpError extends BusinessError {
  * würde der Rahmen des Hauses gelten, und das ist die Marke der Standard-App (die erste nach Slug), also fremde.
  */
 export class MailAppUnknownError extends BusinessError {
-  constructor(appSlug: string | undefined) {
+  constructor(appSlug: string | undefined, message?: string) {
     super(
       'mail_app_unbekannt',
-      appSlug === undefined
+      message ?? (appSlug === undefined
         ? 'Die App der Mail ist nicht angegeben. Es wurde nichts gesendet.'
-        : `Die App „${appSlug}" ist im Manifest nicht bekannt. Es wurde nichts gesendet.`,
+        : `Die App „${appSlug}" ist im Manifest nicht bekannt. Es wurde nichts gesendet.`),
       HttpStatus.UNPROCESSABLE_ENTITY,
     );
   }
@@ -456,7 +456,7 @@ export class MailService {
     }
   }
 
-  /** Produktname (`{appName}` in den Texten) und Absendername der App; ohne bekannte App die Marke der Verwaltung. */
+  /** Produktname (`{appName}` in den Texten) und Absendername der App; ohne bekannte App die Marke der Verwaltung (Betreibername). */
   private appBrand(appSlug?: string): { name: string; senderName: string | null } {
     const app = appSlug ? this.manifest.app(appSlug) : undefined;
     return app
@@ -465,8 +465,8 @@ export class MailService {
   }
 
   /**
-   * Die Marke der App für den Mailrahmen; `undefined` (= Rahmen des Hauses), wenn keine App gemeint ist oder ihr
-   * Manifest keinen Markenwert setzt. Das Icon kommt nur als PNG in die Mail (SVG zeigen viele Programme nicht)
+   * Die Marke der App für den Mailrahmen; `undefined` (= Rahmen des Hauses, die Verwaltung des Betreibers), wenn
+   * keine App gemeint ist. Das Icon kommt nur als PNG in die Mail (SVG zeigen viele Programme nicht)
    * und nur, wenn die Verwaltung unter einer https-Adresse erreichbar ist.
    */
   private frameBrand(appSlug?: string): MailBrand | undefined {
@@ -1046,6 +1046,8 @@ export class MailService {
     confirmationLink: string,
     validHours: number,
   ): Promise<void> {
+    // Der Newsletter gehört zu keiner App; die Bestätigung entfällt in Stufe 5. Bis dahin geht ohne App nichts hinaus.
+    this.requireApp(undefined);
     const text =
       `Hallo,\n\n` +
       `für diese Adresse wurde der ${mailBrand().name}-Newsletter angefordert. Damit ` +

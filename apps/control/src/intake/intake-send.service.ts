@@ -234,7 +234,16 @@ export class IntakeManagementService {
     // Die Mail trägt die Marke EINER App: der gewählten oder der einzigen laufenden (nicht beendeten). Sonst geht nichts hinaus.
     const slugs = [...new Set(company.subscriptions.filter((s) => s.phase !== 'ended').map((s) => s.app.slug))];
     const slug = app ?? (slugs.length === 1 ? slugs[0] : undefined);
-    if (slug === undefined || !slugs.includes(slug)) throw new MailAppUnknownError(slug);
+    if (slug === undefined || !slugs.includes(slug)) {
+      throw new MailAppUnknownError(
+        slug,
+        app !== undefined
+          ? 'Die Organisation hat kein laufendes Abo dieser App. Es wurde nichts gesendet.'
+          : slugs.length === 0
+            ? 'Die Organisation hat kein laufendes Abo. Es wurde nichts gesendet.'
+            : `Die Organisation hat mehrere Apps (${slugs.join(', ')}). Es wurde nichts gesendet; der Link geht nur mit Angabe der App (?app=).`,
+      );
+    }
     return this.send.send(companyId, company.name, company.contactEmail, actor, false, slug);
   }
 

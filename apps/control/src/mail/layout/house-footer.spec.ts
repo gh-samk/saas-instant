@@ -24,8 +24,8 @@ import { houseDetails, houseLinks, houseUrl } from './provider';
 
 function manifestWith(mail: Partial<typeof MAIL_PRESET>, name = PRODUCT_PRESET.name): ManifestService {
   return {
-    mail: { ...MAIL_PRESET, ...mail },
-    product: { ...PRODUCT_PRESET, name },
+    admin: { mail: { ...MAIL_PRESET, ...mail } },
+    displayName: name,
   } as unknown as ManifestService;
 }
 

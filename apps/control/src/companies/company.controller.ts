@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -134,8 +135,11 @@ export class CompanyController {
   async intakeLinkSend(
     @LoggedInUser() user: SessionUser,
     @Param('id') id: string,
-    @Query('app') app?: string,
+    @Query('app') app?: string | string[],
   ) {
+    if (app !== undefined && typeof app !== 'string') {
+      throw new BadRequestException('Der Parameter app muss genau ein Kürzel sein.');
+    }
     return this.intake.sendAgain(id, asActor(user), app);
   }
 

@@ -18,10 +18,11 @@ const rows = (text: string | null): string[] =>
     .filter((z) => z !== '');
 
 export function applyMailBrand(manifest: ManifestService): void {
-  const mail = manifest.mail;
+  const mail = manifest.admin.mail;
   registerMailManifest(mail);
+  // Das Haus ist die Verwaltung des Betreibers, nie die Standard-App: Admin-Mails tragen nie einen App-Namen.
   setMailBrand({
-    name: manifest.product.name,
+    name: manifest.displayName,
     details: [...rows(mail.footer), ...rows(mail.imprint)],
     url: mail.websiteUrl,
     links: mail.legalLinks,
@@ -29,17 +30,12 @@ export function applyMailBrand(manifest: ManifestService): void {
 }
 
 /**
- * Die Marke einer App für den Mailrahmen — oder `undefined`, wenn das Manifest keinen einzigen Markenwert setzt
- * (Akzentfarbe, Webseite, Rechtslinks, Fuß-/Impressumszeilen, PNG-Icon); dann bleibt es beim Rahmen des Hauses.
- * Gesetzte Werte ersetzen die des Hauses (Zeilen und Rechtslinks je als Ganzes); die Webseite steht als erster Verweis.
+ * Die Marke einer App für den Mailrahmen: immer mit dem Namen der App. Gesetzte Werte ersetzen die des Hauses (Zeilen und Rechtslinks je als Ganzes); die Webseite steht als erster Verweis.
  * `iconUrl` ist die absolute https-Adresse des PNG-Icons oder `null` (kein Icon, kein PNG oder kein https).
  */
-export function appMailBrand(app: AppManifest, iconUrl: string | null, house: MailBrand = mailBrand()): MailBrand | undefined {
+export function appMailBrand(app: AppManifest, iconUrl: string | null, house: MailBrand = mailBrand()): MailBrand {
   const m = app.mail;
   const lines = [...rows(m.footer), ...rows(m.imprint)];
-  if (m.accentColor === null && m.websiteUrl === null && m.legalLinks.length === 0 && lines.length === 0 && iconUrl === null) {
-    return undefined;
-  }
   const legal = m.legalLinks.length > 0 ? m.legalLinks : house.links;
   return {
     name: app.product.name,

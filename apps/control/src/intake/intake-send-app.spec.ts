@@ -31,9 +31,16 @@ describe('Aufnahmelink erneut senden: Marke der App', () => {
   });
 
   it('sendet nichts, wenn die App nicht eindeutig ist: mehrere Apps ohne Angabe, keine, oder eine fremde', async () => {
-    for (const [slugs, app] of [[['alpha', 'beta'], undefined], [[], undefined], [['alpha'], 'beta']] as const) {
+    const cases = [
+      [['alpha', 'beta'], undefined, /mehrere Apps \(alpha, beta\)/],
+      [[], undefined, /kein laufendes Abo\./],
+      [['alpha'], 'beta', /kein laufendes Abo dieser App/],
+    ] as const;
+    for (const [slugs, app, message] of cases) {
       const { service, send } = management([...slugs]);
-      await expect(service.sendAgain('c1', actor, app)).rejects.toBeInstanceOf(MailAppUnknownError);
+      const error = await service.sendAgain('c1', actor, app).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(MailAppUnknownError);
+      expect(JSON.stringify((error as MailAppUnknownError).getResponse())).toMatch(message);
       expect(send).not.toHaveBeenCalled();
     }
   });

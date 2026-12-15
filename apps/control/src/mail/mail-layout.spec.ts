@@ -9,6 +9,7 @@ function addressesFrom(html: string): string[] {
   return [...new Set(html.match(/https?:\/\/[^"'\s<]+/g) ?? [])];
 }
 import {
+  MailAppUnknownError,
   MailService,
   PREHEADER_LOGIN_CODE,
   PREHEADER_DEMO,
@@ -103,28 +104,13 @@ describe('Jede Transaktionsmail geht mit beiden Teilen hinaus', () => {
     await service().sendLoginCode('anna@example.com', '12345678', 10, false);
     const onlyLayout = addressesFrom(String(mailbox[0]!['html']));
     expect(onlyLayout.sort()).toEqual(houseLinks().map((l) => l.url).sort());
-
-    mailbox.length = 0;
-    const link = 'https://verwaltung.example/api/consent/confirmation/abc';
-    await service().sendConsentConfirmation('anna@example.com', link, 72);
-    const withLink = addressesFrom(String(mailbox[0]!['html']));
-    expect(withLink.sort()).toEqual(
-      [link, ...houseLinks().map((l) => l.url)].sort(),
-    );
   });
 
-  it('rahmt auch die Bestätigungsmail des Double-Opt-in', async () => {
-    // Sie geht VOR jeder Einwilligung hinaus. Ein Abmeldelink darunter wäre
-    // sachlich falsch — es gibt nichts, wovon man sich abmelden könnte.
-    await service().sendConsentConfirmation(
-      'anna@example.com',
-      'https://verwaltung.example/api/consent/confirmation/xyz',
-      72,
-    );
-    const mail = mailbox[0]!;
-    expect(String(mail['html'])).toContain('<!doctype html>');
-    expect(String(mail['html']).toLowerCase()).not.toContain('abmelde');
-    expect(mail['headers']).toBeUndefined();
+  it('die Bestätigungsmail des Double-Opt-in geht ohne erkennbare App nicht hinaus (bis Stufe 5)', async () => {
+    await expect(
+      service().sendConsentConfirmation('anna@example.com', 'https://verwaltung.example/api/consent/confirmation/xyz', 72),
+    ).rejects.toBeInstanceOf(MailAppUnknownError);
+    expect(mailbox).toEqual([]);
   });
 
   it('rahmt auch eine Mail mit Anhang und lässt den Anhang unangetastet', async () => {

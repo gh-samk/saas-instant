@@ -93,14 +93,14 @@ describe('Kundenmails im Rahmen der jeweiligen App', () => {
     expect(html).not.toContain('<img');
   });
 
-  it('ohne appSlug oder mit unbekannter App geht nichts hinaus; eine App ohne Markenwerte bekommt den Rahmen des Hauses', async () => {
+  it('ohne appSlug oder mit unbekannter App geht nichts hinaus; eine App ohne Markenwerte trägt ihren Namen im Rahmen des Hauses', async () => {
     await expect(send(undefined as never)).rejects.toBeInstanceOf(MailAppUnknownError);
     await expect(send('gibt-es-nicht')).rejects.toBeInstanceOf(MailAppUnknownError);
     expect(mailbox).toEqual([]);
     await send('plain');
     const [plain] = mailbox;
     // Der Text unterscheidet sich nur im App-Platzhalter des Mailwortlauts, nicht im Rahmen.
-    expect(plain!['html']).toContain(`>${TEST_BRAND.name}</p>`);
+    expect(plain!['html']).toContain('>Plain</p>');
     expect(plain!['html']).toContain('Beispiel GmbH');
     expect(plain!['html']).not.toContain('<img');
   });
