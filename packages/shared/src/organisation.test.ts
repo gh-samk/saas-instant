@@ -125,3 +125,31 @@ describe('mergeFlat', () => {
     expect(r.merged['organisation.name']).toBe('X');
   });
 });
+
+describe('Datumsfelder werden als Kalendertag geprüft', () => {
+  const doc = (changes: Record<string, string>) => {
+    const base = documentFromFlat(state({ 'contact.email': 'a@example.com' }), { changedBy: null, changedAt: null });
+    return { ...base, payment: { ...base.payment, mandate: { ...base.payment.mandate, ...changes } } };
+  };
+
+  it.each([
+    ['signedOn', '2026-02-30'],
+    ['signedOn', '2026-13-01'],
+    ['signedOn', '2026-00-10'],
+    ['grantedAt', '2026-02-30T10:00:00Z'],
+    ['grantedAt', '2026-04-31T10:00:00Z'],
+    ['grantedAt', '2026-01-01T25:00:00Z'],
+  ])('lehnt %s = %s ab', (field, value) => {
+    expect(validateOrganisation(doc({ [field]: value }), 'fromApp').length).toBeGreaterThan(0);
+  });
+
+  it('nimmt echte Tage an, auch den 29. Februar eines Schaltjahres', () => {
+    expect(validateOrganisation(doc({ signedOn: '2028-02-29', grantedAt: '2028-02-29T10:00:00Z' }), 'fromApp')).toEqual([]);
+    expect(validateOrganisation(doc({ signedOn: '2027-02-29' }), 'fromApp').length).toBeGreaterThan(0);
+  });
+
+  it('prüft auch meta.changedAt', () => {
+    const base = documentFromFlat(state({ 'contact.email': 'a@example.com' }), { changedBy: null, changedAt: '2026-02-30T10:00:00Z' });
+    expect(validateOrganisation(base, 'fromApp').length).toBeGreaterThan(0);
+  });
+});

@@ -618,6 +618,31 @@ describe('Übernahme', () => {
     expect(notes.some((n) => n.text.includes('gestoppt, ihre Domain in') && n.text.includes('NICHT gelöscht'))).toBe(true);
   });
 
+  it('Instanz-Vertrag 2: die neue Umgebung trägt dieselben ORGANISATION_*-Werte, der Abgleichsstand wird verworfen und die Verwaltung gewinnt', async () => {
+    const ctx = build();
+    const base = await withInstanceAndBackup(ctx.mock);
+    const organisation = {
+      ORGANISATION_TOKEN: 'a'.repeat(64),
+      ORGANISATION_SIGNING_KEY: 'b'.repeat(64),
+      ORGANISATION_NOTIFY_URL: `https://verwaltung.example.com/api/organisation/notice/${base.instance.id}`,
+    };
+    await prisma.instance.update({ where: { id: base.instance.id }, data: { environmentEncrypted: crypto.encrypt(JSON.stringify(organisation)) } });
+    await prisma.organisationSync.create({ data: { instanceId: base.instance.id, lastSent: { 'organisation.name': 'Alt' }, lastSyncedAt: new Date(), pullPending: true } });
+    const started = await ctx.restores.start(base.instance.id, dto(base.backup.id, base.instance.subdomain), ACTOR, SOURCE);
+    await waitUntil(
+      async () => (await prisma.instanceRestore.findUniqueOrThrow({ where: { id: started.id } })).status === 'ready',
+      'Wiederherstellung bereit',
+    );
+    const restore = await prisma.instanceRestore.findUniqueOrThrow({ where: { id: started.id } });
+    expect(JSON.parse(crypto.decrypt(restore.environmentEncrypted as string))).toMatchObject(organisation);
+
+    await ctx.restores.adopt(base.instance.id, restore.id, ACTOR, SOURCE);
+    expect(JSON.parse(crypto.decrypt((await prisma.instance.findUniqueOrThrow({ where: { id: base.instance.id } })).environmentEncrypted as string))).toMatchObject(organisation);
+    const sync = await prisma.organisationSync.findUniqueOrThrow({ where: { instanceId: base.instance.id } });
+    expect(sync).toMatchObject({ lastSent: null, pushPending: true, pullPending: false });
+    expect((await prisma.company.findUniqueOrThrow({ where: { id: base.company.id } })).organisationChangedAt).not.toBeNull();
+  });
+
   it('stellt die alte Instanz unter ihre Adresse zurück und startet sie, wenn das Umhängen scheitert', async () => {
     const { mock, restores, instance, old, restore } = await readyRestore();
     // Das Ausrollen der neuen Anwendung schlägt fehl — NACH dem Umbenennen der alten Domain.

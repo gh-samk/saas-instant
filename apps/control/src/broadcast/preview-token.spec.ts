@@ -1,7 +1,7 @@
 import { keyring } from '../crypto/keyring';
 import { BroadcastSendController } from './broadcast-send.controller';
 import { PreviewMismatchError } from './broadcast.errors';
-import { PREVIEW_VALID_MS, previewMatches, signPreview } from './preview-token';
+import { PREVIEW_VALID_MS, previewKey, previewMatches, signPreview } from './preview-token';
 
 const CONTENT = { appSlug: 'app-a', subject: 'Wartung', text: 'Am Sonntag gibt es eine Wartung.', userId: 'u1' };
 
@@ -32,6 +32,24 @@ describe('Vorschau-Token', () => {
     expect(previewMatches(`${Date.now() + 10 * PREVIEW_VALID_MS}.${signature}`, CONTENT)).toBe(false);
     expect(previewMatches('', CONTENT)).toBe(false);
     expect(previewMatches('abc.def', CONTENT)).toBe(false);
+  });
+
+  it('nimmt nur das strenge Format an (keine Varianten, aus denen ein zweiter Versandschlüssel entstünde)', () => {
+    const token = signPreview(CONTENT);
+    const [expires, signature] = token.split('.') as [string, string];
+    for (const variant of [`0${expires}.${signature}`, `${expires} .${signature}`, ` ${expires}.${signature}`, `${expires}.${signature.toUpperCase()}`, `${expires}e0.${signature}`, `${expires}.${signature}.x`, `${expires}.${signature}\n`]) {
+      expect(previewMatches(variant, CONTENT)).toBe(false);
+      expect(previewKey(variant)).toBeNull();
+    }
+    expect(previewMatches(token, CONTENT)).toBe(true);
+  });
+
+  it('der Versandschlüssel ist für dasselbe Token gleich und für ein anderes verschieden', () => {
+    const a = signPreview(CONTENT, Date.now());
+    const b = signPreview(CONTENT, Date.now() + 1000);
+    expect(previewKey(a)).toMatch(/^[0-9a-f]{64}$/);
+    expect(previewKey(a)).toBe(previewKey(a));
+    expect(previewKey(a)).not.toBe(previewKey(b));
   });
 
   it('Absenden mit verändertem Text endet mit 409 und stellt nichts ein', async () => {

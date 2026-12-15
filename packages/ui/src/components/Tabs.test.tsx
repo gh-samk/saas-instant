@@ -22,6 +22,14 @@ describe('Tabs', () => {
     expect(scroll).toHaveBeenCalledWith({ inline: 'nearest', block: 'nearest' });
   });
 
+  it('holt den angeklickten Reiter in den Scroll-Container', () => {
+    const scroll = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    render(<Tabs entries={entries} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Mails' }));
+    expect(scroll).toHaveBeenCalledWith({ inline: 'nearest', block: 'nearest' });
+  });
+
   it('wirft ohne scrollIntoView nicht (jsdom)', () => {
     render(<Tabs entries={entries} />);
     fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowRight' });

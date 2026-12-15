@@ -1,6 +1,6 @@
 import { Injectable, Optional } from '@nestjs/common';
+import { Prisma } from '.prisma/control-client';
 import type {
-  Prisma,
   InvoiceStatus,
   PaymentMethod,
   PaymentInterval,
@@ -34,6 +34,7 @@ import {
 import { createAfterPrisma, masterDataAfterPrisma } from './company.data';
 import {
   ConfirmationMatchesNotError,
+  ContactDataDeleteBlockedError,
   MonthlyOnlyDirectDebitError,
   CompanyNotFoundError,
   CompanyNotDeletableError,
@@ -615,6 +616,14 @@ export class CompanyService {
       if (confirmation.trim() !== before.name.trim()) {
         throw new ConfirmationMatchesNotError();
       }
+      // Von Hand nur ohne laufende Instanz mit Abgleich (Vertrag 2): sonst schriebe der nächste Lauf die Daten zurück.
+      // Der Weg über die Löschung nach 14 Tagen (`outer`) kommt erst, wenn die Instanzen gelöscht sind.
+      if (outer === undefined) {
+        const syncing = await tx.organisationSync.count({
+          where: { instance: { is: { deletedAt: null, status: { in: ['active', 'paused'] }, subscription: { companyId: id } } } },
+        });
+        if (syncing > 0) throw new ContactDataDeleteBlockedError();
+      }
 
       const cleanedUpFields = ContactFields.filter(
         (field) => (before as unknown as Record<string, unknown>)[field] !== null,
@@ -625,8 +634,17 @@ export class CompanyService {
         data: {
           ...Object.fromEntries(ContactFields.map((field) => [field, null])),
           name: `${NAME_AFTER_DELETION} (${dayReadable(day)})`,
+          // Wer zuletzt geändert hat, ist eine Person: auch das wird geräumt.
+          organisationChangedByName: null,
+          organisationChangedByRole: null,
         },
       });
+      // Der Abgleichsstand (`lastSent`) trägt die Werte aller Felder, offene Adressanträge die neue Adresse: beides gehört zur
+      // Löschung, in derselben Transaktion.
+      // Einzeln über die id: Die Feldverschlüsselung erlaubt `updateMany` auf verschlüsselten Feldern nicht.
+      const syncRows = await tx.organisationSync.findMany({ where: { instance: { is: { subscription: { companyId: id } } } }, select: { id: true } });
+      for (const syncRow of syncRows) await tx.organisationSync.update({ where: { id: syncRow.id }, data: { lastSent: Prisma.DbNull } });
+      await tx.emailConfirmation.deleteMany({ where: { companyId: id } });
 
       const { count: deletedNotes } = await tx.note.deleteMany({
         where: { companyId: id, bySystem: false },

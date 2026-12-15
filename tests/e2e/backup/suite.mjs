@@ -12,7 +12,7 @@ import { createSuite, assert, waitFor, sleep, suiteDir } from '../lib/util.mjs';
 import { startControl, ROOT, CONTROL_DIR, SEED } from '../lib/control.mjs';
 import { docker, compose, composeDown, run, logs } from '../lib/docker.mjs';
 import { startMockCoolify } from './mock-coolify.mjs';
-import { createInvoiceDraft, FORMS } from '../invoice/fixtures.mjs';
+import { createInvoiceDraft, ensureSubscription, FORMS } from '../invoice/fixtures.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGENT_DIR = join(ROOT, 'apps', 'backup-agent');
@@ -258,7 +258,7 @@ try {
   await s.step('setup: Bucket mit Object Lock (mc mb --with-lock)', async () => {
     await docker([
       'run', '--rm', '--label', 'e2e=true', '--label', 'e2e.suite=backup', '--network', `${AGENT_PROJECT}_default`,
-      '-e', 'MC_U', '-e', 'MC_P', '--entrypoint', '/bin/sh', 'minio/mc:latest',
+      '-e', 'MC_U', '-e', 'MC_P', '--entrypoint', '/bin/sh', 'bitnamilegacy/minio-client:2025.7.21-debian-12-r3@sha256:73bd39f7899a0cef12b8dd5df13aa93a3ed1aaa44236542442e9ac76819ac158',
       '-c', `mc alias set local http://minio:9000 "$MC_U" "$MC_P" >/dev/null && mc mb --with-lock local/${BUCKET}`,
     ], { env: { ...process.env, MC_U: SECRETS.minioUser, MC_P: SECRETS.minioPassword }, timeoutMs: 120_000 });
   });
@@ -351,15 +351,16 @@ try {
     // unerweitertem Prisma-Client schriebe Klartext in verschlüsselte Spalten; seit der strengen
     // Klartext-Politik (N2) gilt das nach dem Einmal-Lauf als Befund und ist nicht mehr lesbar.
     const created = await c.api('POST', '/api/companies', {
-      name: 'E2E Demo GmbH', status: 'paying', street: 'Musterweg', houseNumber: '7', postalCode: '10115',
+      name: 'E2E Demo GmbH', street: 'Musterweg', houseNumber: '7', postalCode: '10115',
       city: 'Berlin', country: 'Deutschland', billingEmail: 'buchhaltung@e2e-test.invalid',
       contactName: 'Max Muster', contactEmail: 'max@e2e-test.invalid',
     });
     assert(created.status === 201 && created.body?.id, `Organisation anlegen: HTTP ${created.status} ${JSON.stringify(created.body).slice(0, 300)}`);
     const company = { id: created.body.id };
+    const sub = await ensureSubscription(c.api, company.id);
     const instance = await prisma.instance.create({
       data: {
-        companyId: company.id, subdomain: 'demo1', providerRef: 'mock-demo1-uuid', status: 'active',
+        subscriptionId: sub.id, subdomain: 'demo1', providerRef: 'mock-demo1-uuid', status: 'active',
         metricsTokenEncrypted: crypto.encrypt(hex(16)), setupTokenEncrypted: crypto.encrypt(hex(16)),
       },
     });

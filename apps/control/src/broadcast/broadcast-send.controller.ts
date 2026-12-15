@@ -1,6 +1,5 @@
 import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { createHash } from 'crypto';
 import type { Request } from 'express';
 import type { SessionUser } from '../auth/session.service';
 import { LoggedInUser } from '../common/decorators/logged-in-user.decorator';
@@ -11,7 +10,7 @@ import { sourceFrom } from '../common/inquiry-source';
 import { NoticeSendDto } from './dto/broadcast.dto';
 import { PreviewMismatchError } from './broadcast.errors';
 import { NoticeService } from './notice.service';
-import { previewMatches } from './preview-token';
+import { previewKey, previewMatches } from './preview-token';
 
 /**
  * Das Absenden einer Mitteilung — hinter dem zweiten Faktor: Eine verschickte Mail lässt sich nicht zurückholen, und wer
@@ -28,7 +27,8 @@ export class BroadcastSendController {
   @HttpCode(200)
   @EvidenceAlways(
     'Eine verschickte Mitteilung geht im Namen der App an alle ihre Kundinnen und lässt sich nicht zurückholen. ' +
-      'Das Frischefenster der Sitzung reicht dafür nicht: Der Nachweis kommt bei jedem Absenden.',
+      'Das Frischefenster der Sitzung reicht dafür nicht: Bei lokalen Sitzungen kommt der Nachweis bei jedem Absenden; ' +
+      'bei Portal-Sitzungen gilt das Step-up-Fenster (fünf Minuten).',
   )
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
   async send(
@@ -36,9 +36,10 @@ export class BroadcastSendController {
     @LoggedInUser() user: SessionUser,
     @Req() req: Request,
   ): Promise<{ enqueued: number; alreadyEnqueued: boolean }> {
-    if (!previewMatches(dto.previewToken, { appSlug: dto.appSlug, subject: dto.subject, text: dto.text, userId: user.id })) {
+    const key = previewKey(dto.previewToken);
+    if (key === null || !previewMatches(dto.previewToken, { appSlug: dto.appSlug, subject: dto.subject, text: dto.text, userId: user.id })) {
       throw new PreviewMismatchError();
     }
-    return this.notices.enqueue(dto.appSlug, dto.subject, dto.text, { userId: user.id, name: user.username }, sourceFrom(req), createHash('sha256').update(dto.previewToken).digest('hex'));
+    return this.notices.enqueue(dto.appSlug, dto.subject, dto.text, { userId: user.id, name: user.username }, sourceFrom(req), key);
   }
 }

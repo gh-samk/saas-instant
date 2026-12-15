@@ -321,13 +321,42 @@ export const JPEG_BYTES = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x
  * Legt einen Rechnungsentwurf zum Abo der Organisation an (`POST /api/invoices` mit `subscriptionId`). Das Abo muss zahlend,
  * pausiert oder beendet sein und die App ein Rechnungskürzel haben; beides richtet der Helfer bei Bedarf ein.
  */
-export async function createInvoiceDraft(api, companyId, body) {
+/** Das erste Abo der Organisation; fehlt es (Organisationen über die API haben keins), entsteht eines an der ersten App. */
+export async function ensureSubscription(api, companyId) {
   const subs = await api('GET', `/api/companies/${companyId}/subscriptions`);
-  const sub = subs.body[0];
-  if (!sub) throw new Error(`Organisation ${companyId} hat kein Abo`);
+  let sub = subs.body[0];
+  if (!sub) {
+    // Eine Organisation über die API hat kein Abo: eines an der ersten App anlegen.
+    const apps = await api('GET', '/api/settings/apps');
+    const slug = apps.body?.[0]?.slug;
+    if (!slug) throw new Error('Keine App für ein Abo vorhanden');
+    const created = await api('POST', `/api/companies/${companyId}/subscriptions`, { appSlug: slug });
+    if (!created.ok) throw new Error(`Abo anlegen: HTTP ${created.status} ${JSON.stringify(created.body).slice(0, 200)}`);
+    sub = created.body;
+  }
+  return sub;
+}
+
+export async function createInvoiceDraft(api, companyId, body) {
+  const sub = await ensureSubscription(api, companyId);
   if (!['paying', 'paused', 'ended'].includes(sub.phase)) {
-    const tier = sub.priceTier ?? (await api('GET', `/api/companies/${companyId}/price-suggestion`)).body?.tier?.key;
-    await api('PATCH', `/api/subscriptions/${sub.id}`, { phase: 'paying', ...(tier ? { priceTier: tier } : {}), paymentInterval: sub.paymentInterval ?? 'yearly' });
+    const activeTier = async () => (await api('GET', `/api/settings/prices?app=${sub.appSlug}`)).body?.tiers?.find((t) => !t.archived)?.key;
+    let tier = sub.priceTier ?? (await activeTier());
+    if (!tier) {
+      // Die App hat noch keine Preise: eine Stufe anlegen (Preise speichern).
+      const put = await api('PUT', `/api/settings/prices?app=${sub.appSlug}`, {
+        taxRatePercent: 19, paymentTermDays: 14, averageDays: 30, currency: 'EUR',
+        tiers: [{ key: 'e2e', label: 'E2E', maxPersons: null, monthlyCent: 4900, halfYearlyCent: 26950, yearlyCent: 53900, setupCent: 0 }],
+      });
+      if (!put.ok) throw new Error(`Preise anlegen: HTTP ${put.status} ${JSON.stringify(put.body).slice(0, 200)}`);
+      tier = await activeTier();
+    }
+    const changed = await api('PATCH', `/api/subscriptions/${sub.id}`, {
+      phase: 'paying',
+      ...(tier ? { priceTier: tier } : {}),
+      paymentInterval: sub.paymentInterval ?? 'yearly',
+    });
+    if (!changed.ok) throw new Error(`Abo auf zahlend setzen: HTTP ${changed.status} ${JSON.stringify(changed.body).slice(0, 300)}`);
   }
   const app = await api('PATCH', `/api/settings/apps/${sub.appSlug}`, { invoicePrefix: 'E2E' });
   if (!app.ok && app.status !== 409) throw new Error(`Rechnungskürzel: HTTP ${app.status}`);

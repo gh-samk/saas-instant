@@ -777,6 +777,7 @@ export default {
   'noticeSendDialog.does1': 'Für jede Organisation mit laufendem oder pausiertem Abo dieser App entsteht eine Zeile in der Warteschlange.',
   'noticeSendDialog.does2': 'Der Versandlauf verschickt sie einzeln mit Abstand, im Aussehen der App und mit dem Absender der App. Er läuft automatisch.',
   'noticeSendDialog.does3': 'Jede Mail erscheint im Mail-Protokoll; das Einstellen und jeder Versand stehen im Audit-Protokoll.',
+  'noticeSendDialog.does4': 'Nach „Mitteilung endgültig versenden“ verlangt die Verwaltung dein Passwort oder den Code aus deiner Authenticator-App. Bist du über das Portal angemeldet, startet eine erneute Anmeldung, falls deine letzte länger als fünf Minuten zurückliegt.',
   'noticeSendDialog.doesNot': 'Das passiert nicht',
   'noticeSendDialog.doesNot1': 'Es geht in dieser Sekunde noch nichts hinaus. Eingestellt ist nicht verschickt.',
   'noticeSendDialog.doesNot2': 'Niemand außerhalb des Empfängerkreises bekommt etwas. Es gibt keinen Weg, eine Adresse von Hand hinzuzufügen.',

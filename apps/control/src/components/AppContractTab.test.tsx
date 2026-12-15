@@ -46,6 +46,15 @@ describe('AppContractTab', () => {
     fetchAppSettings.mockReset();
   });
 
+  it('gibt kein Datum aus, wenn der Zeitpunkt der Prüfung fehlt (kein „Invalid Date")', () => {
+    for (const passed of [true, false]) {
+      const { unmount } = show({ ...APP, contract: { version: 2, passed, checkedAt: null, checks: [] } } as AppSettings);
+      expect(screen.getByRole('status')).toHaveTextContent('Zeitpunkt unbekannt');
+      expect(screen.getByRole('status')).not.toHaveTextContent(/Invalid|NaN/);
+      unmount();
+    }
+  });
+
   it('sagt, dass der Abgleich ruht, solange nie geprüft wurde, und hält den Knopf bis zur Eingabe zu', async () => {
     const { container } = show();
     expect(screen.getByRole('status')).toHaveTextContent('Noch nicht geprüft: der Abgleich ruht.');

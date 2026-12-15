@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { today } from '@saas-instant/shared';
@@ -8,6 +8,7 @@ import { MailAppUnknownError, MailSendError, MailService } from '../mail/mail.se
 import type { ErrorClass } from '../mail/mail.service';
 import { writeSystemNote } from '../notes/system-note';
 import { PrismaService } from '../prisma/prisma.service';
+import { VaultService } from '../vault/vault.service';
 import { NOTICE_KEY_PREFIX, NoticeService } from './notice.service';
 
 /** Wie oft eine einzelne Mail höchstens versucht wird. */
@@ -45,13 +46,19 @@ export class QueueService {
     private readonly config: ConfigService,
     private readonly mail: MailService,
     private readonly notices: NoticeService,
+    /** Ohne entsperrten Tresor sind Adressen und Texte der Mails nicht lesbar: dann versendet der Lauf nichts. */
+    @Optional() private readonly vault?: VaultService,
   ) {}
+
+  private locked(): boolean {
+    return this.vault !== undefined && !this.vault.isReady();
+  }
 
   /** Der Versandlauf, jede Minute. */
   @Cron(CronExpression.EVERY_MINUTE, { name: 'mitteilungen-versand' })
   async minutelyRun(): Promise<void> {
     if (this.config.get<string>('CONTROL_BROADCAST_ENABLED', 'ja') === 'nein') return;
-    if (this.running) return;
+    if (this.running || this.locked()) return;
     this.running = true;
     try {
       await this.executeSendRun();
@@ -67,6 +74,7 @@ export class QueueService {
     atMost = Number(this.config.get<string>('CONTROL_BROADCAST_PER_RUN', '20')),
     intervalMs = Number(this.config.get<string>('CONTROL_BROADCAST_INTERVAL_MS', '5000')),
   ): Promise<SendRunResult> {
+    if (this.locked()) return { considered: 0, sent: 0, retry: 0, failed: 0, skipped: 0, cleanedUp: 0 };
     const cleanedUp = await this.releasePending();
     const due = await this.prisma.mailDelivery.findMany({
       where: {
@@ -96,12 +104,22 @@ export class QueueService {
     });
     if (claimed.count !== 1) return 'nothing';
 
-    const row = await this.prisma.mailDelivery.findUniqueOrThrow({
-      where: { id: deliveryId },
-      select: { companyId: true, appId: true, recipientAddress: true, subject: true, contentSnapshot: true, errorCount: true },
-    });
-    // Unmittelbar vor dem Versand: gehört er noch dazu? Zwischen Einstellen und Versand können Stunden liegen.
-    if (row.companyId === null || row.appId === null || !(await this.notices.stillRecipient(row.companyId, row.appId, row.recipientAddress))) {
+    let row;
+    let stillThere: boolean;
+    try {
+      row = await this.prisma.mailDelivery.findUniqueOrThrow({
+        where: { id: deliveryId },
+        select: { companyId: true, appId: true, recipientAddress: true, subject: true, contentSnapshot: true, errorCount: true },
+      });
+      // Unmittelbar vor dem Versand: gehört er noch dazu? Zwischen Einstellen und Versand können Stunden liegen.
+      stillThere = row.companyId !== null && row.appId !== null && (await this.notices.stillRecipient(row.companyId, row.appId, row.recipientAddress));
+    } catch (exception) {
+      // Das Lesen scheiterte (z. B. der Tresor wurde währenddessen gesperrt): nichts ging hinaus, die Zeile wartet wieder.
+      await this.prisma.mailDelivery.updateMany({ where: { id: deliveryId, deliveryStatus: 'sending' }, data: { deliveryStatus: 'queued' } });
+      this.logger.warn(`Mitteilung ${deliveryId} nicht lesbar, bleibt in der Warteschlange: ${exception instanceof Error ? exception.message : String(exception)}`);
+      return 'nothing';
+    }
+    if (!stillThere) {
       await this.prisma.$transaction(async (tx) => {
         await tx.mailDelivery.update({ where: { id: deliveryId }, data: { deliveryStatus: 'rejected', lastErrorClass: 'abgebrochen', nextAttemptFrom: null } });
         await this.audit.log(

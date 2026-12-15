@@ -138,6 +138,7 @@ export function BroadcastSendDialog({
             <Row yes>{t('components.noticeSendDialog.does1')}</Row>
             <Row yes>{t('components.noticeSendDialog.does2')}</Row>
             <Row yes>{t('components.noticeSendDialog.does3')}</Row>
+            <Row yes>{t('components.noticeSendDialog.does4')}</Row>
           </ul>
 
           <p className="mt-4 text-sm font-semibold text-text">{t('components.noticeSendDialog.doesNot')}</p>

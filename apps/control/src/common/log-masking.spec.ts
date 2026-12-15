@@ -1,4 +1,4 @@
-import { maskUrl, MASK } from './log-masking';
+import { maskUrl, maskLinksIn, MASK } from './log-masking';
 
 describe('maskiereUrl (Verwaltung)', () => {
   it('lässt URLs ohne Query unverändert', () => {
@@ -33,6 +33,14 @@ describe('maskiereUrl (Verwaltung)', () => {
     );
     expect(maskUrl('/api/registration/confirm/')).toBe(
       '/api/registration/confirm/',
+    );
+  });
+
+  it('maskiert den Bestätigungslink der neuen Kontaktadresse (Pfad, Referer und Mail-Protokoll)', () => {
+    expect(maskUrl('/api/organisation/confirm/abc123')).toBe(`/api/organisation/confirm/${MASK}`);
+    expect(maskUrl('/organisation/confirm/abc123/mehr')).toBe(`/organisation/confirm/${MASK}/mehr`);
+    expect(maskLinksIn('Klick: https://verwaltung.example.com/api/organisation/confirm/abc123 danke')).toBe(
+      `Klick: https://verwaltung.example.com/api/organisation/confirm/${MASK} danke`,
     );
   });
 

@@ -33,6 +33,7 @@ CREATE TABLE "OrganisationNotice" (
     "instanceId" TEXT NOT NULL,
     "nonce" TEXT NOT NULL,
     "receivedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "signature" TEXT,
 
     CONSTRAINT "OrganisationNotice_pkey" PRIMARY KEY ("instanceId","nonce")
 );
@@ -66,7 +67,7 @@ BEGIN
     SELECT "contactEmailIdx" FROM "Company" WHERE "contactEmailIdx" IS NOT NULL GROUP BY "contactEmailIdx" HAVING count(*) > 1
   ) AS d;
   IF duplicates > 0 THEN
-    RAISE EXCEPTION 'Migration abgebrochen: % Kontaktadresse(n) gehören mehreren Organisationen. Bitte erst die Dubletten bereinigen (Organisationen zusammenführen oder eine Adresse ändern) und die Migration erneut ausführen.', duplicates;
+    RAISE EXCEPTION 'Migration abgebrochen: % Kontaktadresse(n) gehören mehreren Organisationen. Ablauf: (1) Dubletten finden mit: SELECT "contactEmailIdx", count(*), array_agg("id") FROM "Company" WHERE "contactEmailIdx" IS NOT NULL GROUP BY 1 HAVING count(*) > 1; (2) die Organisationen zusammenführen oder eine Adresse ändern; (3) die abgebrochene Migration freigeben: prisma migrate resolve --rolled-back 20261215100000_organisation_hub; (4) prisma migrate deploy erneut ausführen. Siehe docs/operations/migration-organisation-hub.md.', duplicates;
   END IF;
 END $$;
 

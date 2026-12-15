@@ -14,6 +14,7 @@ import {
   toDate,
   validateOrganisation,
   ORGANISATION_FIELDS,
+  unitOf,
   type Flat,
   type MergeConflict,
   type OrganisationDocument,
@@ -31,7 +32,7 @@ import { VaultService } from '../vault/vault.service';
 import { ContactEmailService } from './contact-email.service';
 import { companyChanges, companyFlat } from './organisation-mapper';
 import { ORGANISATION_HTTP, type OrganisationHttp } from './organisation-http';
-import { parseSignature, verifySignature } from './organisation-signature';
+import { parseSignature, SIGNATURE_TOLERANCE_MS, verifySignature } from './organisation-signature';
 
 /** Wiederholung nach 1 Minute, 10 Minuten, 1 Stunde, danach stündlich. */
 const RETRY_DELAYS_MS = [60_000, 600_000, 3_600_000];
@@ -150,20 +151,7 @@ export class OrganisationSyncService implements OnApplicationBootstrap {
    * bekannt, damit der Abgleich die bisherige Adresse dorthin zurückschickt (statt den Antrag jede Nacht neu zu stellen).
    */
   async releaseExpired(now = new Date()): Promise<void> {
-    const expired = await this.prisma.emailConfirmation.findMany({ where: { kind: 'contact_change', expiresAt: { lt: now } } });
-    for (const row of expired) {
-      await this.prisma.emailConfirmation.deleteMany({ where: { id: row.id } });
-      if (row.newEmail === null) continue;
-      const syncs = await this.prisma.organisationSync.findMany({
-        where: { instance: { is: { subscription: { is: { companyId: row.companyId } } } } },
-        select: { id: true, instanceId: true, lastSent: true },
-      });
-      for (const sync of syncs) {
-        if (sync.lastSent === null) continue;
-        await this.prisma.organisationSync.update({ where: { id: sync.id }, data: { lastSent: { ...(sync.lastSent as Flat), 'contact.email': row.newEmail } } });
-        await this.mark([sync.instanceId], 'pull', now);
-      }
-    }
+    await this.contactEmail.releaseExpired(now);
   }
 
   // --- Vormerken (nur Spalten ohne Kundendaten, geht auch bei gesperrtem Tresor) -----------------------------------
@@ -193,31 +181,38 @@ export class OrganisationSyncService implements OnApplicationBootstrap {
 
   /** Eine Instanz hat eine Änderung gemeldet: signaturgeprüft, ohne Daten. Gibt `false` bei jedem Fehler (kein Hinweis auf den Grund). */
   async noticeReceived(instanceId: string, signature: string | undefined, now = Date.now()): Promise<boolean> {
+    if (this.vault !== undefined && !this.vault.isReady()) return this.noticeWhileLocked(instanceId, signature, now);
     const target = await this.loadTarget(instanceId);
     if (target === null) return false;
-    const locked = this.vault !== undefined && !this.vault.isReady();
-    let nonce: string;
-    if (locked) {
-      // BEI GESPERRTEM TRESOR geht keine Meldung verloren: Format und Instanz werden geprüft, die Signatur erst nach dem
-      // Entsperren (die Zugangsdaten sind zwar lesbar, aber die Instanz-Daten nicht). Das gibt nichts frei: Der Abgleich holt
-      // mit dem eigenen Token, eine gefälschte Meldung kann also nur einen Abgleich anstoßen (Rate: Throttle der Route).
-      const parsed = parseSignature(signature);
-      if (parsed === null) return false;
-      nonce = parsed.nonce;
-    } else {
-      const credentials = this.credentials(target);
-      if (credentials === null) return false;
-      const verdict = verifySignature(credentials.signingKey, instanceId, signature, now);
-      if (verdict.kind !== 'ok') {
-        this.logger.warn(`Meldung der Instanz ${instanceId} abgewiesen (${verdict.kind}).`);
-        return false;
-      }
-      nonce = verdict.nonce;
+    const credentials = this.credentials(target);
+    if (credentials === null) return false;
+    const verdict = verifySignature(credentials.signingKey, instanceId, signature, now);
+    if (verdict.kind !== 'ok') {
+      this.logger.warn(`Meldung der Instanz ${instanceId} abgewiesen (${verdict.kind}).`);
+      return false;
     }
+    return this.acceptNotice(instanceId, verdict.nonce, null, now);
+  }
+
+  /**
+   * BEI GESPERRTEM TRESOR geht keine Meldung verloren, und nach außen sieht jede Meldung gleich aus (immer „angenommen“;
+   * ob die Kennung stimmt, verrät die Antwort nicht). Format, Zeitfenster und Instanz werden sofort geprüft; die Signatur
+   * selbst erst nach dem Entsperren, vor dem nächsten Abgleich dieser Instanz (`verifyStoredNotices`): Die Zugangsdaten
+   * sind erst dann lesbar. Eine gefälschte Meldung kann so höchstens einen Abgleich anstoßen (Rate: Throttle der Route).
+   */
+  private async noticeWhileLocked(instanceId: string, signature: string | undefined, now: number): Promise<boolean> {
+    const parsed = parseSignature(signature);
+    if (parsed === null || Math.abs(now - parsed.timestamp * 1000) > SIGNATURE_TOLERANCE_MS) return true;
+    if ((await this.loadTarget(instanceId)) === null) return true;
+    await this.acceptNotice(instanceId, parsed.nonce, signature as string, now);
+    return true;
+  }
+
+  private async acceptNotice(instanceId: string, nonce: string, unverifiedSignature: string | null, now: number): Promise<boolean> {
     // Replay-Schutz: dieselbe Nonce gilt nur einmal. Ältere Einträge sind durch das Zeitfenster ohnehin wertlos.
     await this.prisma.organisationNotice.deleteMany({ where: { receivedAt: { lt: new Date(now - 60 * 60 * 1000) } } });
     try {
-      await this.prisma.organisationNotice.create({ data: { instanceId, nonce } });
+      await this.prisma.organisationNotice.create({ data: { instanceId, nonce, signature: unverifiedSignature } });
     } catch {
       this.logger.warn(`Meldung der Instanz ${instanceId} abgewiesen (wiederholt).`);
       return false;
@@ -225,6 +220,19 @@ export class OrganisationSyncService implements OnApplicationBootstrap {
     await this.mark([instanceId], 'pull', new Date(now));
     this.kick();
     return true;
+  }
+
+  /** Nach dem Entsperren: die bei gesperrtem Tresor gemerkten Meldungen prüfen; was nicht stimmt, wird verworfen. */
+  private async verifyStoredNotices(instanceId: string, signingKey: string): Promise<void> {
+    const stored = await this.prisma.organisationNotice.findMany({ where: { instanceId, signature: { not: null } } });
+    for (const notice of stored) {
+      const verdict = verifySignature(signingKey, instanceId, notice.signature ?? undefined, notice.receivedAt.getTime());
+      if (verdict.kind === 'ok') await this.prisma.organisationNotice.update({ where: { instanceId_nonce: { instanceId, nonce: notice.nonce } }, data: { signature: null } });
+      else {
+        this.logger.warn(`Gemerkte Meldung der Instanz ${instanceId} verworfen (${verdict.kind}).`);
+        await this.prisma.organisationNotice.delete({ where: { instanceId_nonce: { instanceId, nonce: notice.nonce } } });
+      }
+    }
   }
 
   /** Die Organisation hat sich hier geändert (Verwaltung): alle laufenden und pausierten Instanzen bekommen sie. */
@@ -360,6 +368,7 @@ export class OrganisationSyncService implements OnApplicationBootstrap {
       update: { pullPending: false, pushPending: false },
     });
     if (credentials === null) return this.fail(instanceId, 'no_credentials', now);
+    await this.verifyStoredNotices(instanceId, credentials.signingKey);
 
     const url = `https://${instanceHost(this.instanceContract.contract(app.slug), target.subdomain)}${target.path}`;
     const got = await this.http({ method: 'GET', url, token: credentials.token });
@@ -370,7 +379,8 @@ export class OrganisationSyncService implements OnApplicationBootstrap {
       if (got.status < 200 || got.status >= 300) return this.fail(instanceId, 'unexpected_response', now);
       if (validateOrganisation(doc, 'fromApp').length > 0) return this.fail(instanceId, 'invalid_schema', now);
     }
-    const theirs = doc === null ? emptyFlat() : flatFromDocument(doc);
+    // Einzeilige Felder: Steuerzeichen und Zeilenumbrüche werden zu Leerzeichen (nicht abgewiesen, der Abgleich soll nicht brechen).
+    const theirs = singleLine(doc === null ? emptyFlat() : flatFromDocument(doc));
     let theirsAt = doc === null ? NaN : Date.parse(String((doc as OrganisationDocument).meta?.changedAt ?? ''));
     if (Number.isNaN(theirsAt)) theirsAt = 0;
     // Eine Zeit weit in der Zukunft (falsche Uhr) würde jeden Konflikt für diese Instanz entscheiden: es gilt die Zeit der Verwaltung.
@@ -397,7 +407,13 @@ export class OrganisationSyncService implements OnApplicationBootstrap {
       return { ...flat, 'payment.iban': value === null ? null : value.startsWith('mask:') ? value.slice(5) : (masks.get(value) ?? null) };
     };
 
-    const result = mergeFlat((sync.lastSent as Flat | null) ?? null, theirs, ours, theirsAt, company.organisationChangedAt?.getTime() ?? 0);
+    // Eine Instanz, die nach einem Abgleich plötzlich keinen Datensatz mehr hat (404), wird nicht als „alles geleert“ gelesen:
+    // Nichts wird übernommen, die Verwaltung schreibt ihren Stand mit `If-Match: *`.
+    const restoring = got.status === 404 && sync.lastSent !== null;
+    const result = restoring
+      ? { merged: { ...ours }, conflicts: [] as MergeConflict[], adopted: [] as string[] }
+      : mergeFlat((sync.lastSent as Flat | null) ?? null, theirs, ours, theirsAt, company.organisationChangedAt?.getTime() ?? 0);
+
     const monthly = (await this.prisma.subscription.count({ where: { companyId, paymentInterval: 'monthly' } })) > 0;
 
     // Was die Verwaltung aus Gründen des Vertrags NICHT übernimmt: dann bleibt der eigene Wert stehen.
@@ -419,6 +435,10 @@ export class OrganisationSyncService implements OnApplicationBootstrap {
         pendingEmail = asked === 'requested' || asked === 'pending';
       } else if (current === null && (await this.contactEmail.isTaken(wanted, companyId))) veto('contact.email', ['contact.email']);
     }
+    // Meldet die Instanz wieder die bisherige Adresse, ist ihr eigener offener Antrag zurückgenommen.
+    if (!pendingEmail && theirs['contact.email'] !== null && ours['contact.email'] !== null && theirs['contact.email'].toLowerCase() === ours['contact.email'].toLowerCase()) {
+      await this.contactEmail.withdraw(companyId, app.slug);
+    }
     if (result.adopted.includes('organisation.name') && theirs['organisation.name'] === null) veto('organisation.name', ['organisation.name']);
     if (result.adopted.includes('payment.method') && theirs['payment.method'] === 'bank_transfer' && monthly) {
       veto('payment.method', ['payment.method']);
@@ -428,6 +448,24 @@ export class OrganisationSyncService implements OnApplicationBootstrap {
     }
     let adopted = result.adopted.filter((u) => !vetoed.has(u));
     const conflicts = result.conflicts.filter((c) => !vetoed.has(c.unit));
+    // Wird mehr als die Hälfte der zuletzt gefüllten Felder auf einmal leer, ist das eine gelöschte oder zurückgesetzte Instanz,
+    // keine Eingabe der Kundin (die darf Stellvertretung oder Rechnungsadresse entfernen): nicht still übernommen, die
+    // Verwaltung gewinnt, es entsteht ein Konflikt (Notiz).
+    const base = (sync.lastSent as Flat | null) ?? null;
+    const emptiedUnits = adopted.filter((unit) => {
+      const paths = ORGANISATION_FIELDS.filter((f) => unitOf(f) === unit).map((f) => f.path);
+      return paths.some((p) => (base?.[p] ?? null) !== null && (theirs[p] ?? null) === null);
+    });
+    const emptiedCount = ORGANISATION_FIELDS.filter((f) => emptiedUnits.includes(unitOf(f)) && (base?.[f.path] ?? null) !== null && (theirs[f.path] ?? null) === null).length;
+    const filledBefore = ORGANISATION_FIELDS.filter((f) => (base?.[f.path] ?? null) !== null).length;
+    if (emptiedCount * 2 > filledBefore) {
+      for (const unit of emptiedUnits) {
+        const paths = ORGANISATION_FIELDS.filter((f) => unitOf(f) === unit).map((f) => f.path);
+        for (const p of paths) result.merged[p] = ours[p] ?? null;
+        conflicts.push({ unit, winner: 'hub', overwritten: Object.fromEntries(paths.map((p) => [p, theirs[p] ?? null])) });
+      }
+      adopted = adopted.filter((unit) => !emptiedUnits.includes(unit));
+    }
 
     if (clockSkew) {
       await this.audit.log({
@@ -505,6 +543,11 @@ export class OrganisationSyncService implements OnApplicationBootstrap {
       }
       if (put.status < 200 || put.status >= 300) return this.fail(instanceId, 'unexpected_response', now);
     }
+    // Nach dem gelungenen PUT (nicht bei jedem Versuch): die Instanz hatte keinen Datensatz mehr.
+    if (restoring && different.length > 0) {
+      await writeSystemNote(this.prisma, companyId, `${SYNC_NOTE_PREFIX}${dayReadable(today())}: ${plain(app.name)} lieferte keinen Datensatz; der Stand der Verwaltung wurde dorthin neu geschrieben`);
+      await this.audit.log({ userId: null, actor: `instance:${app.slug}`, action: AUDIT_ACTION.organisationInstanceEmptied, objectType: 'Company', objectId: companyId, afterValue: { instance: instanceId, app: app.slug, reason: 'not_found' } });
+    }
     // Was die Verwaltung gewonnen hat, bleibt bei einem gescheiterten PUT erkennbar; festgehalten wird es erst nach dem Erfolg.
     await this.recordConflicts(companyId, instanceId, app, conflicts.filter((c) => c.winner === 'hub'), wire(result.merged), now);
     // `lastSent` erst nach dem gelungenen PUT. Bei einer ausstehenden Adresse steht hier die der Verwaltung (nicht die der
@@ -575,6 +618,16 @@ export class OrganisationSyncService implements OnApplicationBootstrap {
 
 /** Beginn der Verlaufsnotiz eines Konflikts; die Kontaktdatenlöschung erkennt sie daran und entfernt die Werte. */
 export const SYNC_NOTE_PREFIX = 'Abgleich ';
+
+/** Einzeilige Felder ohne Steuerzeichen und Zeilenumbrüche (zu Leerzeichen); nur der Mandatswortlaut darf mehrzeilig sein. */
+const singleLine = (flat: Flat): Flat =>
+  Object.fromEntries(
+    Object.entries(flat).map(([path, value]) => {
+      if (value === null || path === 'payment.mandate.text') return [path, value];
+      const cleaned = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
+      return [path, cleaned === '' ? null : cleaned];
+    }),
+  );
 
 const emptyFlat = (): Flat => Object.fromEntries(ORGANISATION_FIELDS.map((f) => [f.path, null]));
 const mandatePaths = (): string[] => ORGANISATION_FIELDS.filter((f) => f.unit === 'mandate').map((f) => f.path);

@@ -263,6 +263,8 @@ export default {
   contractIntro: 'Diese App tauscht ihre Organisationsdaten mit der Verwaltung ab. Der Abgleich startet erst, wenn die Prüfung gegen eine Probe-Instanz bestanden ist. Geprüft werden Lesen, Schema, Schreiben und die Signatur.',
   contractNever: 'Noch nicht geprüft: der Abgleich ruht.',
   contractStatusPassed: 'Bestanden am {date}: der Abgleich läuft.',
+  contractStatusPassedNoDate: 'Bestanden (Zeitpunkt unbekannt): der Abgleich läuft.',
+  contractStatusFailedNoDate: 'Nicht bestanden (Zeitpunkt unbekannt): der Abgleich ruht. Was fehlt, steht in der Liste.',
   contractStatusFailed: 'Nicht bestanden am {date}: der Abgleich ruht. Was fehlt, steht in der Liste.',
   contractResults: 'Ergebnis der Vertragsprüfung',
   contractCheck_read: 'Lesen',

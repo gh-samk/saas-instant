@@ -103,12 +103,21 @@ export function guardedLookup(
  * Verbindung mit Prüfung zur Verbindungszeit: Der Name wird hier aufgelöst und JEDE Adresse geprüft, bevor verbunden wird; so
  * hilft auch ein Namenswechsel zwischen Prüfung und Aufruf (DNS-Rebinding) nicht. Ohne Weiterleitung, Antwort begrenzt.
  */
-export function guardedRequest(request: OrganisationRequest, resolveHost: HostResolver = resolveAllHost): Promise<OrganisationResponse> {
+export function guardedRequest(
+  request: OrganisationRequest,
+  resolveHost: HostResolver = resolveAllHost,
+  /** Gesamtfrist für Verbinden, Senden und Lesen (der Leerlauf-Timeout allein ließe eine tröpfelnde Antwort ewig laufen). */
+  totalMs = ORGANISATION_TIMEOUT_MS,
+): Promise<OrganisationResponse> {
   return new Promise((resolve) => {
     const url = new URL(request.url);
     const body = request.body === undefined ? undefined : JSON.stringify(request.body);
     const loopback = loopbackAllowed() && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-    const done = (value: OrganisationResponse) => resolve(value);
+    let deadline: NodeJS.Timeout | undefined;
+    const done = (value: OrganisationResponse) => {
+      clearTimeout(deadline);
+      resolve(value);
+    };
     // Eine Adresse als Zahl umgeht `lookup`: sie wird hier geprüft.
     const literal = url.hostname.replace(/^\[|\]$/g, '');
     if (!loopback && isIP(literal) !== 0 && isForbiddenAddress(literal)) return done({ ok: false, error: 'unreachable' });
@@ -160,6 +169,10 @@ export function guardedRequest(request: OrganisationRequest, resolveHost: HostRe
         response.on('error', () => done({ ok: false, error: 'unreachable' }));
       },
     );
+    deadline = setTimeout(() => {
+      outgoing.destroy();
+      done({ ok: false, error: 'timeout' });
+    }, totalMs);
     outgoing.on('timeout', () => {
       outgoing.destroy();
       done({ ok: false, error: 'timeout' });

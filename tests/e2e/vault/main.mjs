@@ -295,6 +295,8 @@ try {
   await s.step('(2a) Firmendaten (Aussteller) speichern, Organisation mit Name/E-Mail/Anschrift anlegen, IBAN setzen', async () => {
     const put = await prot('PUT', '/api/settings/issuer', { profile: GMBH.profile, accentColor: null });
     expectOk(put, 'PUT /api/settings/issuer');
+    // Die Dublettenprüfung (5e) geht über die Demo-Anfrage; seit den Abos ist die Demo je App abgeschaltet, bis sie jemand einschaltet.
+    expectOk(await prot('PATCH', `/api/settings/apps/${APP_SLUG}`, { demoEnabled: true }), 'Demo der App einschalten');
     const c = await prot('POST', '/api/companies', { ...ORG });
     expectOk(c, 'POST /api/companies');
     st.companyId = c.body.id;

@@ -1,4 +1,4 @@
-import { createHmac, hkdfSync, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, hkdfSync, timingSafeEqual } from 'crypto';
 import { keyring } from '../crypto/keyring';
 
 /** So lange gilt eine Vorschau als Grundlage für das Absenden. */
@@ -27,10 +27,20 @@ export function signPreview(content: PreviewContent, now = Date.now()): string {
   return `${expiresAt}.${mac(content, expiresAt).toString('hex')}`;
 }
 
+/** Das einzige gültige Aussehen: 13 Ziffern Ablauf (ms), Punkt, 64 Kleinbuchstaben-Hex. Keine Varianten (Nullen, Exponent, Leerraum). */
+const FORMAT = /^(\d{13})\.([0-9a-f]{64})$/;
+
 /** `true`, wenn das Token zu genau diesem Inhalt gehört und nicht abgelaufen ist. */
 export function previewMatches(token: string, content: PreviewContent, now = Date.now()): boolean {
-  const [expires, signature] = token.split('.');
-  const expiresAt = Number(expires);
-  if (!Number.isSafeInteger(expiresAt) || expiresAt < now || !/^[0-9a-f]{64}$/.test(signature ?? '')) return false;
-  return timingSafeEqual(mac(content, expiresAt), Buffer.from(signature!, 'hex'));
+  const m = FORMAT.exec(token);
+  if (m === null) return false;
+  const expiresAt = Number(m[1]);
+  if (expiresAt < now) return false;
+  return timingSafeEqual(mac(content, expiresAt), Buffer.from(m[2]!, 'hex'));
+}
+
+/** Der Versandschlüssel (gegen doppeltes Absenden): aus Ablauf und Signatur gebildet; nur für ein Token in gültigem Format. */
+export function previewKey(token: string): string | null {
+  const m = FORMAT.exec(token);
+  return m === null ? null : createHash('sha256').update(`${m[1]}.${m[2]}`).digest('hex');
 }

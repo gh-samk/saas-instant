@@ -61,8 +61,12 @@ export function AppContractTab({
         {passed === null
           ? t('apps.contractNever')
           : passed
-            ? t('apps.contractStatusPassed', { date: formatDate(checkedAt ?? '') })
-            : t('apps.contractStatusFailed', { date: formatDate(checkedAt ?? '') })}
+            ? checkedAt
+              ? t('apps.contractStatusPassed', { date: formatDate(checkedAt) })
+              : t('apps.contractStatusPassedNoDate')
+            : checkedAt
+              ? t('apps.contractStatusFailed', { date: formatDate(checkedAt) })
+              : t('apps.contractStatusFailedNoDate')}
       </p>
       {checks.length > 0 && (
         <ul className="mt-2 space-y-1" aria-label={t('apps.contractResults')}>

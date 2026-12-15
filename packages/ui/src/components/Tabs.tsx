@@ -62,7 +62,11 @@ export function Tabs({
                 aria-selected={selected}
                 aria-controls={`${basisId}-panel-${i}`}
                 tabIndex={selected ? 0 : -1}
-                onClick={() => setActive(i)}
+                onClick={(ev) => {
+                  setActive(i);
+                  // Safari fokussiert Knöpfe beim Klicken nicht: den gewählten Reiter selbst in den Blick holen.
+                  ev.currentTarget.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+                }}
                 // Der Scroll-Container (Telefon) folgt jedem Fokus; jsdom kennt scrollIntoView nicht.
                 onFocus={(ev) => ev.currentTarget.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })}
                 className={`min-h-11 shrink-0 whitespace-nowrap rounded-lg px-4 py-1.5 text-sm font-semibold transition-colors lg:min-h-9 ${

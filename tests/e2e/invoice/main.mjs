@@ -16,7 +16,7 @@ import {
   mailpit, sqlClient, extractAttachedXml, sha256, today, monthRange, pacer, pdfHasColor, pdfImageObjects,
   normText, countOf, xmlUnescape,
 } from './helpers.mjs';
-import { createInvoiceDraft, FORMS, brokenProfile, makeLogoPng, JPEG_BYTES, spacedIban } from './fixtures.mjs';
+import { createInvoiceDraft, ensureSubscription, FORMS, brokenProfile, makeLogoPng, JPEG_BYTES, spacedIban } from './fixtures.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SUITE = 'invoice';
@@ -249,7 +249,7 @@ try {
     const b = await api('POST', '/api/companies', mkCompany({
       name: 'Beispiel Behörde', buyerType: 'authority', buyerReference: '04011000-12345-67',
       billingEmail: 'rechnung@behoerde.example.com', contactName: 'Hans Beispiel', contactEmail: 'kontakt@behoerde.example.com',
-      ...addrBehoerde, paymentInterval: 'yearly', paymentMethod: 'bank_transfer',
+      ...addrBehoerde, paymentMethod: 'bank_transfer',
     }));
     expectOk(b, 'POST /api/companies (Behörde)');
     inv.b = { companyId: b.body.id, label: 'gmbh-co-kg-behoerde', fx: KG, recipient: 'Beispiel Behörde' };
@@ -257,13 +257,13 @@ try {
       name: 'Beispiel Handels GmbH', buyerType: 'business', vatId: 'DE987654321',
       billingEmail: 'rechnung@handels.example.com', contactName: 'Petra Beispiel', contactEmail: 'kontakt@handels.example.com',
       street: 'Handelsweg', houseNumber: '12', postalCode: '88888', city: 'Mustertal', country: 'DE',
-      paymentInterval: 'yearly', paymentMethod: 'bank_transfer',
+      paymentMethod: 'bank_transfer',
     }));
     expectOk(h, 'POST /api/companies (Handels GmbH)');
     inv.h = { companyId: h.body.id, label: 'gmbh-unternehmen', fx: GMBH, recipient: 'Beispiel Handels GmbH' };
     const nl = await api('POST', '/api/companies', mkCompany({
       name: 'Beispiel Behörde ohne Leitweg', buyerType: 'authority', billingEmail: 'x@behoerde.example.com',
-      contactName: 'N N', contactEmail: 'n@behoerde.example.com', ...addrBehoerde, paymentInterval: 'yearly', paymentMethod: 'bank_transfer',
+      contactName: 'N N', contactEmail: 'n@behoerde.example.com', ...addrBehoerde, paymentMethod: 'bank_transfer',
     }));
     expectOk(nl, 'POST /api/companies (Behörde ohne Leitweg-ID)');
     inv.nl = { companyId: nl.body.id };
@@ -275,14 +275,15 @@ try {
     // Behörde: 8 aktive Personen -> Stufe klein; Handels GmbH: 30 -> Stufe mittel.
     for (const [key, sub, persons] of [['b', 'behoerde', 8], ['h', 'handels', 30]]) {
       const id = inv[key].companyId;
-      const r1 = await db(`INSERT INTO "Instance" (id, "companyId", subdomain) VALUES (gen_random_uuid(), '${id}', '${sub}') RETURNING id`);
+      const abo = await ensureSubscription(api, id);
+      const r1 = await db(`INSERT INTO "Instance" (id, "subscriptionId", subdomain) VALUES (gen_random_uuid(), '${abo.id}', '${sub}') RETURNING id`);
       const instId = r1.out.split('\n')[0];
       await db(
         `INSERT INTO "Metric" (id, "instanceId", date, "activePersons", "fetchSuccessful") ` +
         `SELECT gen_random_uuid(), '${instId}', d::date, ${persons}, true FROM generate_series(current_date - 29, current_date, '1 day') d`,
       );
       const start = new Date(Date.now() - 120 * 86400_000).toISOString().slice(0, 10);
-      const p = await api('PATCH', `/api/companies/${id}`, { instanceStartDate: start });
+      const p = await api('PATCH', `/api/subscriptions/${abo.id}`, { startedAt: start, paymentInterval: 'yearly' });
       expectOk(p, 'PATCH instanceStartDate');
     }
   });
@@ -365,7 +366,7 @@ try {
       expectOk(put, `PUT /api/settings/issuer (${inv[key].fx.key})`);
       const r = await finalizeInv(inv[key].id);
       expectOk(r, `Festschreiben ${key}`);
-      assert(/^\d{4}-\d+/.test(r.body.invoiceNumber ?? ''), `Nummer ${r.body.invoiceNumber}`);
+      assert(/^[A-Z0-9]{2,6}-\d{4}-\d{4,}$/.test(r.body.invoiceNumber ?? ''), `Nummer ${r.body.invoiceNumber}`);
       assert(r.body.finalizedAt, 'finalizedAt fehlt');
       assert(r.body.retentionUntil, 'retentionUntil fehlt');
       inv[key].number = r.body.invoiceNumber;
@@ -385,7 +386,8 @@ try {
     ctlPh = await startControl({
       port: PORT_CONTROL_PLACEHOLDER, dbName: DB_PH, suite: SUITE, build: false,
       env: {
-        MANIFEST_DIR: join(OUT, 'does-not-exist'),
+        // Dieselben Manifeste (die App für das Abo); der Aussteller kommt nicht aus ihnen, sondern bleibt Platzhalter.
+        MANIFEST_DIR: join(OUT, 'manifests'),
         RECHNUNGSDIENST_URL: `http://127.0.0.1:${PORT_RENDERER}`,
       },
     });
@@ -393,7 +395,7 @@ try {
     const c = await ph.api('POST', '/api/companies', mkCompany({
       name: 'Beispiel Platzhalter-Kunde', buyerType: 'business', billingEmail: 'p@example.com',
       contactName: 'P P', contactEmail: 'p@example.com', street: 'Weg', houseNumber: '1', postalCode: '99999', city: 'Musterstadt', country: 'DE',
-      paymentInterval: 'yearly', paymentMethod: 'bank_transfer',
+      paymentMethod: 'bank_transfer',
     }));
     expectOk(c, 'Kunde (Platzhalter-Instanz)');
     const d = await createInvoiceDraft(ph.api, c.body.id, {
@@ -538,7 +540,7 @@ try {
       const f2 = await finalizeInv(draft.id);
       expectOk(f2, 'Festschreiben (vollständig)');
       const number = f2.body.invoiceNumber;
-      assert(/^\d{4}-\d+/.test(number ?? ''), `Nummer ${number}`);
+      assert(/^[A-Z0-9]{2,6}-\d{4}-\d{4,}$/.test(number ?? ''), `Nummer ${number}`);
 
       const pdf = await fetchDoc(`/api/invoices/${draft.id}/document`);
       assert(pdf.status === 200, `GET document: HTTP ${pdf.status} ${pdf.body.toString().slice(0, 300)}`);

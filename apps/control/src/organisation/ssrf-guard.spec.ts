@@ -113,3 +113,28 @@ describe('Abweisung durch die Instanz', () => {
     expect(r403).toEqual({ ok: false, error: 'rejected', status: 403 });
   });
 });
+
+describe('Gesamtfrist der geschützten Anfrage', () => {
+  it('bricht eine Antwort ab, die nie endet (Leerlauf-Timeout allein reichte nicht)', async () => {
+    let timer: NodeJS.Timeout | undefined;
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      // Alle 20 ms ein Byte: nie zehn Sekunden Stille, aber auch nie ein Ende.
+      timer = setInterval(() => response.write(' '), 20);
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const before = process.env['NODE_ENV'];
+    process.env['NODE_ENV'] = 'test';
+    try {
+      const started = Date.now();
+      const result = await guardedRequest({ method: 'GET', url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/x`, token: 't', guarded: true }, undefined, 300);
+      expect(result).toEqual({ ok: false, error: 'timeout' });
+      expect(Date.now() - started).toBeLessThan(3000);
+    } finally {
+      process.env['NODE_ENV'] = before;
+      clearInterval(timer);
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+});

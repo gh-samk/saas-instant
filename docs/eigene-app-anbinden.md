@@ -73,7 +73,8 @@ enthalten).
   Hat sich die Revision seitdem geändert, antwortet die App `412` und schreibt **nichts**; die Verwaltung liest dann sofort
   neu, führt zusammen und schreibt einmal erneut. Fehlt `If-Match`, antwortet die App `428`. Bei einer Instanz ohne
   Datensatz (`GET` gab `404`) schickt die Verwaltung `If-Match: *`; die App nimmt das **nur** an, wenn noch kein Datensatz
-  existiert, sonst `412`. Ohne diese Prüfung überschriebe das `PUT` eine Änderung der Kundin zwischen `GET` und `PUT`.
+  existiert, sonst `412`. Die Verwaltung schreibt mit `*` auch dann, wenn eine Instanz nach einem Abgleich plötzlich `404` liefert (leere oder zurückgesetzte Instanz); die App füllt dabei nur leere Felder und überschreibt nichts.
+  Leert ein Dokument zudem mehr als drei Felder gegenüber dem letzten Stand auf einmal, übernimmt die Verwaltung das nicht still, sondern behält ihren Stand und vermerkt einen Konflikt. Ohne diese Prüfung überschriebe das `PUT` eine Änderung der Kundin zwischen `GET` und `PUT`.
   Liefert das `GET` bei `200` keinen ETag, schreibt die Verwaltung nicht (Fehler `missing_etag`, Wiederholung, Hinweis unter „Heute“).
   Die Revision muss atomar mit dem Schreiben geprüft werden (z. B. `UPDATE … WHERE revision = ?`).
 - **Nie eine volle IBAN.** Der Körper trägt nur `payment.ibanMasked` (`••••1234`). Die App zeigt nur diese Form an und lehnt ein `PUT` mit `payment.iban` mit `400` ab. Sind Maske und Mandatsreferenz gleich geblieben, behält die App ihre lokale IBAN; bei neuer Maske oder Referenz ersetzt sie das Mandat, und die lokale IBAN entfällt.

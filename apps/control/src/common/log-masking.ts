@@ -28,6 +28,8 @@ export const MASK = '<maskiert>';
 export const SECRET_PATHS = [
   '/api/registration/confirm',
   '/registration/confirm',
+  '/api/organisation/confirm',
+  '/organisation/confirm',
 ] as const;
 
 function maskPath(path: string): string {

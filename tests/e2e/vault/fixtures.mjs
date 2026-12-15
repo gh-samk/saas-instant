@@ -17,7 +17,6 @@ export const ORG = {
   vatId: 'DE987654321',
   notes: 'Interne Bemerkung: Dachsbau-Sonderkonditionen vereinbart.',
   buyerType: 'business',
-  paymentInterval: 'yearly',
   paymentMethod: 'bank_transfer',
 };
 export const IBAN = 'DE44500105175407324931';

@@ -108,6 +108,13 @@ const IBAN = /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/;
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+/** Gibt es den Kalendertag am Anfang (`JJJJ-MM-TT`) wirklich? (`2026-02-30` und `2026-13-01` nicht.) */
+function realDay(value: string): boolean {
+  const [y, m, d] = value.slice(0, 10).split('-').map(Number) as [number, number, number];
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
 /** Zeichenkette ohne Leerraum an den Rändern, leer = `null`. */
 export function normalizeValue(value: unknown): string | null {
   if (value === null || value === undefined) return null;
@@ -204,8 +211,10 @@ export function validateOrganisation(doc: unknown, direction: 'fromApp' | 'toApp
     if (field.kind === 'method' && value !== 'direct_debit' && value !== 'bank_transfer') {
       problems.push(`${field.path}: muss direct_debit oder bank_transfer sein.`);
     }
-    if (field.kind === 'datetime' && !ISO_DATETIME.test(value)) problems.push(`${field.path}: muss ein ISO-8601-Zeitpunkt sein.`);
-    if (field.kind === 'day' && !DAY.test(value)) problems.push(`${field.path}: muss ein Tag (JJJJ-MM-TT) sein.`);
+    if (field.kind === 'datetime' && (!ISO_DATETIME.test(value) || !realDay(value) || Number.isNaN(Date.parse(value)))) {
+      problems.push(`${field.path}: muss ein ISO-8601-Zeitpunkt sein.`);
+    }
+    if (field.kind === 'day' && (!DAY.test(value) || !realDay(value))) problems.push(`${field.path}: muss ein Tag (JJJJ-MM-TT) sein.`);
   }
 
   const payment = doc['payment'];
@@ -229,7 +238,7 @@ export function validateOrganisation(doc: unknown, direction: 'fromApp' | 'toApp
     if (!isObject(meta)) problems.push('meta: muss ein Objekt sein.');
     else {
       const at = meta['changedAt'];
-      if (at !== undefined && at !== null && (typeof at !== 'string' || !ISO_DATETIME.test(at))) {
+      if (at !== undefined && at !== null && (typeof at !== 'string' || !ISO_DATETIME.test(at) || !realDay(at) || Number.isNaN(Date.parse(at)))) {
         problems.push('meta.changedAt: muss ein ISO-8601-Zeitpunkt sein.');
       }
       const by = meta['changedBy'];

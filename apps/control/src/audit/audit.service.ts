@@ -102,6 +102,7 @@ export const AUDIT_ACTION = {
   /** Dasselbe Feld wurde an zwei Stellen geändert; die spätere Änderung gilt, die überschriebene steht im Verlauf. */
   organisationConflict: 'organisation.conflict',
   organisationTimeCapped: 'organisation.time_capped',
+  organisationInstanceEmptied: 'organisation.instance_emptied',
   /** Neue Kontaktadresse beantragt (gilt erst nach Bestätigung durch die neue Adresse). */
   contactEmailRequested: 'organisation.contact_email.requested',
   contactEmailConfirmed: 'organisation.contact_email.confirmed',

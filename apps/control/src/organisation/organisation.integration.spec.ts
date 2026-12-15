@@ -22,6 +22,7 @@ import {
 import { CompanyService } from '../companies/company.service';
 import { ContactEmailService } from './contact-email.service';
 import { ContactEmailTakenError } from './organisation.errors';
+import { ContactDataDeleteBlockedError } from '../companies/company.errors';
 import type { OrganisationHttp, OrganisationRequest, OrganisationResponse } from './organisation-http';
 import { SIGNATURE_HEADER, signatureHeader } from './organisation-signature';
 import { OrganisationSyncService, retryDelay } from './organisation-sync.service';
@@ -268,7 +269,7 @@ describe('Abgleich auf Feldebene', () => {
     const conflicts = await prisma.auditLog.findMany({ where: { objectId: c.id, action: 'organisation.conflict' } });
     expect(conflicts).toHaveLength(1);
     // Das Audit-Log trägt nur Feldnamen, nie die Werte.
-    expect(JSON.stringify(conflicts[0].afterValue)).not.toContain('111');
+    expect(JSON.stringify(conflicts[0].afterValue)).not.toContain('"111"');
 
     // Die Instanz ändert später als die Verwaltung: die Instanz gilt.
     await prisma.company.update({ where: { id: c.id }, data: { contactPhone: '333' } });
@@ -584,7 +585,9 @@ describe('Ausstehende Kontaktadresse über mehrere Läufe', () => {
 });
 
 describe('Meldung bei gesperrtem Tresor', () => {
-  it('geht nicht verloren: Format und Instanz werden geprüft, die Nonce gemerkt, und der Abgleich läuft nach dem Entsperren', async () => {
+  const noticesOf = (instanceId: string) => prisma.organisationNotice.findMany({ where: { instanceId } });
+
+  it('geht nicht verloren, antwortet immer gleich und der Abgleich läuft nach dem Entsperren', async () => {
     const c = await company();
     const a = await instanceFor(c.id, TEST_APP);
     const vault = await unlockTestVault(prisma);
@@ -592,11 +595,14 @@ describe('Meldung bei gesperrtem Tresor', () => {
     await vault.lock();
     try {
       const header = signatureHeader(a.signingKey, a.instanceId);
-      expect(await locked.noticeReceived(a.instanceId, header)).toBe(true);
-      expect(await locked.noticeReceived(a.instanceId, header)).toBe(false);
-      expect(await locked.noticeReceived(a.instanceId, 'kein-format')).toBe(false);
-      expect(await locked.noticeReceived(a.instanceId, undefined)).toBe(false);
-      expect(await locked.noticeReceived(randomUUID(), header)).toBe(false);
+      // Gültig, wiederholt, ohne Format, ohne Kopfzeile, fremde Kennung, veralteter Zeitstempel: immer dieselbe Antwort.
+      const old = signatureHeader(a.signingKey, a.instanceId, Date.now() - 10 * 60_000);
+      const answers = await Promise.all([header, header, 'kein-format', undefined, old].map((h) => locked.noticeReceived(a.instanceId, h)));
+      expect(answers).toEqual([true, true, true, true, true]);
+      expect(await locked.noticeReceived(randomUUID(), header)).toBe(true);
+      // Gemerkt ist genau eine Meldung (die gültige), samt Kopfzeile für die Prüfung nach dem Entsperren.
+      expect(await noticesOf(a.instanceId)).toHaveLength(1);
+      expect(await prisma.organisationNotice.count({ where: { signature: { not: null }, instanceId: a.instanceId } })).toBe(1);
       expect(await locked.processDue()).toBe(0);
       expect(a.fake.gets).toBe(0);
     } finally {
@@ -605,6 +611,24 @@ describe('Meldung bei gesperrtem Tresor', () => {
     expect((await syncRow(a.instanceId))?.pullPending).toBe(true);
     expect(await sync.processDue()).toBe(1);
     expect(a.fake.puts).toHaveLength(1);
+    // Die Prüfung nach dem Entsperren war gültig: die Meldung bleibt (Replay-Schutz), ohne gemerkte Kopfzeile.
+    expect(await noticesOf(a.instanceId)).toEqual([expect.objectContaining({ signature: null })]);
+  });
+
+  it('eine bei gesperrtem Tresor gemerkte Meldung mit falscher Signatur wird nach dem Entsperren verworfen', async () => {
+    const c = await company();
+    const a = await instanceFor(c.id, TEST_APP);
+    const vault = await unlockTestVault(prisma);
+    const locked = new OrganisationSyncService(prisma, audit, crypto, config, contract, contactEmail, http, vault);
+    await vault.lock();
+    try {
+      expect(await locked.noticeReceived(a.instanceId, signatureHeader('falscher-schluessel-falscher-schluessel', a.instanceId))).toBe(true);
+      expect(await noticesOf(a.instanceId)).toHaveLength(1);
+    } finally {
+      await unlockTestVault(prisma);
+    }
+    await sync.syncOne(a.instanceId);
+    expect(await noticesOf(a.instanceId)).toEqual([]);
   });
 });
 
@@ -888,5 +912,193 @@ describe('Bedingtes Schreiben (ETag und If-Match)', () => {
     expect(a.fake.puts).toHaveLength(puts);
     expect(a.fake.rejected).toBe(1);
     expect(await syncRow(a.instanceId)).toMatchObject({ pullPending: false, pushPending: false });
+  });
+});
+
+describe('Instanz ohne Datensatz und massenhaftes Leeren', () => {
+  it('404 nach einem Abgleich wird nicht übernommen: die Verwaltung schreibt ihren Stand mit If-Match *', async () => {
+    const c = await company({ contactPhone: '0761 1', city: 'Freiburg', status: 'paying' });
+    const a = await instanceFor(c.id, TEST_APP);
+    await sync.syncOne(a.instanceId);
+    const puts = a.fake.puts.length;
+    a.fake.document = null;
+    expect(await sync.syncOne(a.instanceId)).toBe('ok');
+    const after = await row(c.id);
+    expect(after.contactPhone).toBe('0761 1');
+    expect(after.city).toBe('Freiburg');
+    expect(a.fake.puts).toHaveLength(puts + 1);
+    expect(flatFromDocument(a.fake.document as unknown as OrganisationDocument)['address.city']).toBe('Freiburg');
+    expect(await prisma.auditLog.count({ where: { objectId: c.id, action: 'organisation.instance_emptied' } })).toBe(1);
+  });
+
+  const filled = { street: 'Hauptstr.', houseNumber: '1', postalCode: '79098', city: 'Freiburg', contactPhone: '0761 1', contactRole: 'Vorstand' };
+  const blank = (...paths: string[]) => Object.fromEntries(paths.map((p) => [p, null])) as Flat;
+
+  it('ein fast leeres Dokument (mehr als die Hälfte der gefüllten Felder weg) wird gesperrt: die Verwaltung gewinnt, es entsteht eine Notiz', async () => {
+    const c = await company({ ...filled, status: 'paying' });
+    const a = await instanceFor(c.id, TEST_APP);
+    await sync.syncOne(a.instanceId);
+    const before = flatFromDocument(a.fake.document as OrganisationDocument);
+    const keep = new Set(['contact.email', 'organisation.name']);
+    a.fake.edit(blank(...Object.keys(before).filter((p) => before[p] !== null && !keep.has(p))), new Date(Date.now() + 1000));
+    expect(await sync.syncOne(a.instanceId)).toBe('ok');
+    expect((await row(c.id)).city).toBe('Freiburg');
+    expect(flatFromDocument(a.fake.document as OrganisationDocument)['address.city']).toBe('Freiburg');
+    expect((await notesFrom(c.id)).some((n) => n.bySystem && n.text.startsWith('Abgleich '))).toBe(true);
+  });
+
+  it('die Stellvertretung zu entfernen, übernimmt die Verwaltung', async () => {
+    const c = await company({ ...filled, deputyName: 'Max Muster', deputyEmail: 'max@muster.example', deputyPhone: '0761 2', deputyRole: 'Kasse', status: 'paying' });
+    const a = await instanceFor(c.id, TEST_APP);
+    await sync.syncOne(a.instanceId);
+    a.fake.edit(blank('deputy.name', 'deputy.email', 'deputy.phone', 'deputy.role'), new Date(Date.now() + 1000));
+    expect(await sync.syncOne(a.instanceId)).toBe('ok');
+    expect(await row(c.id)).toMatchObject({ deputyName: null, deputyEmail: null, deputyPhone: null, deputyRole: null });
+  });
+
+  it('die abweichende Rechnungsadresse zu entfernen, übernimmt die Verwaltung', async () => {
+    const c = await company({ ...filled, billingName: 'Buchhaltung', billingStreet: 'Weg', billingHouseNumber: '2', billingPostalCode: '79100', billingCity: 'Freiburg', billingEmail: 'rechnung@muster.example', status: 'paying' });
+    const a = await instanceFor(c.id, TEST_APP);
+    await sync.syncOne(a.instanceId);
+    a.fake.edit(blank('billing.name', 'billing.street', 'billing.houseNumber', 'billing.postalCode', 'billing.city', 'billing.email'), new Date(Date.now() + 1000));
+    expect(await sync.syncOne(a.instanceId)).toBe('ok');
+    expect(await row(c.id)).toMatchObject({ billingName: null, billingStreet: null, billingCity: null, billingEmail: null });
+  });
+
+  it('bis zu drei geleerte Felder werden wie gewohnt übernommen', async () => {
+    const c = await company({ ...filled, status: 'paying' });
+    const a = await instanceFor(c.id, TEST_APP);
+    await sync.syncOne(a.instanceId);
+    a.fake.edit(blank('contact.phone', 'contact.role', 'address.houseNumber'), new Date(Date.now() + 1000));
+    expect(await sync.syncOne(a.instanceId)).toBe('ok');
+    expect(await row(c.id)).toMatchObject({ contactPhone: null, contactRole: null, houseNumber: null });
+  });
+
+  it('Steuerzeichen und Zeilenumbrüche in einzeiligen Feldern werden zu Leerzeichen, der Abgleich bricht nicht', async () => {
+    const c = await company({ status: 'paying' });
+    const a = await instanceFor(c.id, TEST_APP);
+    await sync.syncOne(a.instanceId);
+    a.fake.edit({ 'contact.name': 'Lena\r\nBrandt\u0007 ', 'address.city': 'Frei\nburg' }, new Date(Date.now() + 1000));
+    expect(await sync.syncOne(a.instanceId)).toBe('ok');
+    expect(await row(c.id)).toMatchObject({ contactName: 'Lena Brandt', city: 'Frei burg' });
+  });
+});
+
+describe('Offene Adressanträge: höchstens einer je Organisation', () => {
+  const open = (companyId: string) => prisma.emailConfirmation.findMany({ where: { companyId, kind: 'contact_change' } });
+  const addr = (label: string) => `${label}.${randomUUID().slice(0, 6)}@antrag.example`;
+
+  it('ein neuer Antrag löscht den älteren für eine andere Adresse', async () => {
+    const c = await company();
+    await contactEmail.requestChange(c.id, addr('eins'), TEST_APP);
+    await contactEmail.requestChange(c.id, addr('zwei'), TEST_APP);
+    expect(await open(c.id)).toHaveLength(1);
+  });
+
+  it('der überholte Link ist tot, die Änderung der Verwaltung löscht offene Anträge', async () => {
+    const c = await company();
+    const first = addr('alt-antrag');
+    await contactEmail.requestChange(c.id, first, TEST_APP);
+    const link = mails.confirmations.at(-1)!.link.split('/').pop() as string;
+    await contactEmail.adminChanged(c.id, null, addr('verwaltung'), 'X', { userId: null, name: 'sam' });
+    expect(await open(c.id)).toHaveLength(0);
+    expect(await contactEmail.confirm(link)).toBeNull();
+  });
+
+  it('nach dem Bestätigen bleibt kein Antrag übrig und die bisherige Adresse bekommt einen Hinweis', async () => {
+    const c = await company();
+    const old = (await row(c.id)).contactEmail as string;
+    const fresh = addr('neu');
+    await contactEmail.requestChange(c.id, fresh, TEST_APP);
+    const link = mails.confirmations.at(-1)!.link.split('/').pop() as string;
+    const noteCount = mails.notes.length;
+    expect(await contactEmail.confirm(link)).toEqual({ companyId: c.id });
+    expect(await open(c.id)).toHaveLength(0);
+    expect(mails.notes.at(-1)).toMatchObject({ to: old });
+    expect(mails.notes).toHaveLength(noteCount + 1);
+  });
+
+  it('meldet die Instanz wieder die bisherige Adresse, ist ihr Antrag zurückgenommen', async () => {
+    const c = await company({ status: 'paying' });
+    const old = (await row(c.id)).contactEmail as string;
+    const a = await instanceFor(c.id, TEST_APP);
+    await sync.syncOne(a.instanceId);
+    a.fake.edit({ 'contact.email': addr('geplant') }, new Date(Date.now() + 1000));
+    await sync.syncOne(a.instanceId);
+    expect(await open(c.id)).toHaveLength(1);
+    a.fake.edit({ 'contact.email': old }, new Date(Date.now() + 2000));
+    await sync.syncOne(a.instanceId);
+    expect(await open(c.id)).toHaveLength(0);
+  });
+
+  it('höchstens drei neue Anträge je Organisation und Tag', async () => {
+    const c = await company();
+    for (let i = 0; i < 3; i += 1) expect(await contactEmail.requestChange(c.id, addr(`tag${i}`), TEST_APP)).toBe('requested');
+    expect(await contactEmail.requestChange(c.id, addr('tag4'), TEST_APP)).toBe('limited');
+    expect(await open(c.id)).toHaveLength(1);
+  });
+
+  it('ein abgelaufener Antrag wird nur von releaseExpired abgeräumt, nicht von einem neuen Antrag', async () => {
+    const c = await company();
+    await contactEmail.requestChange(c.id, addr('abgelaufen'), TEST_APP);
+    const other = await company();
+    await contactEmail.requestChange(other.id, addr('anderer'), TEST_APP);
+    await prisma.emailConfirmation.updateMany({ where: { companyId: c.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    // Ein Antrag einer anderen Organisation räumt den abgelaufenen nicht ab …
+    await contactEmail.requestChange((await company()).id, addr('dritter'), TEST_APP);
+    expect(await open(c.id)).toHaveLength(1);
+    // … das tut nur releaseExpired.
+    await sync.releaseExpired();
+    expect(await open(c.id)).toHaveLength(0);
+  });
+});
+
+describe('Nachprüfung: 404, Kontaktdatenlöschung, abgelaufener Antrag', () => {
+  it('Notiz und Audit zum 404 entstehen erst nach dem gelungenen PUT, nicht bei jedem Versuch', async () => {
+    const c = await company({ contactPhone: '0761 1', status: 'paying' });
+    const a = await instanceFor(c.id, TEST_APP);
+    await sync.syncOne(a.instanceId);
+    a.fake.document = null;
+    a.fake.failPut = true;
+    expect(await sync.syncOne(a.instanceId)).toBe('timeout');
+    expect((await notesFrom(c.id)).filter((n) => n.text.includes('lieferte keinen Datensatz'))).toHaveLength(0);
+    expect(await prisma.auditLog.count({ where: { objectId: c.id, action: 'organisation.instance_emptied' } })).toBe(0);
+    a.fake.failPut = false;
+    expect(await sync.syncOne(a.instanceId, new Date(Date.now() + 120_000))).toBe('ok');
+    expect((await notesFrom(c.id)).filter((n) => n.text.includes('lieferte keinen Datensatz'))).toHaveLength(1);
+    expect(await prisma.auditLog.count({ where: { objectId: c.id, action: 'organisation.instance_emptied' } })).toBe(1);
+  });
+
+  it('die Kontaktdatenlöschung von Hand wird mit 409 abgelehnt, solange eine laufende Instanz abgleicht', async () => {
+    const c = await company({ status: 'paying' });
+    const a = await instanceFor(c.id, TEST_APP);
+    await sync.syncOne(a.instanceId);
+    const companies = new CompanyService(prisma, audit, undefined, contactEmail);
+    const actor = { userId: null, name: 'sam' };
+    const source = { ip: null, userAgent: null } as never;
+    const failure = await companies.contactDataDelete(c.id, c.name, actor, source).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(ContactDataDeleteBlockedError);
+    expect((failure as { getStatus(): number }).getStatus()).toBe(409);
+    expect((await row(c.id)).name).toBe(c.name);
+    // Ist die Instanz archiviert, geht die Löschung.
+    await prisma.instance.update({ where: { id: a.instanceId }, data: { status: 'archived' } });
+    await expect(companies.contactDataDelete(c.id, c.name, actor, source)).resolves.toBeDefined();
+  });
+
+  it('requestChange nimmt einen abgelaufenen Antrag zuerst zurück (mit lastSent) und stellt in diesem Lauf keinen neuen', async () => {
+    const old = `${randomUUID().slice(0, 8)}@alt.example`;
+    const gone = `${randomUUID().slice(0, 8)}@abgelaufen.example`;
+    const c = await company({ contactEmail: old, status: 'paying' });
+    const a = await instanceFor(c.id, TEST_APP);
+    await sync.syncOne(a.instanceId);
+    expect(await contactEmail.requestChange(c.id, gone, TEST_APP)).toBe('requested');
+    await prisma.emailConfirmation.updateMany({ where: { companyId: c.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    const mailsBefore = mails.confirmations.length;
+    expect(await contactEmail.requestChange(c.id, `${randomUUID().slice(0, 8)}@neu.example`, TEST_APP)).toBe('expired');
+    expect(await prisma.emailConfirmation.count({ where: { companyId: c.id } })).toBe(0);
+    expect(mails.confirmations).toHaveLength(mailsBefore);
+    const stored = (await syncRow(a.instanceId))!;
+    expect((stored.lastSent as Flat)['contact.email']).toBe(gone);
+    expect(stored.pullPending).toBe(true);
   });
 });

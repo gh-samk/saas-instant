@@ -508,6 +508,27 @@ describe('[W4] Kontaktdaten löschen', () => {
     expect(result.cleanedUpFields).toContain('notes');
   });
 
+  it('räumt auch den Abgleichsstand der Instanzen, offene Adressanträge und den Namen der letzten Änderung', async () => {
+    const created = await withContactData();
+    await addSubscription(created.id);
+    const subscription = await prisma.subscription.findFirstOrThrow({ where: { companyId: created.id }, select: { id: true, appId: true } });
+    const app = { id: subscription.appId };
+    const instance = await prisma.instance.create({ data: { subscriptionId: subscription.id, subdomain: `loesch-${Math.random().toString(36).slice(2, 8)}`, status: 'active' } });
+    await prisma.organisationSync.create({ data: { instanceId: instance.id, lastSent: { 'contact.name': 'Anna Berg', 'contact.email': 'anna@example.com' } } });
+    await prisma.company.update({ where: { id: created.id }, data: { organisationChangedByName: 'Anna Berg', organisationChangedByRole: 'owner' } });
+    await prisma.emailConfirmation.create({
+      data: { kind: 'contact_change', companyId: created.id, appId: app.id, tokenHash: `h-${Math.random().toString(36).slice(2)}`, expiresAt: new Date(Date.now() + 86_400_000), newEmail: 'neu@example.com' },
+    });
+
+    // Mit laufender Instanz würde die Löschung abgelehnt; hier ist sie archiviert (Stand nach der Löschung der Instanz).
+    await prisma.instance.update({ where: { id: instance.id }, data: { status: 'archived' } });
+    await service.contactDataDelete(created.id, created.name, actor, Source);
+
+    expect((await prisma.organisationSync.findUniqueOrThrow({ where: { instanceId: instance.id } })).lastSent).toBeNull();
+    expect(await prisma.emailConfirmation.count({ where: { companyId: created.id } })).toBe(0);
+    expect(await prisma.company.findUniqueOrThrow({ where: { id: created.id } })).toMatchObject({ organisationChangedByName: null, organisationChangedByRole: null });
+  });
+
   it('entfernt die Kontaktzeilen aus den Notizen — auch aus den systemerzeugten', async () => {
     const created = await withContactData();
     await service.contactDataDelete(

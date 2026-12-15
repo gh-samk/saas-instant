@@ -280,7 +280,7 @@ export class PublicService {
       // BEKANNTE ADRESSE: Das Abo wird erst nach dem Klick an die bestehende Organisation gehängt (auch eine Demo).
       // Wer eine fremde Adresse einträgt, ändert an deren Organisation nichts; ohne Klick verfällt der Link.
       const attach = newConfirmation();
-      await tx.emailConfirmation.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+      await tx.emailConfirmation.deleteMany({ where: { kind: 'attach_subscription', expiresAt: { lt: new Date() } } });
       await tx.emailConfirmation.create({
         data: {
           kind: 'attach_subscription',

@@ -195,6 +195,7 @@ export class InstanceRestoreService {
         status: true,
         metricsTokenEncrypted: true,
         setupTokenEncrypted: true,
+        environmentEncrypted: true,
         deployedVersion: true,
         subscriptionId: true,
         subscription: { select: { app: { select: { slug: true } } } },
@@ -300,7 +301,12 @@ export class InstanceRestoreService {
 
     const objectKey = backup.objectKey;
     const sha256 = backup.sha256;
-    const original = { subdomain: instance.subdomain, version: instance.deployedVersion, keepAddress: keepsAddress(declaration) };
+    const original = {
+      subdomain: instance.subdomain,
+      version: instance.deployedVersion,
+      keepAddress: keepsAddress(declaration),
+      organisation: this.organisationOf(instance.environmentEncrypted),
+    };
     void this.carryOut(row.id, newSubdomain, objectKey, sha256, backup.uploadsSha256, dto.ageIdentity, secrets, instance.provider, appSlug, original).catch(
       (exception: unknown) => {
         const text = exception instanceof Error ? exception.message : String(exception);
@@ -493,6 +499,17 @@ export class InstanceRestoreService {
             'Die Instanz hat sich inzwischen geändert; die Übernahme wurde nicht ausgeführt.',
           );
         }
+        // Die Instanz hat den Stand der Sicherung: Der letzte Abgleichsstand gilt nicht mehr. Ohne ihn und mit vorgemerktem
+        // Schreiben setzt sich im nächsten Lauf der Stand der Verwaltung durch.
+        const syncRow = await tx.organisationSync.findUnique({ where: { instanceId }, select: { id: true } });
+        if (syncRow !== null) {
+          await tx.organisationSync.update({
+            where: { id: syncRow.id },
+            data: { lastSent: Prisma.DbNull, pushPending: true, pullPending: false, nextAttemptAt: null, attempts: 0, pendingSince: new Date() },
+          });
+        }
+        // Der Stand der Verwaltung gilt als der jüngere (der der Sicherung ist älter als jetzt).
+        await tx.company.update({ where: { id: old.subscription.companyId }, data: { organisationChangedAt: new Date() } });
         await this.audit.log(
           {
             userId: actor.userId,
@@ -560,6 +577,18 @@ export class InstanceRestoreService {
   // Hintergrundlauf
   // --------------------------------------------------------------------------
 
+  /** Die `ORGANISATION_*`-Werte der alten Umgebung (Instanz-Vertrag 2); `null`, wenn es sie nicht gibt. */
+  private organisationOf(environmentEncrypted: string | null): { token: string; signingKey: string; noticeUrl: string } | null {
+    if (environmentEncrypted === null) return null;
+    try {
+      const env = JSON.parse(this.crypto.decrypt(environmentEncrypted)) as Record<string, unknown>;
+      const { ORGANISATION_TOKEN: token, ORGANISATION_SIGNING_KEY: signingKey, ORGANISATION_NOTIFY_URL: noticeUrl } = env;
+      return typeof token === 'string' && typeof signingKey === 'string' && typeof noticeUrl === 'string' ? { token, signingKey, noticeUrl } : null;
+    } catch {
+      return null;
+    }
+  }
+
   private tokensOf(instance: {
     metricsTokenEncrypted: string | null;
     setupTokenEncrypted: string | null;
@@ -588,7 +617,7 @@ export class InstanceRestoreService {
     provider: string,
     appSlug: string,
     /** Die Instanz, die ersetzt wird: bei `keepAddress` trägt die neue Anwendung schon deren Adresse in ihrer Umgebung. */
-    original: { subdomain: string; version: string | null; keepAddress: boolean },
+    original: { subdomain: string; version: string | null; keepAddress: boolean; organisation: { token: string; signingKey: string; noticeUrl: string } | null },
   ): Promise<void> {
     const contract = this.instanceContract.contract(appSlug);
     const host = instanceHost(contract, newSubdomain);
@@ -603,6 +632,8 @@ export class InstanceRestoreService {
         smtp: this.instanceContract.instanceSmtp(),
         secrets,
         templates: this.instanceContract.instanceEnvTemplates(appSlug),
+        // Instanz-Vertrag 2: dieselben Zugangswerte wie die alte Anwendung, sonst erreichte die Verwaltung die Instanz nach der Übernahme nicht mehr.
+        ...(original.organisation === null ? {} : { organisation: original.organisation }),
       });
 
       // Die Umgebung der neuen Anwendung liegt verschlüsselt an der Wiederherstellung

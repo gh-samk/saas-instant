@@ -363,6 +363,12 @@ export interface SentMail {
  * die Verwaltung hat kein Setup-Formular für SMTP, sie liest ausschließlich die
  * Umgebung.
  */
+/** Namen aus Fremdquellen stehen in Mails einzeilig und gekürzt (kein Einschleusen von Zeilen oder langen Texten). */
+export const oneLine = (value: string): string => {
+  const line = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\s]+/g, ' ').trim();
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+};
+
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
@@ -676,6 +682,7 @@ export class MailService {
     validDays: number,
     appSlug: string,
   ): Promise<void> {
+    companyName = oneLine(companyName);
     this.requireApp(appSlug);
     const { name: appName } = this.appBrand(appSlug);
     const text =
@@ -707,6 +714,7 @@ export class MailService {
    * Quell-App, mit maskierter IBAN (nie die volle) und ohne Link. Wer das nicht war, soll sich melden können.
    */
   async sendMandateChangeNote(email: string, companyName: string, maskedIban: string | null, appSlug: string): Promise<void> {
+    companyName = oneLine(companyName);
     this.requireApp(appSlug);
     const { name: appName } = this.appBrand(appSlug);
     const text =
@@ -741,6 +749,7 @@ export class MailService {
     companyName: string,
     kind: 'requested' | 'changed',
   ): Promise<void> {
+    companyName = oneLine(companyName);
     const text =
       `Hallo,\n\n` +
       (kind === 'requested'

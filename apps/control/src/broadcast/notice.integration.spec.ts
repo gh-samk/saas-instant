@@ -331,3 +331,33 @@ describe('Eine Vorschau, ein Versand (über den Endpunkt)', () => {
     }
   });
 });
+
+describe('Gesperrter Tresor', () => {
+  it('der Versandlauf tut nichts, solange der Tresor gesperrt ist; die Zeilen bleiben in der Warteschlange', async () => {
+    const company = await subscribe('gesperrt', SLUG_B, 'trial');
+    await notices.enqueue(SLUG_B, 'Gesperrt', 'Text', ACTOR, SOURCE);
+    const locked = new QueueService(prisma, audit, config, mail, notices, { isReady: () => false } as never);
+    expect(await locked.executeSendRun(50, 0)).toEqual({ considered: 0, sent: 0, retry: 0, failed: 0, skipped: 0, cleanedUp: 0 });
+    await locked.minutelyRun();
+    expect(mailbox).toEqual([]);
+    expect(await prisma.mailDelivery.findFirstOrThrow({ where: { companyId: company.id } })).toMatchObject({ deliveryStatus: 'queued', errorCount: 0 });
+    // Entsperrt geht sie hinaus.
+    expect((await queue.executeSendRun(50, 0)).sent).toBeGreaterThanOrEqual(1);
+  });
+
+  it('scheitert das Lesen mitten im Lauf, wird die Zeile wieder auf „queued“ gesetzt', async () => {
+    const company = await subscribe('lesefehler', SLUG_B, 'trial');
+    await notices.enqueue(SLUG_B, 'Lesefehler', 'Text', ACTOR, SOURCE);
+    const row = await prisma.mailDelivery.findFirstOrThrow({ where: { companyId: company.id } });
+    const spy = jest.spyOn(notices, 'stillRecipient').mockRejectedValueOnce(new Error('Tresor gesperrt'));
+    try {
+      expect(await queue.sendOne(row.id)).toBe('nothing');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await prisma.mailDelivery.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ deliveryStatus: 'queued' });
+    expect(mailbox).toEqual([]);
+    // Aufräumen: sonst ginge die Zeile im nächsten Lauf eines späteren Tests hinaus.
+    await prisma.mailDelivery.deleteMany({ where: { id: row.id } });
+  });
+});

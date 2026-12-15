@@ -10,9 +10,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CONFIRM_VALID_DAYS } from '../subscriptions/confirmation';
 
 /** `requested`: ein Link ging hinaus; `pending`: es gibt schon einen offenen Antrag für diese Adresse (kein neuer Versand). */
-export type RequestResult = 'requested' | 'pending' | 'unchanged' | 'taken' | 'no_mail';
+export type RequestResult = 'requested' | 'pending' | 'unchanged' | 'taken' | 'no_mail' | 'limited' | 'expired';
 
 const RESEND_AFTER_MS = 60 * 60 * 1000;
+/** Neue Anträge je Organisation und Tag; schützt Postfächer vor einer App, die ständig neue Adressen meldet. */
+const MAX_REQUESTS_PER_DAY = 3;
 
 /**
  * DIE KONTAKTADRESSE ALS SCHLÜSSEL.
@@ -31,6 +33,33 @@ export class ContactEmailService {
     private readonly mail: MailService,
     private readonly config: ConfigService,
   ) {}
+
+  /**
+   * Abgelaufene Anträge auf eine neue Kontaktadresse (alle, oder nur die einer Organisation): Die Instanz, die sie meldete,
+   * hält die Adresse noch. Ihr Stand gilt als bekannt (`lastSent`), damit der Abgleich die bisherige Adresse dorthin
+   * zurückschickt, statt den Antrag jede Nacht neu zu stellen. Der Abgleich wird vorgemerkt.
+   */
+  async releaseExpired(now = new Date(), companyId?: string): Promise<number> {
+    const expired = await this.prisma.emailConfirmation.findMany({
+      where: { kind: 'contact_change', expiresAt: { lt: now }, ...(companyId === undefined ? {} : { companyId }) },
+    });
+    for (const row of expired) {
+      await this.prisma.emailConfirmation.deleteMany({ where: { id: row.id } });
+      if (row.newEmail === null) continue;
+      const syncs = await this.prisma.organisationSync.findMany({
+        where: { instance: { is: { subscription: { is: { companyId: row.companyId } } } } },
+        select: { id: true, lastSent: true },
+      });
+      for (const sync of syncs) {
+        if (sync.lastSent === null) continue;
+        await this.prisma.organisationSync.update({
+          where: { id: sync.id },
+          data: { lastSent: { ...(sync.lastSent as Record<string, string | null>), 'contact.email': row.newEmail }, pullPending: true, nextAttemptAt: null, pendingSince: now },
+        });
+      }
+    }
+    return expired.length;
+  }
 
   /** Gehört die Adresse schon einer ANDEREN Organisation? */
   async isTaken(email: string, exceptCompanyId?: string): Promise<boolean> {
@@ -68,9 +97,21 @@ export class ContactEmailService {
     // kein neuer Antrag und keine neue Mail an die alte Adresse; der Link geht höchstens einmal pro Stunde noch einmal hinaus
     // (mit neuem Token: gespeichert ist nur der Hash, der alte Link gilt dann nicht mehr).
     const now = Date.now();
-    const open = (
-      await this.prisma.emailConfirmation.findMany({ where: { companyId, kind: 'contact_change', expiresAt: { gt: new Date(now) } } })
-    ).find((row) => (row.newEmail ?? '').trim().toLowerCase() === email.toLowerCase());
+    // Ein abgelaufener Antrag wird zuerst wie nachts zurückgenommen (mit `lastSent`); in diesem Lauf entsteht kein neuer.
+    if ((await this.releaseExpired(new Date(now), companyId)) > 0) return 'expired';
+    const rows = await this.prisma.emailConfirmation.findMany({ where: { companyId, kind: 'contact_change', expiresAt: { gt: new Date(now) } } });
+    const open = rows.find((row) => (row.newEmail ?? '').trim().toLowerCase() === email.toLowerCase());
+    if (open === undefined) {
+      const requestedToday = await this.prisma.auditLog.count({
+        where: { objectId: companyId, action: AUDIT_ACTION.contactEmailRequested, timestamp: { gt: new Date(now - 24 * 60 * 60 * 1000) } },
+      });
+      if (requestedToday >= MAX_REQUESTS_PER_DAY) {
+        this.logger.warn(`Neue Kontaktadresse für Organisation ${companyId} abgelehnt: mehr als ${MAX_REQUESTS_PER_DAY} Anträge in 24 Stunden.`);
+        return 'limited';
+      }
+    }
+    // Je Organisation höchstens EIN offener Antrag: Anträge für andere Adressen sind überholt und werden gelöscht.
+    await this.prisma.emailConfirmation.deleteMany({ where: { companyId, kind: 'contact_change', ...(open === undefined ? {} : { id: { not: open.id } }) } });
     if (open !== undefined) {
       if (now - open.sentAt.getTime() < RESEND_AFTER_MS) return 'pending';
       const again = generateToken();
@@ -82,7 +123,7 @@ export class ContactEmailService {
     }
 
     const token = generateToken();
-    await this.prisma.emailConfirmation.deleteMany({ where: { expiresAt: { lt: new Date(now) } } });
+    await this.prisma.emailConfirmation.deleteMany({ where: { kind: 'attach_subscription', expiresAt: { lt: new Date(now) } } });
     await this.prisma.emailConfirmation.create({
       data: {
         kind: 'contact_change',
@@ -130,6 +171,9 @@ export class ContactEmailService {
     if (row.expiresAt.getTime() <= Date.now()) return null;
     if (await this.isTaken(row.newEmail, row.companyId)) return null;
     const newEmail = row.newEmail;
+    const before = await this.prisma.company.findUnique({ where: { id: row.companyId }, select: { name: true, contactEmail: true } });
+    const previous = (before?.contactEmail ?? '').trim();
+    const companyName = before?.name ?? '';
     // Einmalig, und verbraucht erst mit dem gelungenen Schreiben: Beides in einer Transaktion. Ist die Adresse inzwischen
     // vergeben (Wettlauf, Eindeutigkeitsindex), bleibt der Token unverbraucht und es wird nichts geschrieben.
     try {
@@ -152,6 +196,8 @@ export class ContactEmailService {
       if (isContactEmailConflict(error)) return null;
       throw error;
     }
+    // Alle anderen offenen Anträge der Organisation sind damit überholt.
+    await this.prisma.emailConfirmation.deleteMany({ where: { companyId: row.companyId, kind: 'contact_change' } });
     await this.audit.log({
       userId: null,
       actor: 'registration',
@@ -159,6 +205,12 @@ export class ContactEmailService {
       objectType: 'Company',
       objectId: row.companyId,
     });
+    // Die bisherige Adresse erfährt, dass die Kontaktadresse gewechselt hat.
+    if (previous !== '' && previous.toLowerCase() !== newEmail.toLowerCase()) {
+      await this.attempt('Hinweis an die bisherige Kontaktadresse', () =>
+        this.mail.sendContactAddressNote(previous, newEmail, companyName, 'changed'),
+      );
+    }
     return { companyId: row.companyId };
   }
 
@@ -170,6 +222,8 @@ export class ContactEmailService {
     companyName: string,
     actor: { userId: string | null; name: string },
   ): Promise<void> {
+    // Offene Anträge aus Apps sind mit der Entscheidung der Verwaltung überholt.
+    await this.prisma.emailConfirmation.deleteMany({ where: { companyId, kind: 'contact_change' } });
     await this.audit.log({
       userId: actor.userId,
       actor: actor.name,
@@ -182,6 +236,13 @@ export class ContactEmailService {
     await this.attempt('Hinweis an die bisherige Kontaktadresse', () =>
       this.mail.sendContactAddressNote(old, newEmail.trim(), companyName, 'changed'),
     );
+  }
+
+  /** Meldet eine App wieder die bisherige Adresse, ist ihr eigener offener Antrag zurückgenommen. */
+  async withdraw(companyId: string, appSlug: string): Promise<void> {
+    const app = await this.prisma.app.findFirst({ where: { slug: appSlug }, select: { id: true } });
+    if (app === null) return;
+    await this.prisma.emailConfirmation.deleteMany({ where: { companyId, appId: app.id, kind: 'contact_change' } });
   }
 
   /** Mailfehler dürfen die Änderung nicht kippen; sie stehen im Log. */

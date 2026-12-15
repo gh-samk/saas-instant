@@ -1500,6 +1500,8 @@ model OrganisationNotice {
   instanceId String
   nonce      String
   receivedAt DateTime @default(now())
+  /// Nur bei gesperrtem Tresor: die Kopfzeile, deren Signatur erst nach dem Entsperren geprüft wird.
+  signature  String?
 
   @@id([instanceId, nonce])
   @@index([receivedAt])

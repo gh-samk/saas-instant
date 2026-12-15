@@ -306,7 +306,11 @@ async function scenarioPortal() {
       // Anzeigename von beta über ein vorab angelegtes Manifest (add kennt keine --name-Option).
       const manifests = join(ctx.dir, 'installations', beta, 'manifests');
       mkdirSync(join(manifests, 'apps'), { recursive: true });
-      writeFileSync(join(manifests, 'admin.yaml'), readFileSync(join(ctx.dir, 'manifest.example', 'admin.yaml'), 'utf8'));
+      // Wie install.sh --name: der Verwaltungsname steht in ui.productName der admin.yaml.
+      writeFileSync(
+        join(manifests, 'admin.yaml'),
+        readFileSync(join(ctx.dir, 'manifest.example', 'admin.yaml'), 'utf8').replace(/^([ \t]+)# productName:.*$/m, '$1productName: "Beta Verwaltung"'),
+      );
       writeFileSync(join(manifests, 'apps', `${beta}.yaml`), manifestFor(ctx, beta, 'Beta Verwaltung'));
       const r = await cli(ctx, ['add', beta]);
       assert(r.code === 0, `add Exit ${r.code}: ${(r.stderr || r.stdout).trim().split('\n').slice(-4).join(' | ')}`);
@@ -391,6 +395,7 @@ async function scenarioPortal() {
         const leaks = secretsIn(st.info, parseEnv(envFile(ctx, slug)));
         expect(leaks.length === 0, `Portal enthält Geheimnisse von ${slug}: ${leaks.join(', ')}`);
         const web = await stateOf(projectOf(slug), 'control-web');
+        expect(web, `control-web von ${slug} fehlt`);
         expect(secretsIn(web.info, parseEnv(envFile(ctx, slug))).length === 0, `control-web von ${slug} enthält Geheimnisse`);
         expect(modeOf(envFile(ctx, slug)) === '600', `.env von ${slug}: Rechte ${modeOf(envFile(ctx, slug))}`);
       }

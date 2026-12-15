@@ -37,6 +37,16 @@ export class StatusUnchangedError extends BusinessError {
  * Die Löschung der Kontaktdaten ist unumkehrbar. Ein Fehlgriff in einer Liste
  * soll dafür nicht genügen — deshalb muss der Name abgetippt werden.
  */
+export class ContactDataDeleteBlockedError extends BusinessError {
+  constructor() {
+    super(
+      'contact_data_delete_blocked',
+      'Die Kontaktdaten lassen sich nicht löschen, solange die Organisation eine laufende oder pausierte Instanz hat, die ihre Daten mit der Verwaltung abgleicht: Der Abgleich schriebe die gelöschten Daten sofort zurück. Bitte zuerst das Abo beenden und die Instanz archivieren.',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
 export class ConfirmationMatchesNotError extends BusinessError {
   constructor() {
     super(

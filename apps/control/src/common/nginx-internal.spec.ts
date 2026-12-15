@@ -15,7 +15,7 @@ describe('nginx.conf: /api/internal', () => {
   });
 
   it('steht vor der ersten anderen Regex-Route und vor /api/', () => {
-    expect(sperre).toBeLessThan(nginx.indexOf('location ~ ^/api/registration/confirm/'));
+    expect(sperre).toBeLessThan(nginx.indexOf('location ~ ^/api/(?:registration|organisation)/confirm/'));
     expect(sperre).toBeLessThan(nginx.indexOf('location /api/ {'));
     const firstRegex = nginx.search(/^\s*location\s+~/m);
     expect(firstRegex).toBe(nginx.lastIndexOf('\n', sperre) + 1);
