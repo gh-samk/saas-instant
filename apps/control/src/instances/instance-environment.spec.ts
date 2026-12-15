@@ -72,4 +72,13 @@ describe('Umgebung einer neuen Instanz (Instanz-Vertrag)', () => {
     });
     expect(env['SETUP_EMAIL']).toBe('anna@example.com');
   });
+
+  it('gibt einer Instanz mit Vertrag 2 Token, Signaturschlüssel und Meldeadresse mit, anderen nicht, und lässt sie nicht überschreiben', () => {
+    const organisation = { token: 'org-token', signingKey: 'org-schluessel', noticeUrl: 'https://verwaltung.example.com/api/organisation/notice/abc' };
+    const env = buildInstanceEnvironment({ ...BASE, organisation, templates: { ORGANISATION_TOKEN: 'fremd' } });
+    expect(env['ORGANISATION_TOKEN']).toBe('org-token');
+    expect(env['ORGANISATION_SIGNING_KEY']).toBe('org-schluessel');
+    expect(env['ORGANISATION_NOTIFY_URL']).toBe(organisation.noticeUrl);
+    expect(Object.keys(buildInstanceEnvironment(BASE)).filter((k) => k.startsWith('ORGANISATION_'))).toEqual([]);
+  });
 });

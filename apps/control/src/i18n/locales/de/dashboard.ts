@@ -11,6 +11,7 @@ export default {
   groupRegistrations: 'Registrierungen',
   reviewRegistration: 'Prüfen',
   openInstance: 'Instanz öffnen',
+  openApp: 'App öffnen',
   dueOn: 'fällig am {date}',
   invoiceLoadFailed: 'Die Rechnung konnte nicht geladen werden.',
   overdueHint: 'Der Zahlungseingang wird von Hand vermerkt — es gibt keinen Kontoabgleich. Prüfe den Kontoauszug und vermerke die Zahlung oder schicke eine Erinnerung.',

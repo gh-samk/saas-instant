@@ -76,6 +76,9 @@ export interface Provisioner {
    */
   deploy(ref: string, version: string | null, hooks?: ProvisionHooks): Promise<{ commit: string | null }>;
 
+  /** Umgebungsvariablen einer bestehenden Instanz setzen (anlegen oder ändern). Rollt NICHT aus; sie gelten ab dem nächsten `deploy`. */
+  setEnvironment(ref: string, variables: Record<string, string>): Promise<void>;
+
   /** Die Domäne einer Instanz umstellen (Hostname ohne Schema). Rollt NICHT aus; die Anwendung läuft oder steht, wie sie war. */
   setDomain(ref: string, host: string): Promise<void>;
 

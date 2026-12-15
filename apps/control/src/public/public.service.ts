@@ -222,7 +222,7 @@ export class PublicService {
           tag,
         );
         await writeForeignNote(tx, present.id, dto, email, tag);
-        const registration = await this.registrationFor(tx, present.id, app, dto);
+        const registration = await this.registrationFor(tx, present.id, app, dto, true);
         await this.audit.log(
           {
             userId: null,
@@ -327,6 +327,8 @@ export class PublicService {
     companyId: string,
     app: App,
     dto: PublicInquiryDto,
+    /** Die Adresse gehörte schon einer Organisation. */
+    known = false,
   ): Promise<{ token: string | null; rotate: TokenRotation | null }> {
     const kind = dto.inquiryKind;
     const confirmation = kind === 'demo' ? null : newConfirmation();
@@ -334,6 +336,24 @@ export class PublicService {
       where: { companyId_appId: { companyId, appId: app.id } },
       select: { id: true, registrationKind: true, confirmTokenHash: true },
     });
+    if (present === null && known) {
+      // BEKANNTE ADRESSE: Das Abo wird erst nach dem Klick an die bestehende Organisation gehängt (auch eine Demo).
+      // Wer eine fremde Adresse einträgt, ändert an deren Organisation nichts; ohne Klick verfällt der Link.
+      const attach = newConfirmation();
+      await tx.emailConfirmation.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+      await tx.emailConfirmation.create({
+        data: {
+          kind: 'attach_subscription',
+          companyId,
+          appId: app.id,
+          tokenHash: attach.data.confirmTokenHash,
+          expiresAt: attach.data.confirmTokenExpiresAt,
+          registrationKind: kind,
+          paymentInterval: dto.paymentInterval ?? null,
+        },
+      });
+      return { token: attach.token, rotate: null };
+    }
     if (present === null) {
       await tx.subscription.create({
         data: {
@@ -372,7 +392,8 @@ export class PublicService {
     result: { companyId: string; token: string | null; rotate: TokenRotation | null },
     app: App,
   ): Promise<InquiryOutcome> {
-    if (dto.inquiryKind === 'demo') return this.demoAccess(email, result, app);
+    // Eine Demo mit Link (bekannte Adresse, Abo noch nicht angehängt) wartet erst auf den Klick.
+    if (dto.inquiryKind === 'demo' && result.token === null) return this.demoAccess(email, result, app);
     if (result.token === null) {
       this.logger.log(
         `Anfrage (${dto.inquiryKind}) zu Organisation ${result.companyId} und App ${app.slug}: ` +

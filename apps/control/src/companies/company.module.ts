@@ -4,6 +4,7 @@ import { CompanyConfidentialController } from './company-confidential.controller
 import { CompanyController } from './company.controller';
 import { IntakeModule } from '../intake/intake.module';
 import { InvoiceModule } from '../invoices/invoice.module';
+import { OrganisationModule } from '../organisation/organisation.module';
 import { CompanyService } from './company.service';
 
 /**
@@ -17,7 +18,7 @@ import { CompanyService } from './company.service';
   // Statuswechsel auf `trial`. Die Richtung ist bewusst so herum:
   // Die Aufnahme kennt die Organisation nicht, die Organisation loest den
   // Versand aus.
-  imports: [AuthModule, IntakeModule, InvoiceModule],
+  imports: [AuthModule, IntakeModule, InvoiceModule, OrganisationModule],
   controllers: [CompanyController, CompanyConfidentialController],
   providers: [CompanyService],
   exports: [CompanyService],

@@ -36,6 +36,8 @@ import { purgeFailed } from './sources/purge-failed.source';
 import { registrationReview } from './sources/registration-review.source';
 import { confirmationPending } from './sources/confirmation-pending.source';
 import { registrationNoInstance } from './sources/registration-no-instance.source';
+import { organisationStale } from './sources/organisation-stale.source';
+import { contractUnchecked } from './sources/contract-unchecked.source';
 
 /**
  * Alle Quellen. Eine neue Aufgabenart wird HIER eingetragen — und sonst
@@ -87,6 +89,8 @@ export const Sources: readonly TaskSource[] = [
   purgeFailed,
   pauseFailed,
   updateFailed,
+  organisationStale,
+  contractUnchecked,
   // Registrierung über den öffentlichen Anfrageweg: Freigabe offen / Bestätigung ausstehend.
   registrationReview,
   confirmationPending,
@@ -174,6 +178,7 @@ export class TasksService {
       declaresMetric: (appSlug: string, key: string) =>
         this.manifest === undefined ||
         (this.manifest.app(appSlug)?.app.metrics.some((m) => m.key === key) ?? false),
+      contractApps: (this.manifest?.apps ?? []).filter((a) => a.provisioning.contract === 2).map((a) => a.product.slug),
       priceTables: await this.priceTables(),
       outbox: this.outbox.situation(),
     };

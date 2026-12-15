@@ -427,6 +427,18 @@ describe('Import der alten SozioLog-Verwaltung', () => {
     }
   });
 
+  it('zwei Organisationen mit derselben Kontaktadresse in der Quelle brechen den Trockenlauf mit klarer Meldung ab, ohne Adresse', async () => {
+    await insert('Organisation', org(ID(8), { name: 'Achtes Beispiel', ansprechpartnerinEmail: 'ERIKA@example.org ' }));
+    try {
+      const failure = await runImport({ source, target: prisma, apply: false }).catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(ImportError);
+      expect((failure as ImportError).message).toMatch(new RegExp(`^Organisation ${ID(8)}: dieselbe Kontaktadresse wie Organisation `));
+      expect((failure as ImportError).message).not.toContain('example.org');
+    } finally {
+      await source.$executeRawUnsafe(`DELETE FROM "Organisation" WHERE "id" = '${ID(8)}'`);
+    }
+  });
+
   it('Waise (Notiz mit unbekannter Organisation) bricht beide Modi ab; Einwilligung ohne Organisation ist zulässig', async () => {
     await insert('Notiz', { id: ID(15), organisationId: ID(77), datum: '2025-04-01', text: 'Waise', vomSystem: false, erstelltAm: CREATED });
     try {

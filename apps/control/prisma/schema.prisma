@@ -426,7 +426,7 @@ model Company {
   /// BLIND-INDEX (HMAC-SHA256) der normalisierten Kontaktadresse. `contactEmail`
   /// ist verschluesselt und nicht mehr abfragbar; Dublettenpruefung und exakte
   /// Treffer laufen ueber diese Spalte. Wird von der Prisma-Erweiterung gesetzt.
-  contactEmailIdx String?
+  contactEmailIdx String?   @unique
   contactPhone    String?
   contactRole     String?
 
@@ -506,18 +506,24 @@ model Company {
   electronicAddress       String?
   electronicAddressScheme String?
 
+  /// Wer die gemeinsamen Organisationsdaten zuletzt geändert hat (Name, Rolle) und wann: Metadaten des Instanz-Vertrags
+  /// (Vertrag 2). Der spätere Zeitpunkt entscheidet beim Abgleich, wenn dasselbe Feld an zwei Stellen geändert wurde.
+  organisationChangedAt     DateTime?
+  organisationChangedByName String?
+  organisationChangedByRole String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   subscriptions  Subscription[]
   intakeAccesses IntakeAccess[]
+  emailConfirmations EmailConfirmation[]
   noteEntries    Note[]
   invoices       Invoice[]
   mailDeliveries MailDelivery[]
   consents       Consent[]
   inquiries      Inquiry[]
 
-  @@index([contactEmailIdx])
 }
 
 /// Abo: eine Organisation nutzt eine App. Phase, Preis und Zahlrhythmus stehen
@@ -661,6 +667,7 @@ model Instance {
   metrics  Metric[]
   backups  Backup[]
   restores InstanceRestore[]
+  organisationSync OrganisationSync?
 
   @@index([subdomain])
 }
@@ -1480,6 +1487,12 @@ model App {
   /// Höchster Release-Tag im Repository der App (täglich ermittelt); `null` = noch nicht oder nicht ermittelbar.
   latestVersion            String?
   latestVersionCheckedAt   DateTime?
+  /// Ergebnis der letzten „Vertrag prüfen"-Probe (Instanz-Vertrag 2): bestanden, wann, und je Prüfung das Ergebnis
+  /// (`[{ check, ok, detail }]`, nie Zugangsdaten). Der Organisations-Abgleich läuft für die App erst nach einer
+  /// bestandenen Prüfung.
+  contractCheckPassed      Boolean?
+  contractCheckedAt        DateTime?
+  contractCheckResult      Json?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   priceList     PriceList?
@@ -1677,4 +1690,74 @@ model SsoAttempt {
   /// Beginn des Durchlaufs. Step-up gilt nur, wenn `auth_time` nicht davor liegt.
   startedAt  DateTime  @default(now())
   consumedAt DateTime?
+}
+
+// ---------------------------------------------------------------------------
+// Instanz-Vertrag 2: Drehscheibe für die Organisationsdaten
+// ---------------------------------------------------------------------------
+
+/// Der Stand des Abgleichs der Organisationsdaten je Instanz. Eine Zeile entsteht, sobald es für die Instanz etwas zu
+/// tun gibt. Technische Tabelle, kein Nachweis: der Nachweis (wer hat was geändert) steht im Audit-Log und im Verlauf.
+model OrganisationSync {
+  id         String   @id @default(uuid())
+  instanceId String   @unique
+  instance   Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  /// Der Stand, den die Instanz zuletzt von hier bekommen (oder bestätigt) hat: flache Abbildung Pfad → Wert, die IBAN
+  /// nur maskiert (verschlüsselt, JSON). Der Ausgangspunkt jedes Feldabgleichs.
+  lastSent      Json?
+  /// Letzter gelungener Austausch (Abholen oder Schreiben).
+  lastSyncedAt  DateTime?
+  /// Die Instanz hat eine Änderung gemeldet, die noch nicht abgeholt ist (wird auch bei gesperrtem Tresor gemerkt).
+  pullPending   Boolean   @default(false)
+  /// Hier hat sich etwas geändert, das die Instanz noch nicht bekommen hat.
+  pushPending   Boolean   @default(false)
+  /// Seit wann etwas wartet (für den Hinweis „länger als 24 Stunden nicht abgeglichen").
+  pendingSince  DateTime?
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  /// Feste Fehlerart des letzten Versuchs, nie ein Wortlaut der Instanz.
+  lastError     String?
+  updatedAt     DateTime  @updatedAt
+
+  @@index([pullPending, pushPending, nextAttemptAt])
+}
+
+/// Schon gesehene Meldungen (Nonce) je Instanz: Schutz gegen das erneute Einspielen einer abgefangenen Meldung.
+model OrganisationNotice {
+  instanceId String
+  nonce      String
+  receivedAt DateTime @default(now())
+
+  @@id([instanceId, nonce])
+  @@index([receivedAt])
+}
+
+enum EmailConfirmationKind {
+  /// Registrierung mit bekannter Adresse: das Abo wird erst nach dem Klick an die bestehende Organisation gehängt.
+  attach_subscription
+  /// Neue Kontaktadresse: gilt erst nach Bestätigung durch die neue Adresse.
+  contact_change
+}
+
+/// Ein offener Bestätigungslink an eine Adresse, die ihr Postfach noch beweisen muss. Nur der Hash des Links steht hier.
+model EmailConfirmation {
+  id               String                @id @default(uuid())
+  kind             EmailConfirmationKind
+  companyId        String
+  company          Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// App, in deren Design die Mail kam; bei `attach_subscription` zugleich die App des neuen Abos.
+  appId            String
+  tokenHash        String                @unique
+  expiresAt        DateTime
+  /// Nur `attach_subscription`: was angefragt wurde.
+  registrationKind InquiryKind?
+  paymentInterval  PaymentInterval?
+  /// Nur `contact_change`: die neue Adresse (verschlüsselt).
+  newEmail         String?
+  createdAt        DateTime              @default(now())
+  /// Wann der Link zuletzt verschickt wurde (erneutes Senden höchstens einmal pro Stunde).
+  sentAt           DateTime              @default(now())
+
+  @@index([companyId])
 }

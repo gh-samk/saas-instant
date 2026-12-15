@@ -44,6 +44,7 @@ import { SettingsModule } from './settings/settings.module';
 import { IssuerProfileModule } from './settings/issuer-profile.module';
 import { BackupSettingsModule } from './backup-settings/backup-settings.module';
 import { ManifestModule } from './manifest/manifest.module';
+import { OrganisationModule } from './organisation/organisation.module';
 import { AppsModule } from './apps/apps.module';
 import { InstallationModule } from './installation/installation.module';
 import { VaultModule } from './vault/vault.module';
@@ -114,6 +115,8 @@ import { VaultLockGuard } from './vault/vault-lock.guard';
     // Anmeldung über das Portal (nur im Modus `portal` erreichbar).
     SsoModule,
     CompanyModule,
+    // Instanz-Vertrag 2: Drehscheibe für die Organisationsdaten, Kontaktadresse als Schlüssel, Vertragsprüfung.
+    OrganisationModule,
     SubscriptionModule,
     NoteModule,
     PublicModule,

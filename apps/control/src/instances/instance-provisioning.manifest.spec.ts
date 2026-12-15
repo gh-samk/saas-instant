@@ -10,6 +10,9 @@ import { ProviderMock, mockProvisioner, registryOf } from '../test-support/provi
  * Das Manifest STEUERT die Anlage: Hostmuster, Umgebungsvorlagen, Compose-Quelle
  * und Health-Pfad kommen bei Coolify und beim Health-Check tatsächlich an.
  */
+/** Ergebnis der „Vertrag prüfen"-Probe der Test-App (`App.contractCheckPassed`). */
+let contractCheckPassed: boolean | null = null;
+
 function setup(provisioning: Record<string, unknown>, others: Record<string, Record<string, unknown>> = {}) {
   const errors: string[] = [];
   const section = checkProvisioning(provisioning, errors);
@@ -21,6 +24,7 @@ function setup(provisioning: Record<string, unknown>, others: Record<string, Rec
     CONTROL_COOLIFY_DEPLOY_KEY_UUID: 'k',
     CONTROL_INSTANCE_SMTP_HOST: 'mail.example.com',
     CONTROL_INSTANCE_SMTP_FROM: 'a@example.com',
+    CONTROL_APP_URL: 'https://verwaltung.example.com',
   };
   const config = new InstanceContractService(
     { get: (n: string) => values[n] } as unknown as ConfigService,
@@ -41,6 +45,7 @@ function setup(provisioning: Record<string, unknown>, others: Record<string, Rec
       update: jest.fn(async (a: unknown) => void updates.push(a)),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    app: { findUnique: jest.fn(async () => ({ contractCheckPassed })) },
   };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const health = jest.fn().mockResolvedValue(true);
@@ -144,5 +149,20 @@ describe('Manifest-gesteuerte Anlage einer Instanz', () => {
     await service.executeFrom('i1', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider, 'app');
     const last = updates[updates.length - 1] as { data: { message: string } };
     expect(last.data.message).toContain('Fehlgeschlagen: Das erste Deployment endete mit „failed"');
+  });
+
+  it('gibt einer neuen Instanz die ORGANISATION_*-Variablen nur mit Vertrag 2 UND bestandener Prüfung mit', async () => {
+    const env = async (contract: 1 | 2, passed: boolean | null) => {
+      contractCheckPassed = passed;
+      const { service, mock, provider, updates } = setup({ ...MANIFEST, contract });
+      await service.executeFrom('i2', 'muster', { metricsToken: 'mt', setupToken: 'st' }, provider, 'app');
+      if (mock.applicationsList[0] === undefined) throw new Error(`Aufbau scheiterte: ${JSON.stringify(updates)}`);
+      return mock.environment.get(mock.applicationsList[0].uuid) ?? {};
+    };
+    expect(await env(2, true)).toMatchObject({ ORGANISATION_NOTIFY_URL: expect.stringContaining('/api/organisation/notice/i2') });
+    for (const [contract, passed] of [[2, null], [2, false], [1, true]] as const) {
+      expect(Object.keys(await env(contract, passed)).filter((k) => k.startsWith('ORGANISATION_'))).toEqual([]);
+    }
+    contractCheckPassed = null;
   });
 });

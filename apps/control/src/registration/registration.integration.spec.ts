@@ -262,18 +262,29 @@ describe('Öffentliche Anfrage je App', () => {
     expect(sub.registrationKind).toBe('demo');
   });
 
-  it('bekannte Organisation bucht eine zweite App: ein neues Abo, keine zweite Organisation; je App ein eigenes Kontingent', async () => {
-    const { pub, box } = build();
+  it('bekannte Organisation bucht eine zweite App: das Abo hängt erst nach dem Klick an, keine zweite Organisation; je App ein eigenes Kontingent', async () => {
+    const { pub, box, registration } = build();
     const email = newAddress();
     await pub.inquiry(SLUG_A, { inquiryKind: 'trial', email, name: 'Lena', company: `${PREFIX} Mehrere`, ...TERMS }, SOURCE);
     await pub.inquiry(SLUG_B, { inquiryKind: 'trial', email, name: 'Lena', company: `${PREFIX} Mehrere`, ...TERMS }, SOURCE);
 
     expect(await prisma.company.count({ where: { contactEmailIdx: companyContactEmailIndex(email) } })).toBe(1);
     const company = await companyOf(email);
-    const subs = await prisma.subscription.findMany({ where: { companyId: company.id }, include: { app: true } });
-    expect(subs.map((s) => s.app.slug).sort()).toEqual([SLUG_A, SLUG_B]);
+    // Die Adresse war bekannt: Eine fremde Eingabe hängt nichts an die Organisation, bevor das Postfach bestätigt hat.
+    const before = await prisma.subscription.findMany({ where: { companyId: company.id }, include: { app: true } });
+    expect(before.map((x) => x.app.slug)).toEqual([SLUG_A]);
+    expect(await prisma.emailConfirmation.count({ where: { companyId: company.id, kind: 'attach_subscription' } })).toBe(1);
     // Beide Links gingen hinaus (Kontingent je App, nicht je Adresse).
     expect(box.confirmations.map((c) => c.appSlug).sort()).toEqual([SLUG_A, SLUG_B]);
+
+    const result = await registration.confirm(tokenOf(box.confirmations.find((c) => c.appSlug === SLUG_B)!.link), SOURCE);
+    expect(result.kind).not.toBe('invalid');
+    const after = await prisma.subscription.findMany({ where: { companyId: company.id }, include: { app: true } });
+    expect(after.map((x) => x.app.slug).sort()).toEqual([SLUG_A, SLUG_B]);
+    expect(after.find((x) => x.app.slug === SLUG_B)?.confirmedAt).not.toBeNull();
+    expect(await prisma.emailConfirmation.count({ where: { companyId: company.id } })).toBe(0);
+    // Der Link gilt einmal.
+    expect(await registration.confirm(tokenOf(box.confirmations.find((c) => c.appSlug === SLUG_B)!.link), SOURCE)).toEqual({ kind: 'invalid' });
   });
 
   it('legt für dieselbe App kein zweites Abo an und antwortet unverändert', async () => {

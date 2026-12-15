@@ -149,12 +149,16 @@ function TaskDue({
  * „Heute"), ein Pausierungsfehler direkt in den Reiter „Instanz".
  */
 function taskTarget(task: Task, t: TFunction, staff: boolean): { to?: string; label?: string } {
+  // Eine App-Aufgabe hat keine Organisation: Sie führt in die Verwaltung der App.
+  if (task.kind === 'contract_unchecked' && task.appSlug) {
+    return { to: `/settings/apps/${encodeURIComponent(task.appSlug)}`, label: t('dashboard.openApp') };
+  }
   if (!task.company) return {};
   // Entscheiden dürfen nur Admins; der Server antwortet der Rolle Mitarbeit mit 403.
   if (task.kind === 'registration_review' && task.subscriptionId && !staff) {
     return { to: `/registrations/${task.subscriptionId}`, label: t('dashboard.reviewRegistration') };
   }
-  if (task.kind === 'pause_failed' || task.kind === 'update_failed') {
+  if (task.kind === 'pause_failed' || task.kind === 'update_failed' || task.kind === 'organisation_stale') {
     return { to: `/companies/${task.company.id}?tab=instance`, label: t('dashboard.openInstance') };
   }
   return {};
@@ -291,6 +295,8 @@ function taskGroups(t: TFunction): { value: string; label: string; kinds: TaskKi
         'purge_failed',
         'pause_failed',
         'update_failed',
+        'organisation_stale',
+        'contract_unchecked',
       ],
     },
     { value: 'other', label: t('dashboard.groupOther'), kinds: [] },

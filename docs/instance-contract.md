@@ -35,6 +35,10 @@ Zusätzlich setzt die Verwaltung Postausgang (`SMTP_*`), `NODE_ENV`,
 `{setupToken}`, `{metricsToken}`; `SETUP_TOKEN`, `METRICS_TOKEN`, `SETUP_EMAIL` und `SETUP_NAME` selbst lassen
 sich dort nicht überschreiben.
 
+Erklärt die App `provisioning.contract: 2`, kommen drei weitere Variablen hinzu (`ORGANISATION_TOKEN`,
+`ORGANISATION_SIGNING_KEY`, `ORGANISATION_NOTIFY_URL`; auch sie sind in `instanceEnv` verboten). Der Austausch der
+Organisationsdaten steht in [eigene-app-anbinden.md](eigene-app-anbinden.md).
+
 ## 2. Endpunkte
 
 ### 2.1 Health (Pflicht) — `provisioning.healthPath`, Vorgabe `/api/health`
@@ -93,6 +97,11 @@ Schlüssel und Werte falschen Typs oder falscher Größe werden verworfen und nu
 Schlüsselname (nie dem Wert) geloggt; die übrige Antwort bleibt gültig. Fehlt `werte` oder
 deklariert die App nichts, ist `values` leer. `kreise` und `letzterEintragAm` auf oberster
 Ebene gibt es nicht mehr; ältere Instanzen liefern sie künftig unter `werte`.
+
+### 2.4 Organisationsdaten (optional, Vertrag 2) — `provisioning.organisationPath`, Vorgabe `/api/organisation`
+`GET` und `PUT` mit `Authorization: Bearer <ORGANISATION_TOKEN>`, dazu die signierte Änderungsmeldung der Instanz an
+`ORGANISATION_NOTIFY_URL`. Schema, Signaturverfahren, Beispiele und die Prüfung „Vertrag prüfen": siehe
+[eigene-app-anbinden.md](eigene-app-anbinden.md). Ohne `contract: 2` wird der Pfad nie aufgerufen.
 
 ## 3. Sicherheit
 

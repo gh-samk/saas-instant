@@ -68,6 +68,14 @@ const WITHOUT_SESSION: Record<string, string> = {
     'Sitzung tritt ein 256-Bit-Token, gehasht gespeichert, einmal einlösbar, ' +
     'befristet und an genau ein Abo gebunden, dazu ein eigenes Rate-Limit. Die ' +
     'GET-Seite schreibt nichts; erst der Klick (POST) löst ein.',
+  OrganisationController:
+    'Die Wege des Instanz-Vertrags 2 ohne Sitzung: die signierte Änderungsmeldung ' +
+    'einer Kundeninstanz (Server-zu-Server, ohne Daten) und der Bestätigungslink ' +
+    'der neuen Kontaktadresse aus dem Postfach. An die Stelle der Sitzung treten ' +
+    'bei der Meldung die HMAC-Signatur je Instanz mit Zeitstempel und Nonce ' +
+    '(Wiederholung wird abgewiesen), beim Link ein 256-Bit-Token, gehasht ' +
+    'gespeichert, einmal einlösbar und befristet; beide mit eigenem Rate-Limit. ' +
+    'Die GET-Seite schreibt nichts.',
   ConsentPublicController:
     'Bestätigungs- und Abmeldelink aus dem Postfach. Eine Abmeldung, die eine ' +
     'Anmeldung verlangt, ist keine — der Auftrag verlangt ausdrücklich „kein ' +
@@ -180,6 +188,11 @@ const WITHOUT_SECOND_FACTOR_CONTROLLER: Record<string, string> = {
     'befristet, an ein Abo gebunden) und ein enges Rate-Limit; die Freigabe ' +
     'zahlender Buchungen liegt dagegen hinter dem zweiten Faktor ' +
     '(RegistrationDecisionController).',
+  OrganisationController:
+    'Kein Benutzer, kein Faktor. An die Stelle treten bei der Änderungsmeldung ' +
+    'die HMAC-Signatur der Instanz mit Zeitstempel und Nonce und beim ' +
+    'Bestätigungslink der Einmal-Token in der Adresse (gehasht, befristet); ' +
+    'beide mit engem Rate-Limit.',
   RegistrationController:
     'Löst nur die Bestätigungsmail an die hinterlegte Kontaktadresse aus (Weg ' +
     '2); es gibt nichts preis und ändert keine Phase, kein Geld und keine ' +
@@ -302,6 +315,10 @@ const CSRF_EXCEPTIONS = [
   // seinem Postfach, ohne Konto und Sitzung — dieselbe Abwägung wie bei
   // ConsentPublicController.confirmation. Schutz: Einmal-Token, GET schreibt nicht.
   'RegistrationPublicController.confirmation',
+  // Instanz-Vertrag 2: die signierte Meldung einer Kundeninstanz (Server-zu-Server) und der Klick der neuen
+  // Kontaktadresse aus dem Postfach. Statt des CSRF-Tokens schützen die HMAC-Signatur bzw. der Einmal-Token.
+  'OrganisationController.notice',
+  'OrganisationController.confirmation',
 ];
 
 interface FoundController {
@@ -457,6 +474,7 @@ describe('Jeder Controller ist entschieden', () => {
         'IssuerSettingsController.deleteLogo',
         'PricesController.update',
         'AppSettingsController.update',
+        'AppSettingsController.checkContract',
         'AppSettingsController.listMails',
         'AppSettingsController.saveMail',
         'AppSettingsController.resetMail',

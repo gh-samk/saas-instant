@@ -578,6 +578,65 @@ export class SubscriptionService {
   }
 
   /**
+   * Der Klick auf den Link einer BEKANNTEN Adresse (Instanz-Vertrag 2: die Kontaktadresse ist der Schlüssel): erst jetzt wird
+   * das Abo an die bestehende Organisation gehängt, und zwar schon bestätigt, denn der Klick ist die Bestätigung. Danach geht
+   * es wie nach jeder Bestätigung weiter. `null`: der Link ist unbekannt, abgelaufen, schon benutzt oder das Abo gibt es bereits.
+   */
+  async confirmAttach(
+    token: string,
+    db: Prisma.TransactionClient,
+    source: InquirySource,
+    now: Date = new Date(),
+  ): Promise<{ id: string; companyId: string; kind: InquiryKind; appSlug: string; companyName: string; email: string } | null> {
+    const row = await db.emailConfirmation.findUnique({
+      where: { tokenHash: hashToken(token) },
+      include: { company: { select: { name: true, contactEmail: true } } },
+    });
+    if (row === null || row.kind !== 'attach_subscription' || row.registrationKind === null) return null;
+    const app = await db.app.findFirst({ where: { id: row.appId, active: true }, select: { slug: true } });
+    if (app === null) return null;
+    if (row.expiresAt.getTime() <= now.getTime()) return null;
+    // Einmalig: nur wer die Zeile löscht, hängt an.
+    const { count } = await db.emailConfirmation.deleteMany({ where: { id: row.id } });
+    const existing = await db.subscription.findUnique({
+      where: { companyId_appId: { companyId: row.companyId, appId: row.appId } },
+      select: { id: true },
+    });
+    if (count !== 1 || existing !== null) return null;
+    const created = await db.subscription.create({
+      data: {
+        companyId: row.companyId,
+        appId: row.appId,
+        phase: row.registrationKind === 'demo' ? 'demo' : 'inquiry',
+        registrationKind: row.registrationKind,
+        confirmedAt: now,
+        ...(row.paymentInterval === null ? {} : { paymentInterval: row.paymentInterval }),
+      },
+      select: { id: true },
+    });
+    await this.audit.log(
+      {
+        userId: null,
+        actor: 'registration',
+        action: AUDIT_ACTION.registrationAttached,
+        objectType: 'Subscription',
+        objectId: created.id,
+        afterValue: { companyId: row.companyId, app: app.slug, kind: row.registrationKind },
+        ...source,
+      },
+      db,
+    );
+    return {
+      id: created.id,
+      companyId: row.companyId,
+      kind: row.registrationKind,
+      appSlug: app.slug,
+      companyName: row.company.name,
+      email: (row.company.contactEmail ?? '').trim(),
+    };
+  }
+
+  /**
    * Löst den Bestätigungslink EIN: bedingtes Schreiben auf Hash, Ablauf und „noch unbestätigt" – von zwei
    * gleichzeitigen Klicks trifft genau einer. Unbekannt, abgelaufen und schon benutzt sind nicht zu
    * unterscheiden (`null`). Läuft in der Transaktion des Aufrufers, damit ein Fehlschlag danach den Link

@@ -1,7 +1,10 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { randomBytes } from 'crypto';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import { scrub } from '../backup-settings/backup-agent.client';
 import type { InquirySource } from '../common/inquiry-source';
+import { CryptoService } from '../crypto/crypto.service';
+import { OrganisationSyncService } from '../organisation/organisation-sync.service';
 import { InstanceBackupService } from '../instances/instance-backup.service';
 import { InstanceContractService, instanceHost } from '../instances/instance-contract.service';
 import { InstanceNotFoundError, InstanceStatusMismatchError } from '../instances/instance.errors';
@@ -61,6 +64,9 @@ export class InstanceUpdateService {
     private readonly instanceContract: InstanceContractService,
     @Inject(WAIT) private readonly wait: Wait,
     @Inject(HEALTH_CHECK) private readonly checkHealth: HealthCheck,
+    /** Beides nur für das Nachrüsten der `ORGANISATION_*`-Variablen; ohne sie (Prüfläufe) entfällt es. */
+    @Optional() private readonly crypto?: CryptoService,
+    @Optional() private readonly organisation?: OrganisationSyncService,
   ) {}
 
   /** Von Hand: Sperre setzen und im Hintergrund weitermachen. Die Antwort kommt, sobald die Sperre steht. */
@@ -168,7 +174,9 @@ export class InstanceUpdateService {
       }
 
       const provisioner = this.provisioners.get(run.provider);
+      let equipped: string | null = null;
       try {
+        equipped = await this.equipOrganisation(run);
         await this.report(run, 'Neue Version wird ausgerollt …');
         await provisioner.deploy(run.ref, run.target, { onProgress: (text) => this.report(run, text) });
         await this.report(run, 'Warte auf Gesundheitsprüfung …');
@@ -214,6 +222,8 @@ export class InstanceUpdateService {
           .catch(() => undefined);
         return 'failed';
       }
+      // Die Altinstanz hat jetzt Token und Schlüssel und läuft auf einer Version mit Vertrag 2: Erstübergabe vormerken.
+      if (equipped !== null) await this.organisation?.companyChanged(equipped).catch((e: unknown) => this.logger.error(`Update von ${run.subdomain}: Übergabe nicht vorgemerkt: ${reasonOf(e)}`));
       // Das Update ist gelungen und festgehalten; ein Fehler im Protokoll macht daraus keinen Fehlschlag.
       await this.audit
         .log({
@@ -240,6 +250,33 @@ export class InstanceUpdateService {
         .catch(() => undefined);
       return 'failed';
     }
+  }
+
+  /**
+   * Eine Instanz einer App mit Vertrag 2 (Prüfung bestanden) bekommt die `ORGANISATION_*`-Variablen VOR dem Ausrollen beim
+   * Anbieter gesetzt: bei jedem Update, auch wenn sie schon in der Datenbank stehen (idempotent; so heilt ein früher
+   * gescheitertes Setzen von selbst). Fehlen sie, werden sie erzeugt und zuerst verschlüsselt abgelegt, damit ein Abbruch
+   * danach nichts verliert und der nächste Versuch dieselben Werte nimmt. Gibt die Organisation zurück, wenn die Instanz dazugehört.
+   */
+  private async equipOrganisation(run: UpdateRun): Promise<string | null> {
+    if (this.crypto === undefined) return null;
+    const row = await this.prisma.instance.findUnique({
+      where: { id: run.id },
+      select: { environmentEncrypted: true, subscription: { select: { companyId: true, app: { select: { slug: true, contractCheckPassed: true } } } } },
+    });
+    if (row === null || row.environmentEncrypted === null || row.subscription.app.contractCheckPassed !== true) return null;
+    if (this.instanceContract.organisationPath(row.subscription.app.slug) === null) return null;
+    const environment = JSON.parse(this.crypto.decrypt(row.environmentEncrypted)) as Record<string, string>;
+    const variables = {
+      ORGANISATION_TOKEN: environment['ORGANISATION_TOKEN'] || randomBytes(32).toString('hex'),
+      ORGANISATION_SIGNING_KEY: environment['ORGANISATION_SIGNING_KEY'] || randomBytes(32).toString('hex'),
+      ORGANISATION_NOTIFY_URL: this.instanceContract.noticeUrl(run.id),
+    };
+    if (Object.entries(variables).some(([key, value]) => environment[key] !== value)) {
+      await this.prisma.instance.update({ where: { id: run.id }, data: { environmentEncrypted: this.crypto.encrypt(JSON.stringify({ ...environment, ...variables })) } });
+    }
+    await this.provisioners.get(run.provider).setEnvironment(run.ref, variables);
+    return row.subscription.companyId;
   }
 
   /** Sicherung auslösen und abwarten. Gibt den Verweis darauf zurück (Objektschlüssel, sonst die Auftragskennung). */

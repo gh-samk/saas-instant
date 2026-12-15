@@ -693,6 +693,102 @@ export class MailService {
   }
 
   /**
+   * Bestätigung einer neuen Kontaktadresse: geht an die NEUE Adresse, im Design der App, aus der die Änderung kam.
+   * Erst der Klick darauf macht sie zur Kontaktadresse der Organisation; bis dahin gehen Links und Rechnungen an die
+   * bisherige. Enthält nur den Link und den Namen der Organisation.
+   */
+  async sendContactChangeConfirmation(
+    email: string,
+    companyName: string,
+    link: string,
+    validDays: number,
+    appSlug: string,
+  ): Promise<void> {
+    this.requireApp(appSlug);
+    const { name: appName } = this.appBrand(appSlug);
+    const text =
+      `Hallo,\n\n` +
+      `diese Adresse wurde als neue Kontaktadresse von ${companyName} in ${appName} angegeben. ` +
+      `Bitte bestätigt kurz, dass sie euch gehört:\n\n` +
+      `[[Adresse bestätigen|${link}]]\n\n` +
+      `Der Link ist ${validDays} Tage gültig und lässt sich einmal verwenden. Bis zur Bestätigung gehen alle Mails ` +
+      `weiter an die bisherige Adresse.\n\n` +
+      `Kommt das nicht von euch, müsst ihr nichts tun: Ohne euren Klick ändert sich nichts.\n`;
+    await this.send(
+      email,
+      `Bitte bestätigt eure neue Kontaktadresse`,
+      text,
+      'Bestätigung Kontaktadresse',
+      undefined,
+      'admin',
+      undefined,
+      appSlug,
+      linesFromFixedText(text),
+    );
+    if (!this.config.get<string>('SMTP_HOST')) {
+      this.logger.log(`[DEV-MAIL] Bestätigung der Kontaktadresse an ${email}`);
+    }
+  }
+
+  /**
+   * Hinweis an die Kontaktadresse: Die Bankverbindung oder das SEPA-Mandat wurde in einer App geändert. Im Design der
+   * Quell-App, mit maskierter IBAN (nie die volle) und ohne Link. Wer das nicht war, soll sich melden können.
+   */
+  async sendMandateChangeNote(email: string, companyName: string, maskedIban: string | null, appSlug: string): Promise<void> {
+    this.requireApp(appSlug);
+    const { name: appName } = this.appBrand(appSlug);
+    const text =
+      `Hallo,\n\n` +
+      `in ${appName} wurden die Zahlungsdaten von ${companyName} geändert` +
+      (maskedIban === null ? '.\n\n' : `. Das SEPA-Lastschriftmandat gilt jetzt für das Konto ${maskedIban}.\n\n`) +
+      `Wart ihr das nicht, antwortet bitte umgehend auf diese Mail.\n`;
+    await this.send(
+      email,
+      `Zahlungsdaten von ${companyName.replace(/\s+/g, ' ')} geändert`,
+      text,
+      'Hinweis Zahlungsdaten',
+      undefined,
+      'admin',
+      undefined,
+      appSlug,
+      linesFromFixedText(text),
+    );
+    if (!this.config.get<string>('SMTP_HOST')) {
+      this.logger.log(`[DEV-MAIL] Hinweis zu geänderten Zahlungsdaten an ${email}`);
+    }
+  }
+
+  /**
+   * Hinweis an die BISHERIGE Kontaktadresse einer Organisation: eine neue wurde beantragt (`requested`, noch nicht
+   * wirksam) oder von der Verwaltung gesetzt (`changed`, gilt bereits). Im neutralen Design der Verwaltung, nie mit
+   * App-Marke; ohne Link und ohne Geheimnis.
+   */
+  async sendContactAddressNote(
+    previous: string,
+    newAddress: string,
+    companyName: string,
+    kind: 'requested' | 'changed',
+  ): Promise<void> {
+    const text =
+      `Hallo,\n\n` +
+      (kind === 'requested'
+        ? `für ${companyName} wurde eine neue Kontaktadresse angegeben:\n\n    ${newAddress}\n\n` +
+          `Sie gilt erst, wenn sie bestätigt wird. Bis dahin gehen Links und Rechnungen weiter an diese Adresse.\n\n`
+        : `die Kontaktadresse von ${companyName} wurde geändert. Künftig gehen Links und Rechnungen an:\n\n` +
+          `    ${newAddress}\n\n`) +
+      `Passt das nicht, antwortet bitte auf diese Mail.\n`;
+    await this.send(
+      previous,
+      `${displayName(mailBrand().name)} – Kontaktadresse von ${companyName.replace(/\s+/g, ' ')}`,
+      text,
+      'Adresshinweis',
+    );
+    if (!this.config.get<string>('SMTP_HOST')) {
+      this.logger.log(`[DEV-MAIL] Adresshinweis an ${previous} (neu: ${newAddress})`);
+    }
+  }
+
+  /**
    * Benachrichtigt die BETREIBERIN über eine neu eingegangene Anfrage.
    *
    * Das ist die Redundanz, wegen der es diese Mail überhaupt gibt: Die Anfrage

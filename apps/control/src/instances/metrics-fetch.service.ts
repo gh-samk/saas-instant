@@ -489,7 +489,7 @@ function asDay(value: string | null): Date | null {
 export const METRICS_RESPONSE_MAX_BYTES = 64 * 1024;
 
 /** Liest den Antworttext und bricht ab, sobald das Limit überschritten ist; `null` = zu groß. */
-async function readLimited(response: Response, limit: number): Promise<string | null> {
+export async function readLimited(response: Response, limit: number): Promise<string | null> {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > limit) return null;
   if (response.body === null) return '';

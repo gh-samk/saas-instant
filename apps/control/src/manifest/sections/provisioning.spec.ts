@@ -213,4 +213,15 @@ describe('Manifest-Abschnitt provisioning.backup', () => {
     expect(composeProjectFor('p-{applicationId}', { subdomain: 'x', applicationId: 'abc' })).toBe('p-abc');
     expect(composeProjectFor('p-{applicationId}', { subdomain: 'x', applicationId: null })).toBeNull();
   });
+
+  it('Vertrag 1 ist die Vorgabe; Vertrag 2 bringt den Organisationspfad mit; andere Werte und Pfade ohne "/" werden abgelehnt', () => {
+    expect(run({}).value).toMatchObject({ contract: 1, organisationPath: '/api/organisation' });
+    expect(run({ contract: 2, organisationPath: '/api/org' })).toMatchObject({ error: [], value: { contract: 2, organisationPath: '/api/org' } });
+    expect(run({ contract: 3 }).error.length).toBeGreaterThan(0);
+    expect(run({ contract: 2, organisationPath: 'api/org' }).error.length).toBeGreaterThan(0);
+  });
+
+  it('reserviert die Namen der Organisationsvariablen für die Verwaltung', () => {
+    expect(run({ instanceEnv: { ORGANISATION_SIGNING_KEY: 'x' } }).error.length).toBeGreaterThan(0);
+  });
 });

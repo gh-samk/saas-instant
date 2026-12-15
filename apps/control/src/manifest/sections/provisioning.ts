@@ -211,6 +211,14 @@ export interface ProvisioningManifest {
    * (nie in der URL), damit die Einrichtung sie vorbelegen kann. Vorgabe `false`.
    */
   passRegistrationData: boolean;
+  /**
+   * Version des Instanz-Vertrags. `1` (Vorgabe) = der bisherige Vertrag, die Organisationsdaten werden nicht abgeglichen.
+   * `2` = die App bietet `GET`/`PUT` auf `organisationPath` und meldet Änderungen signiert an die Verwaltung; erst dann
+   * (und erst nach bestandener „Vertrag prüfen"-Probe) gleicht die Verwaltung ihre Organisationsdaten ab.
+   */
+  contract: 1 | 2;
+  /** Pfad des Organisations-Endpunkts (Vertrag 2): `GET` liest, `PUT` schreibt, beides mit `ORGANISATION_TOKEN`. */
+  organisationPath: string;
 }
 
 export const PROVISIONING_PRESET: ProvisioningManifest = {
@@ -228,6 +236,8 @@ export const PROVISIONING_PRESET: ProvisioningManifest = {
   backup: null,
   updates: UPDATES_PRESET,
   passRegistrationData: false,
+  contract: 1,
+  organisationPath: '/api/organisation',
 };
 
 /** Platzhalter, die eine Umgebungsvorlage kennt. */
@@ -235,7 +245,15 @@ export const ENV_PLACEHOLDERS = ['subdomain', 'domain', 'setupToken', 'metricsTo
 export type EnvPlaceholder = (typeof ENV_PLACEHOLDERS)[number];
 
 /** Diese beiden Variablen setzt die Verwaltung selbst (Instanz-Vertrag). */
-export const RESERVED_ENV_NAMES = ['SETUP_TOKEN', 'METRICS_TOKEN', 'SETUP_EMAIL', 'SETUP_NAME'] as const;
+export const RESERVED_ENV_NAMES = [
+  'SETUP_TOKEN',
+  'METRICS_TOKEN',
+  'SETUP_EMAIL',
+  'SETUP_NAME',
+  'ORGANISATION_TOKEN',
+  'ORGANISATION_SIGNING_KEY',
+  'ORGANISATION_NOTIFY_URL',
+] as const;
 
 /** Setzt die Platzhalter {subdomain}, {domain}, {setupToken}, {metricsToken} ein. */
 export function fillEnvTemplate(
@@ -296,7 +314,7 @@ export function checkProvisioning(raw: unknown, error: ErrorList): ProvisioningM
   if (metricsPath !== null && !metricsPath.startsWith('/')) {
     error.push('provisioning.metricsPath: muss mit "/" beginnen');
   }
-  const path = (key: 'setupPath' | 'healthPath', preset: string): string => {
+  const path = (key: 'setupPath' | 'healthPath' | 'organisationPath', preset: string): string => {
     const value = textField(o, key, 'provisioning', preset, error, { notEmpty: true });
     if (!value.startsWith('/')) {
       error.push(`provisioning.${key}: muss mit "/" beginnen`);
@@ -334,7 +352,19 @@ export function checkProvisioning(raw: unknown, error: ErrorList): ProvisioningM
     backup: checkBackup(o['backup'], error),
     updates: checkUpdates(o['updates'], error),
     passRegistrationData: passRegistrationData(o, error),
+    contract: contractVersion(o, error),
+    organisationPath: path('organisationPath', PROVISIONING_PRESET.organisationPath),
   };
+}
+
+function contractVersion(o: Record<string, unknown>, error: ErrorList): 1 | 2 {
+  const value = o['contract'];
+  if (value === undefined || value === null) return PROVISIONING_PRESET.contract;
+  if (value !== 1 && value !== 2) {
+    error.push('provisioning.contract: muss 1 oder 2 sein');
+    return PROVISIONING_PRESET.contract;
+  }
+  return value;
 }
 
 function passRegistrationData(o: Record<string, unknown>, error: ErrorList): boolean {

@@ -86,7 +86,8 @@ export class RegistrationService implements OnModuleInit {
     const now = new Date();
     // Bestätigung und Zugang in EINER Transaktion: scheitert der Zugang, bleibt der Link gültig.
     const confirmed = await this.prisma.$transaction(async (tx) => {
-      const c = await this.subscriptions.confirmRegistration(token, tx, source, now);
+      const c =
+        (await this.subscriptions.confirmRegistration(token, tx, source, now)) ?? (await this.subscriptions.confirmAttach(token, tx, source, now));
       if (c === null) return null;
       // Die Adresse ist bestätigt: ihre Mails zählen nicht mehr zum Domänenkontingent, und die Domäne gilt als
       // „hat schon bestätigt" (siehe `PublicService.withQuota`).

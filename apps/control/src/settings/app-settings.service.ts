@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { KEY_HEADER } from '../public/key';
 import { AppNotFoundError } from '../subscriptions/subscription.errors';
 import type { AppSettingsUpdateDto } from './dto/app-settings.dto';
+import type { ContractCheckItem } from '../organisation/contract-check.service';
 
 export interface AppSettingsResponse {
   /** Kennung der App (z. B. als `appId`-Filter im Mail-Protokoll). */
@@ -33,6 +34,16 @@ export interface AppSettingsResponse {
   /** Nicht archivierte Preisstufen dieser App. */
   priceTierCount: number;
   subscriptionsByPhase: Partial<Record<SubscriptionPhase, number>>;
+  /**
+   * Instanz-Vertrag: `version` aus dem Manifest (`provisioning.contract`). Bei 2 gleicht die Verwaltung die Organisationsdaten
+   * erst nach bestandener Prüfung ab; `passed` ist `null`, solange nie geprüft wurde.
+   */
+  contract: {
+    version: 1 | 2;
+    passed: boolean | null;
+    checkedAt: string | null;
+    checks: ContractCheckItem[];
+  };
   /** Zugangsweg „Webseite": der öffentliche Anfrageweg dieser App. Nie der Schlüssel selbst. */
   inquiry: {
     method: 'POST';
@@ -59,6 +70,9 @@ const SELECT = {
   latestVersionCheckedAt: true,
   inquiryKeyHash: true,
   inquiryKeyRotatedAt: true,
+  contractCheckPassed: true,
+  contractCheckedAt: true,
+  contractCheckResult: true,
   _count: { select: { priceTiers: { where: { archivedAt: null } } } },
 } as const;
 
@@ -101,6 +115,9 @@ export class AppSettingsService {
     latestVersionCheckedAt: Date | null;
     inquiryKeyHash: string | null;
     inquiryKeyRotatedAt: Date | null;
+    contractCheckPassed: boolean | null;
+    contractCheckedAt: Date | null;
+    contractCheckResult: unknown;
     _count: { priceTiers: number };
   },
     byPhase: Partial<Record<SubscriptionPhase, number>> = {},
@@ -121,6 +138,12 @@ export class AppSettingsService {
       priceTierCount: row._count.priceTiers,
       subscriptionCount: Object.values(byPhase).reduce((sum, n) => sum + (n ?? 0), 0),
       subscriptionsByPhase: byPhase,
+      contract: {
+        version: this.manifest?.app(row.slug)?.provisioning.contract ?? 1,
+        passed: row.contractCheckPassed,
+        checkedAt: row.contractCheckedAt?.toISOString() ?? null,
+        checks: Array.isArray(row.contractCheckResult) ? (row.contractCheckResult as ContractCheckItem[]) : [],
+      },
       inquiry: {
         method: 'POST',
         path,

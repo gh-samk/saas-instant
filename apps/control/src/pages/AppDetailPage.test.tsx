@@ -45,6 +45,7 @@ const TERMIND: AppSettings = {
   latestVersion: 'v1.3.0',
   latestVersionCheckedAt: '2026-12-05T04:00:00.000Z',
   outdatedInstances: 2,
+  contract: { version: 1, passed: null, checkedAt: null, checks: [] },
   inquiry: {
     method: 'POST',
     path: '/api/public/apps/termind/inquiry',
@@ -114,6 +115,22 @@ describe('Einstellungen → Apps (Liste)', () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it('zeigt „Vertrag nicht geprüft“ nur bei Vertrag 2 ohne bestandene Prüfung', async () => {
+    const contract2 = (passed: boolean | null) => ({ ...TERMIND.contract, version: 2 as const, passed });
+    fetchAppSettings.mockResolvedValue([
+      { ...TERMIND, contract: contract2(null) },
+      { ...KURSBUCH, contract: contract2(true) },
+      { ...KURSBUCH, id: 'a-alt', slug: 'alt', name: 'Alt' },
+    ]);
+    render(
+      <MemoryRouter>
+        <AppsList />
+      </MemoryRouter>,
+    );
+    await screen.findByText('Termind');
+    expect(screen.getAllByText('Vertrag nicht geprüft')).toHaveLength(1);
+  });
+
   it('meldet einen Ladefehler und lädt auf Knopfdruck neu', async () => {
     fetchAppSettings.mockRejectedValueOnce(new Error('x'));
     render(
@@ -128,6 +145,14 @@ describe('Einstellungen → Apps (Liste)', () => {
 });
 
 describe('App-Detailseite', () => {
+  it('nennt auf der Detailseite, dass der Vertrag nicht geprüft ist', async () => {
+    fetchAppSettings.mockReset().mockResolvedValue([{ ...TERMIND, contract: { ...TERMIND.contract, version: 2, passed: false, checkedAt: '2026-12-10T08:00:00.000Z' } }]);
+    fetchPrices.mockReset().mockResolvedValue(PRICES);
+    fetchAppMails.mockReset().mockResolvedValue([]);
+    renderDetail();
+    expect(await screen.findByRole('status')).toHaveTextContent('Vertrag nicht geprüft');
+  });
+
   beforeEach(() => {
     fetchAppSettings.mockReset().mockResolvedValue([TERMIND, KURSBUCH]);
     saveAppSettings.mockReset();

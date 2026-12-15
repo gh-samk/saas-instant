@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import type {
   Prisma,
   InvoiceStatus,
@@ -13,6 +13,9 @@ import { dayReadable } from '../common/calendar';
 import { writeSystemNote } from '../notes/system-note';
 import { readLenient } from '../prisma/field-encryption';
 import { PrismaService } from '../prisma/prisma.service';
+import { ContactEmailTakenError, isContactEmailConflict } from '../organisation/organisation.errors';
+import { ContactEmailService } from '../organisation/contact-email.service';
+import { OrganisationSyncService, SYNC_NOTE_PREFIX } from '../organisation/organisation-sync.service';
 import { decimalAsCent } from '../invoices/invoice.amount';
 import { sum, paymentStateFrom } from '../invoices/invoice.response';
 import { derivedStatus, lastChange } from '../subscriptions/subscription.status';
@@ -165,12 +168,33 @@ export function checkPaymentPairing(
   }
 }
 
+/** Der Eindeutigkeitsindex der Kontaktadresse schlug zu (Wettlauf nach `assertContactEmailFree`): wie „vergeben“. */
+const contactEmailTaken = (error: unknown): never => {
+  throw isContactEmailConflict(error) ? new ContactEmailTakenError() : error;
+};
+
 @Injectable()
 export class CompanyService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    /** Verteilt jede Änderung der Verwaltung an die Instanzen; ohne ihn (Prüfläufe) bleibt es bei der Organisation. */
+    @Optional() private readonly organisation?: OrganisationSyncService,
+    @Optional() private readonly contactEmail?: ContactEmailService,
   ) {}
+
+  /** Eine Kontaktadresse gehört zu genau einer Organisation (Blind-Index); die Verwaltung darf keine doppelte setzen. */
+  private async assertContactEmailFree(email: string | null | undefined, exceptCompanyId?: string): Promise<void> {
+    const address = (email ?? '').trim();
+    if (address !== '' && this.contactEmail !== undefined && (await this.contactEmail.isTaken(address, exceptCompanyId))) {
+      throw new ContactEmailTakenError();
+    }
+  }
+
+  /** Nach einer Änderung durch die Verwaltung: Metadaten setzen und alle Instanzen der Organisation versorgen. */
+  private async distribute(id: string, actor: Actor): Promise<void> {
+    await this.organisation?.companyChanged(id, { actor: { name: actor.name, role: 'admin' } });
+  }
 
   private searchCache: {
     fingerprint: string;
@@ -359,6 +383,7 @@ export class CompanyService {
     actor: Actor,
     source: InquirySource,
   ): Promise<CompanyResponse> {
+    await this.assertContactEmailFree(dto.contactEmail);
     const row = await this.prisma.$transaction(async (tx) => {
       const created = await tx.company.create({
         data: createAfterPrisma(dto),
@@ -378,7 +403,7 @@ export class CompanyService {
         tx,
       );
       return created;
-    });
+    }).catch(contactEmailTaken);
     return asResponse(row as CompanyRow);
   }
 
@@ -437,6 +462,7 @@ export class CompanyService {
       );
       return after;
     });
+    await this.distribute(id, actor);
     return asResponse(row as CompanyRow);
   }
 
@@ -538,6 +564,7 @@ export class CompanyService {
       );
       return after;
     });
+    await this.distribute(id, actor);
     return asPaymentDetails(row);
   }
 
@@ -621,13 +648,15 @@ export class CompanyService {
       });
       let rewrittenNotes = 0;
       for (const note of withNames) {
-        if (!note.text.startsWith('Ansprechpartnerin ')) continue;
+        const sync = note.text.startsWith(SYNC_NOTE_PREFIX);
+        if (!sync && !note.text.startsWith('Ansprechpartnerin ')) continue;
         await tx.note.update({
           where: { id: note.id },
           data: {
-            text:
-              'Ansprechpartnerin gewechselt — Namen bei der ' +
-              `Kontaktdatenlöschung entfernt, ${dayReadable(day)}`,
+            text: sync
+              ? `${SYNC_NOTE_PREFIX}der Organisationsdaten — überschriebene Werte bei der Kontaktdatenlöschung entfernt, ${dayReadable(day)}`
+              : 'Ansprechpartnerin gewechselt — Namen bei der ' +
+                `Kontaktdatenlöschung entfernt, ${dayReadable(day)}`,
           },
         });
         rewrittenNotes += 1;
@@ -990,6 +1019,7 @@ export class CompanyService {
     source: InquirySource,
   ): Promise<CompanyResponse> {
     const day = today();
+    await this.assertContactEmailFree(dto.email, id);
     const row = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Company" WHERE "id" = ${id} FOR UPDATE`;
       const before = await tx.company.findUnique({
@@ -1038,9 +1068,15 @@ export class CompanyService {
         },
         tx,
       );
-      return after;
-    });
-    return asResponse(row as CompanyRow);
+      return { after, previousEmail: before.contactEmail };
+    }).catch(contactEmailTaken);
+    const { after, previousEmail } = row;
+    // Eine Änderung der Verwaltung gilt als bestätigt; die bisherige Adresse bekommt trotzdem einen Hinweis.
+    if (after.contactEmail !== null && (previousEmail ?? '').trim().toLowerCase() !== after.contactEmail.trim().toLowerCase()) {
+      await this.contactEmail?.adminChanged(id, previousEmail, after.contactEmail, after.name, actor);
+    }
+    await this.distribute(id, actor);
+    return asResponse(after as CompanyRow);
   }
 }
 

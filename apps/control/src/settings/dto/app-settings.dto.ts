@@ -1,4 +1,4 @@
-import { IsBoolean, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 /** Einstellungen einer App: Demo an/aus, Dauer neuer Testphasen, automatische Updates. Fehlende Felder bleiben, wie sie sind. */
 export class AppSettingsUpdateDto {
@@ -19,4 +19,13 @@ export class AppMailTemplateDto {
   @IsString({ message: 'Bitte einen Betreff angeben.' }) subject!: string;
 
   @IsString({ message: 'Bitte einen Text angeben.' }) text!: string;
+}
+
+/** „Vertrag prüfen": Adresse, Zugangs-Token und Signaturschlüssel einer Probe-Instanz. Nichts davon wird gespeichert. */
+export class ContractCheckDto {
+  @IsString({ message: 'Bitte die Adresse der Probe-Instanz angeben.' }) @MaxLength(300) url!: string;
+
+  @IsString({ message: 'Bitte das Token der Probe-Instanz angeben.' }) @MinLength(8) @MaxLength(200) token!: string;
+
+  @IsString({ message: 'Bitte den Signaturschlüssel der Probe-Instanz angeben.' }) @MinLength(8) @MaxLength(200) signingKey!: string;
 }

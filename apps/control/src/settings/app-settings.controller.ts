@@ -14,7 +14,8 @@ import { AppSettingsService } from './app-settings.service';
 import type { AppSettingsResponse } from './app-settings.service';
 import { AppMailTemplateService } from './app-mail-template.service';
 import type { AppMailTemplateResponse } from './app-mail-template.service';
-import { AppMailTemplateDto, AppSettingsUpdateDto } from './dto/app-settings.dto';
+import { AppMailTemplateDto, AppSettingsUpdateDto, ContractCheckDto } from './dto/app-settings.dto';
+import { ContractCheckService, type ContractCheckResult } from '../organisation/contract-check.service';
 
 /**
  * Einstellungen → Apps. Schutz wie bei den Preisen: Lesen nur mit Sitzung,
@@ -28,6 +29,7 @@ export class AppSettingsController {
     private readonly settings: AppSettingsService,
     private readonly mails: AppMailTemplateService,
     private readonly releases: ReleaseCheckService,
+    private readonly contract: ContractCheckService,
   ) {}
 
   @Get()
@@ -60,6 +62,23 @@ export class AppSettingsController {
   @WithoutSecondFactor('Liest nur Release-Tags eines öffentlichen Repositorys und merkt sich die höchste; ändert keine Instanz.')
   checkVersions(@Param('slug') slug: string): Promise<ReleaseCheckResult> {
     return this.releases.check(slug);
+  }
+
+  /**
+   * „Vertrag prüfen": probiert den Instanz-Vertrag 2 gegen eine Probe-Instanz aus (lesen, Schema, schreiben, Signatur).
+   * Mit zweitem Faktor: Das Token der Probe-Instanz geht an eine vom Admin genannte Adresse, und die Probe schreibt dort.
+   */
+  @RequireAdmin()
+  @Post(':slug/contract/check')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  checkContract(
+    @LoggedInUser() user: SessionUser,
+    @Param('slug') slug: string,
+    @Body() dto: ContractCheckDto,
+    @Req() req: Request,
+  ): Promise<ContractCheckResult> {
+    return this.contract.check(slug, dto, { userId: user.id, name: user.username }, sourceFrom(req));
   }
 
   // Ohne zweiten Faktor, wie `GET /settings/apps`: rein lesend und nur für Admin; die Vorlagen enthalten Platzhalter,

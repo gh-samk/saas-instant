@@ -14,6 +14,8 @@ export interface InstanceEnvironmentInput {
   templates: Readonly<Record<string, string>>;
   /** Angaben der Registrierung; nur gesetzt, wenn das App-Manifest sie anfordert (`passRegistrationData`). */
   registration?: { email: string; name: string | null };
+  /** Nur Apps mit Instanz-Vertrag 2: Zugang der Verwaltung zur Instanz und Meldeweg der Instanz zurück. */
+  organisation?: { token: string; signingKey: string; noticeUrl: string };
 }
 
 /**
@@ -77,6 +79,15 @@ export function buildInstanceEnvironment(input: InstanceEnvironmentInput): Recor
       : {}),
     ...(input.registration?.name && input.registration.name.trim() !== ''
       ? { SETUP_NAME: input.registration.name.trim() }
+      : {}),
+    // Instanz-Vertrag 2: Token für `GET`/`PUT` der Organisationsdaten (Verwaltung → Instanz), Schlüssel und Adresse der
+    // signierten Änderungsmeldung (Instanz → Verwaltung). Je Instanz frisch, nie im Manifest.
+    ...(input.organisation
+      ? {
+          ORGANISATION_TOKEN: input.organisation.token,
+          ORGANISATION_SIGNING_KEY: input.organisation.signingKey,
+          ORGANISATION_NOTIFY_URL: input.organisation.noticeUrl,
+        }
       : {}),
   };
 }

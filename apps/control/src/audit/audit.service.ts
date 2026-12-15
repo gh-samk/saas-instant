@@ -97,6 +97,20 @@ export const AUDIT_ACTION = {
    */
   companyStatusAutomatic: 'company.status.automatic',
   companyContactPersonChanged: 'company.contact_person.changed',
+  /** Organisationsdaten aus einer Instanz übernommen (Drehscheibe, Instanz-Vertrag 2); nennt nur die Felder, nie Werte. */
+  organisationAdopted: 'organisation.adopted',
+  /** Dasselbe Feld wurde an zwei Stellen geändert; die spätere Änderung gilt, die überschriebene steht im Verlauf. */
+  organisationConflict: 'organisation.conflict',
+  organisationTimeCapped: 'organisation.time_capped',
+  /** Neue Kontaktadresse beantragt (gilt erst nach Bestätigung durch die neue Adresse). */
+  contactEmailRequested: 'organisation.contact_email.requested',
+  contactEmailConfirmed: 'organisation.contact_email.confirmed',
+  /** Die Verwaltung hat die Kontaktadresse geändert (gilt als bestätigt, die alte Adresse bekommt einen Hinweis). */
+  contactEmailAdminChanged: 'organisation.contact_email.admin_changed',
+  /** Ein Abo wurde nach der Bestätigung der bekannten Adresse an die bestehende Organisation gehängt. */
+  registrationAttached: 'registration.attached',
+  /** „Vertrag prüfen" gegen eine Probe-Instanz (Ergebnis, nie Zugangsdaten). */
+  appContractChecked: 'app.contract_checked',
   /** Abo (Organisation x App) angelegt; Phasenwechsel stehen unter `companyStatus*`. */
   subscriptionCreated: 'subscription.created',
   /** Preisstufe, Zahlungsrhythmus, Beginn oder Ende der Testphase eines Abos geändert. */

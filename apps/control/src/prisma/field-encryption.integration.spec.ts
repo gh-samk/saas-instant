@@ -69,13 +69,13 @@ describe('Feldverschlüsselung: Schreiben und Lesen', () => {
       data: {
         name: `${PREFIX} Verein`,
         city: 'Musterstadt',
-        contactEmail: 'Anna@Example.com',
+        contactEmail: `Anna.${PREFIX}@Example.com`,
         iban: 'DE02120300000000202051',
         source: 'form',
       },
     });
     expect(created.name).toBe(`${PREFIX} Verein`);
-    expect(created.contactEmail).toBe('Anna@Example.com');
+    expect(created.contactEmail).toBe(`Anna.${PREFIX}@Example.com`);
 
     const stored = await (raw as any).company.findUniqueOrThrow({ where: { id: created.id } });
     expect(isEnc(stored.name)).toBe(true);
@@ -84,7 +84,7 @@ describe('Feldverschlüsselung: Schreiben und Lesen', () => {
     expect(isEnc(stored.iban)).toBe(true);
     expect(stored.country).toBe('Deutschland'); // nicht verschlüsselt
     expect(stored.source).toBe('form');
-    expect(stored.contactEmailIdx).toBe(blindIndex('anna@example.com', 'Company.contactEmail'));
+    expect(stored.contactEmailIdx).toBe(blindIndex(`anna.${PREFIX}@example.com`, 'Company.contactEmail'));
 
     const read = await prisma.company.findUniqueOrThrow({ where: { id: created.id } });
     expect(read).toMatchObject({ name: `${PREFIX} Verein`, city: 'Musterstadt', iban: 'DE02120300000000202051' });
@@ -97,11 +97,11 @@ describe('Feldverschlüsselung: Schreiben und Lesen', () => {
   });
 
   it('update über id und über einen anderen Eindeutigkeitsschlüssel; Blind-Index folgt', async () => {
-    const c = await prisma.company.create({ data: { name: `${PREFIX} Upd`, contactEmail: 'a@example.com' } });
-    await prisma.company.update({ where: { id: c.id }, data: { city: 'Neustadt', contactEmail: 'b@example.com' } });
+    const c = await prisma.company.create({ data: { name: `${PREFIX} Upd`, contactEmail: `a.${PREFIX}@example.com` } });
+    await prisma.company.update({ where: { id: c.id }, data: { city: 'Neustadt', contactEmail: `b.${PREFIX}@example.com` } });
     const stored = await (raw as any).company.findUniqueOrThrow({ where: { id: c.id } });
     expect(isEnc(stored.city)).toBe(true);
-    expect(stored.contactEmailIdx).toBe(blindIndex('b@example.com', 'Company.contactEmail'));
+    expect(stored.contactEmailIdx).toBe(blindIndex(`b.${PREFIX}@example.com`, 'Company.contactEmail'));
     expect((await prisma.company.findUniqueOrThrow({ where: { id: c.id } })).city).toBe('Neustadt');
 
     const address = `${MAIL_PREFIX}upd@example.com`;
@@ -303,7 +303,7 @@ describe('encrypt-existing', () => {
 
     const companyId = randomUUID();
     await (raw as any).company.create({
-      data: { id: companyId, name: `${PREFIX} Bestand`, contactEmail: 'Alt@Example.com', iban: 'DE001' },
+      data: { id: companyId, name: `${PREFIX} Bestand`, contactEmail: `Alt.${PREFIX}@Example.com`, iban: 'DE001' },
     });
     const before = await (raw as any).company.findUniqueOrThrow({ where: { id: companyId } });
     const noteId = randomUUID();
@@ -333,7 +333,7 @@ describe('encrypt-existing', () => {
     const company = await (raw as any).company.findUniqueOrThrow({ where: { id: companyId } });
     expect(isEnc(company.name)).toBe(true);
     expect(isEnc(company.iban)).toBe(true);
-    expect(company.contactEmailIdx).toBe(blindIndex('alt@example.com', 'Company.contactEmail'));
+    expect(company.contactEmailIdx).toBe(blindIndex(`alt.${PREFIX}@example.com`, 'Company.contactEmail'));
     expect(company.updatedAt.getTime()).toBe(before.updatedAt.getTime());
     expect(isEnc((await (raw as any).note.findUniqueOrThrow({ where: { id: noteId } })).text)).toBe(true);
     const consent = await (raw as any).consent.findUniqueOrThrow({ where: { id: consentId } });
@@ -350,7 +350,7 @@ describe('encrypt-existing', () => {
 
     // Alles bleibt über den Client lesbar.
     const read = await prisma.company.findUniqueOrThrow({ where: { id: companyId } });
-    expect(read).toMatchObject({ name: `${PREFIX} Bestand`, contactEmail: 'Alt@Example.com', iban: 'DE001' });
+    expect(read).toMatchObject({ name: `${PREFIX} Bestand`, contactEmail: `Alt.${PREFIX}@Example.com`, iban: 'DE001' });
 
     // Idempotent: nichts mehr zu tun an unseren Zeilen.
     const second = await service.run();
@@ -382,7 +382,7 @@ describe('Klartext nach dem Einmal-Lauf (N2)', () => {
   });
 
   it('Company: ein per SQL gespeicherter leerer Text (auch nur Leerzeichen) ist leer, kein Entschlüsselungsfehler', async () => {
-    const company = await prisma.company.create({ data: { name: `${PREFIX} Leer`, contactEmail: 'leer@example.com' } });
+    const company = await prisma.company.create({ data: { name: `${PREFIX} Leer`, contactEmail: `leer.${PREFIX}@example.com` } });
     for (const blank of ['', '   ']) {
       await (prisma as any).$executeRawUnsafe('UPDATE "Company" SET "contactEmail" = $1 WHERE "id" = $2', blank, company.id);
       const read = await prisma.company.findUniqueOrThrow({ where: { id: company.id } });

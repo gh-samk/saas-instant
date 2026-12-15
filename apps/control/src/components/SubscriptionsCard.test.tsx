@@ -77,6 +77,7 @@ const app = (slug: string, name: string, over: Partial<AppSettings> = {}): AppSe
   demoEnabled: true,
   trialDays: 30,
   iconUrl: null,
+  contract: { version: 1, passed: null, checkedAt: null, checks: [] },
   autoUpdate: false,
   latestVersion: null,
   latestVersionCheckedAt: null,

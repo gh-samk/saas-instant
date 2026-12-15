@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://saas-instant.example/contract/organisation.v1.json",
+  "title": "Organisation (Instanz-Vertrag, Version 1)",
+  "description": "Der gemeinsame Datensatz einer Organisation. GET /api/organisation (App → SaaS-Instant) darf payment.iban tragen; PUT /api/organisation (SaaS-Instant → App) trägt nie eine volle IBAN, nur payment.ibanMasked. Leere Werte sind null, nie ''. Pflicht ist nur contact.email.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "contact"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "organisation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name der Organisation"
+        },
+        "legalForm": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rechtsform, z. B. e. V."
+        },
+        "website": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Webseite (http/https)"
+        },
+        "vatId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "USt-IdNr."
+        }
+      }
+    },
+    "address": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "street": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Straße"
+        },
+        "houseNumber": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Hausnummer"
+        },
+        "postalCode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PLZ"
+        },
+        "city": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Ort"
+        },
+        "country": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Land"
+        }
+      }
+    },
+    "billing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name auf der Rechnung"
+        },
+        "street": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Straße"
+        },
+        "houseNumber": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Hausnummer"
+        },
+        "postalCode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PLZ"
+        },
+        "city": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Ort"
+        },
+        "country": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Land"
+        },
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rechnungs-E-Mail",
+          "format": "email"
+        }
+      }
+    },
+    "contact": {
+      "type": "object",
+      "required": [
+        "email"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name der Ansprechperson"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "PFLICHT. Kontaktadresse; gehört zu genau einer Organisation. Eine Änderung gilt erst nach Bestätigung durch die neue Adresse."
+        },
+        "phone": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Telefon"
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Funktion"
+        }
+      }
+    },
+    "deputy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name der Stellvertretung"
+        },
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "E-Mail der Stellvertretung",
+          "format": "email"
+        },
+        "phone": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Telefon"
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Funktion"
+        }
+      }
+    },
+    "payment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "enum": [
+            "direct_debit",
+            "bank_transfer",
+            null
+          ],
+          "description": "Zahlungsart"
+        },
+        "accountHolder": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Kontoinhaberin, falls nicht die Organisation"
+        },
+        "iban": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z]{2}[0-9]{2}[A-Za-z0-9 ]{11,40}$",
+          "description": "NUR App → SaaS-Instant (Antwort auf GET). In einem PUT darf sie nie stehen."
+        },
+        "ibanMasked": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Maskiert, z. B. ••••1234. Immer erlaubt; die Instanz zeigt nur diese Form an."
+        },
+        "bic": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "BIC"
+        },
+        "mandate": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Nachweis des SEPA-Mandats. Eine neue IBAN heißt ein neues Mandat; die Felder gelten nur zusammen.",
+          "properties": {
+            "reference": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Mandatsreferenz"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Wortlaut, wie ihn die Kontoinhaberin gelesen hat",
+              "maxLength": 4000
+            },
+            "grantedAt": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Zeitpunkt der Erteilung (ISO 8601)",
+              "format": "date-time"
+            },
+            "ip": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "IP-Adresse bei der Erteilung"
+            },
+            "signedOn": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Tag der Erteilung (JJJJ-MM-TT)",
+              "format": "date"
+            }
+          }
+        }
+      }
+    },
+    "creditor": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "description": "NUR SaaS-Instant → App: Gläubigerdaten des Betreibers. Fehlt oder null ohne Betreiber; dann gibt es keinen Zahlungsbereich.",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Gläubigername"
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Gläubiger-Identifikationsnummer"
+        },
+        "mandateText": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Mandatswortlaut mit den Platzhaltern {mandateReference}, {accountHolder}, {organisation}"
+        }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "changedBy": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Name"
+            },
+            "role": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Rolle in der Instanz"
+            }
+          }
+        },
+        "changedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Zeitpunkt der letzten Änderung (ISO 8601, UTC)",
+          "format": "date-time"
+        },
+        "otherApps": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string"
+          },
+          "description": "NUR SaaS-Instant → App: Slugs der weiteren Apps der Organisation. Leer = keine."
+        }
+      }
+    }
+  }
+}

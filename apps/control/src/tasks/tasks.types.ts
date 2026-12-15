@@ -65,6 +65,10 @@ export const TASKS_KINDS = [
   'pause_failed',
   // Instanz-Updater: ein Update ist gescheitert (Grund und Sicherung vor dem Update stehen im Text).
   'update_failed',
+  // Instanz-Vertrag 2: eine Instanz ist länger als 24 Stunden nicht mit den Organisationsdaten abgeglichen.
+  'organisation_stale',
+  // Eine App erklärt Instanz-Vertrag 2, aber „Vertrag prüfen" ist nicht bestanden: der Abgleich ruht.
+  'contract_unchecked',
   // Zahlende Buchung wartet auf Freigabe; Bestätigungslink einer Registrierung ist abgelaufen.
   'registration_review',
   'confirmation_pending',
@@ -91,6 +95,8 @@ export type Urgency = 'high' | 'medium' | 'low';
  */
 export type ActionKind =
   | 'company_open'
+  // Führt zur App-Verwaltung (Einstellungen → Apps → App).
+  | 'app_open'
   | 'status_change'
   | 'deletion_check'
   | 'price_agree'
@@ -183,6 +189,8 @@ export interface TasksContext {
    * (Prüfläufe ohne Manifest), gilt jede Kennzahl als deklariert.
    */
   declaresMetric?: (appSlug: string, key: string) => boolean;
+  /** Apps, deren Manifest Instanz-Vertrag 2 erklärt. Ohne Manifest (Prüfläufe) leer. */
+  contractApps?: readonly string[];
   /**
    * Die geltenden Preistafeln JE APP (Schluessel: App-Id) — Stufen, Schwellen
    * und der Zeitraum, ueber den der Durchschnitt gebildet wird.

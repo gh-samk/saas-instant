@@ -109,6 +109,10 @@ export class CoolifyProvisioner implements Provisioner {
     return { commit };
   }
 
+  async setEnvironment(ref: string, variables: Record<string, string>): Promise<void> {
+    for (const [key, value] of Object.entries(variables)) await this.client.setEnvironmentVariable(ref, key, value);
+  }
+
   async setDomain(ref: string, host: string): Promise<void> {
     if (!(await setDomainWithPatience(this.client, this.wait, ref, host))) {
       throw new ProvisioningFailedError(

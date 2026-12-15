@@ -1,4 +1,7 @@
 import { ConfigService } from '@nestjs/config';
+import { CryptoService } from '../crypto/crypto.service';
+import { PROVISIONING_PRESET } from '../manifest/sections/provisioning';
+import { OrganisationSyncService } from '../organisation/organisation-sync.service';
 import { randomUUID } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
 import { InstanceContractService } from '../instances/instance-contract.service';
@@ -527,5 +530,96 @@ describe('Versionen ermitteln', () => {
     const manifest = manifestOf({ ...withSource, repository: '', composeSource: 'https://github.com/org/compose.git' });
     await checker(manifest, lsRemote).check(TEST_APP);
     expect(lsRemote).toHaveBeenCalledWith('https://github.com/org/compose.git');
+  });
+});
+
+describe('Nachrüsten des Instanz-Vertrags 2 beim Update', () => {
+  const crypto = new CryptoService({ get: () => 'test-schluessel-mindestens-32-zeichen-lang-x' } as never);
+  const config = new ConfigService({ CONTROL_INSTANCE_BASE_DOMAIN: 'example.com', CONTROL_APP_URL: 'https://verwaltung.example.com', CONTROL_ORGANISATION_IMMEDIATE: 'nein' });
+  const contractOf = (version: 1 | 2) =>
+    new InstanceContractService(config, { app: () => ({ provisioning: { ...PROVISIONING_PRESET, contract: version } }) } as never);
+  const sync = (contract: InstanceContractService) =>
+    new OrganisationSyncService(prisma, audit, crypto, config, contract, {} as never, async () => ({ ok: false, error: 'unreachable' }));
+
+  async function setUp(version: 1 | 2, environment: Record<string, string>) {
+    const contract = contractOf(version);
+    const mock = new ProviderMock();
+    const service = new InstanceUpdateService(
+      prisma, audit, registryOf(mockProvisioner(mock)), new FakeBackups() as unknown as InstanceBackupService, contract, noWait, async () => true, crypto, sync(contract),
+    );
+    const { instance, company } = await addInstance(mock);
+    await prisma.instance.update({ where: { id: instance.id }, data: { environmentEncrypted: crypto.encrypt(JSON.stringify(environment)) } });
+    await prisma.app.update({ where: { slug: TEST_APP }, data: { contractCheckPassed: true } });
+    const subscriptionId = (await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).subscriptionId;
+    return { mock, service, instance, company, subscriptionId };
+  }
+  const waitFor = async (condition: () => Promise<boolean>) => {
+    for (let i = 0; i < 100 && !(await condition()); i += 1) await new Promise((r) => setTimeout(r, 50));
+  };
+  const envOf = async (id: string) => JSON.parse(crypto.decrypt((await prisma.instance.findUniqueOrThrow({ where: { id } })).environmentEncrypted as string)) as Record<string, string>;
+
+  afterAll(() => prisma.app.update({ where: { slug: TEST_APP }, data: { contractCheckPassed: null } }));
+
+  it('setzt einer Altinstanz die Variablen vor dem Ausrollen (verschlüsselt abgelegt und beim Anbieter) und merkt die Erstübergabe vor', async () => {
+    const { mock, service, instance, subscriptionId } = await setUp(2, { APP_URL: 'https://x.example.com' });
+    expect(await service.runNow(subscriptionId, ACTOR)).toBe('success');
+    const stored = await envOf(instance.id);
+    expect(stored['APP_URL']).toBe('https://x.example.com');
+    expect(stored['ORGANISATION_TOKEN']).toHaveLength(64);
+    expect(stored['ORGANISATION_NOTIFY_URL']).toBe(`https://verwaltung.example.com/api/organisation/notice/${instance.id}`);
+    const atProvider = mock.environment.get(instance.providerRef as string) ?? {};
+    expect(atProvider['ORGANISATION_SIGNING_KEY']).toBe(stored['ORGANISATION_SIGNING_KEY']);
+    expect((await prisma.organisationSync.findUnique({ where: { instanceId: instance.id } }))?.pushPending).toBe(true);
+  });
+
+  it('setzt vorhandene Variablen beim Anbieter erneut (idempotent) und lässt die abgelegten unverändert', async () => {
+    const { mock, service, instance, subscriptionId } = await setUp(2, {});
+    const present = {
+      ORGANISATION_TOKEN: 'a'.repeat(64),
+      ORGANISATION_SIGNING_KEY: 'b'.repeat(64),
+      ORGANISATION_NOTIFY_URL: `https://verwaltung.example.com/api/organisation/notice/${instance.id}`,
+    };
+    await prisma.instance.update({ where: { id: instance.id }, data: { environmentEncrypted: crypto.encrypt(JSON.stringify(present)) } });
+    expect(await service.runNow(subscriptionId, ACTOR)).toBe('success');
+    expect(await envOf(instance.id)).toEqual(present);
+    expect(mock.environment.get(instance.providerRef as string)).toMatchObject(present);
+  });
+
+  it('heilt ein gescheitertes Setzen beim nächsten Versuch mit denselben Werten', async () => {
+    const { mock, service, instance, subscriptionId } = await setUp(2, { APP_URL: 'https://x.example.com' });
+    const original = mock.setEnvironmentVariable.bind(mock);
+    mock.setEnvironmentVariable = async () => {
+      throw new Error('Coolify nicht erreichbar');
+    };
+    expect(await service.runNow(subscriptionId, ACTOR)).toBe('failed');
+    const stored = await envOf(instance.id);
+    // Die Werte sind abgelegt, auch wenn das Setzen scheiterte; der Anbieter hat sie nicht.
+    expect(stored['ORGANISATION_TOKEN']).toHaveLength(64);
+    expect(mock.environment.get(instance.providerRef as string)?.['ORGANISATION_TOKEN']).toBeUndefined();
+    expect((await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).updateState).toBe('failed');
+    expect(await prisma.organisationSync.findUnique({ where: { instanceId: instance.id } })).toBeNull();
+
+    mock.setEnvironmentVariable = original;
+    expect(await service.start(subscriptionId, ACTOR, { ip: null, userAgent: null }, true)).toMatchObject({ state: 'running' });
+    await waitFor(async () => (await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).updateState === 'idle');
+    expect(await envOf(instance.id)).toMatchObject({ ORGANISATION_TOKEN: stored['ORGANISATION_TOKEN'], ORGANISATION_SIGNING_KEY: stored['ORGANISATION_SIGNING_KEY'] });
+    expect(mock.environment.get(instance.providerRef as string)?.['ORGANISATION_TOKEN']).toBe(stored['ORGANISATION_TOKEN']);
+    expect((await prisma.organisationSync.findUnique({ where: { instanceId: instance.id } }))?.pushPending).toBe(true);
+  });
+
+  it('übergibt einer App ohne bestandene Prüfung nichts', async () => {
+    const { mock, service, instance, subscriptionId } = await setUp(2, { APP_URL: 'https://x.example.com' });
+    await prisma.app.update({ where: { slug: TEST_APP }, data: { contractCheckPassed: false } });
+    expect(await service.runNow(subscriptionId, ACTOR)).toBe('success');
+    expect(await envOf(instance.id)).toEqual({ APP_URL: 'https://x.example.com' });
+    expect(mock.environment.get(instance.providerRef as string)?.['ORGANISATION_TOKEN']).toBeUndefined();
+  });
+
+  it('tut bei einer App mit Vertrag 1 nichts', async () => {
+    const { mock, service, instance, subscriptionId } = await setUp(1, { APP_URL: 'https://x.example.com' });
+    expect(await service.runNow(subscriptionId, ACTOR)).toBe('success');
+    expect(await envOf(instance.id)).toEqual({ APP_URL: 'https://x.example.com' });
+    expect(mock.environment.get(instance.providerRef as string)?.['ORGANISATION_TOKEN']).toBeUndefined();
+    expect(await prisma.organisationSync.findUnique({ where: { instanceId: instance.id } })).toBeNull();
   });
 });

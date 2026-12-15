@@ -575,7 +575,7 @@ describe('Eine festgeschriebene Rechnung', () => {
       city: 'Weimar',
       country: 'Deutschland',
       contactName: 'Marlene Ostermann',
-      contactEmail: 'loeschung@example.com',
+      contactEmail: `loeschung.${PREFIX}@example.com`,
     });
     const created = await service.draftCreate(
       company.id,
@@ -967,7 +967,7 @@ describe('[W1] Ein fremdes Geschäftsjahr lässt sich nicht eröffnen', () => {
       postalCode: '99423',
       city: 'Weimar',
       country: 'Deutschland',
-      contactEmail: 'w1@example.com',
+      contactEmail: `w1.${Math.random().toString(36).slice(2, 10)}@example.com`,
     });
   }
 
@@ -1362,7 +1362,7 @@ describe('Die Texte des Bearbeiten-Screens stehen auf dem Beleg', () => {
       postalCode: '99423',
       city: 'Weimar',
       country: 'Deutschland',
-      contactEmail: 'halber-zeitraum@example.com',
+      contactEmail: `halber-zeitraum.${PREFIX}@example.com`,
     });
     // Die Meldung des Fehlers ist ein fester Rahmensatz; der WORTLAUT der
     // Beanstandung steht in `detail.missingDetails`. Auf den Rahmensatz zu

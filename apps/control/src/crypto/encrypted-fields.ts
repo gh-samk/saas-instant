@@ -50,7 +50,10 @@ export const ENCRYPTED_FIELDS: Record<string, Record<string, FieldKind>> = {
     'vatId',
     'buyerReference',
     'electronicAddress',
+    'organisationChangedByName',
   ),
+  OrganisationSync: { lastSent: 'json' },
+  EmailConfirmation: text('newEmail'),
   Note: text('text'),
   InvoiceLine: text('description'),
   Invoice: {

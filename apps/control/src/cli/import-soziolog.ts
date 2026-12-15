@@ -14,7 +14,7 @@ import {
   SubscriptionPhase,
 } from '.prisma/control-client';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
-import { normalizeForIndex } from '../crypto/field-crypto';
+import { companyContactEmailIndex, normalizeForIndex } from '../crypto/field-crypto';
 import { keyring } from '../crypto/keyring';
 import { PrismaService } from '../prisma/prisma.service';
 import { VaultService } from '../vault/vault.service';
@@ -489,6 +489,31 @@ async function importAll(
       throw new ImportError(`Einwilligung ${c.id}: dieselbe E-Mail-Adresse wie Einwilligung ${first} in der Quelle (nach Normalisierung).`);
     }
     firstByEmail.set(key, c.id);
+  }
+
+  // Eine Kontaktadresse gehört in dieser Verwaltung zu genau einer Organisation (eindeutiger Index). Dubletten werden vorab
+  // gemeldet, in BEIDEN Modi und mit alten IDs, statt mitten im Schreiben an der Eindeutigkeit zu scheitern.
+  const orgByEmail = new Map<string, string>();
+  for (const o of orgs) {
+    const key = normalizeForIndex(o.ansprechpartnerinEmail ?? '');
+    if (key === '') continue;
+    const first = orgByEmail.get(key);
+    if (first !== undefined) {
+      throw new ImportError(`Organisation ${o.id}: dieselbe Kontaktadresse wie Organisation ${first} in der Quelle (nach Normalisierung). Bitte in der Quelle bereinigen.`);
+    }
+    orgByEmail.set(key, o.id);
+  }
+  const alreadyThere = await db.company.findMany({
+    where: { id: { in: orgs.map((o) => o.id) } },
+    select: { id: true },
+  });
+  const known = new Set(alreadyThere.map((c) => c.id));
+  for (const o of orgs) {
+    if (known.has(o.id) || (o.ansprechpartnerinEmail ?? '').trim() === '') continue;
+    const taken = await db.company.findFirst({ where: { contactEmailIdx: companyContactEmailIndex(o.ansprechpartnerinEmail ?? '') }, select: { id: true } });
+    if (taken !== null) {
+      throw new ImportError(`Organisation ${o.id}: ihre Kontaktadresse gehört in dieser Verwaltung schon einer anderen Organisation. Bitte vorab klären.`);
+    }
   }
 
   const lossyStatus = orgs

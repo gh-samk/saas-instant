@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   datePlusDays,
@@ -17,6 +18,7 @@ import { writeSystemNote } from '../notes/system-note';
 import { PrismaService } from '../prisma/prisma.service';
 import { HEALTH_TIMEOUT_S, BACKUP_MISSING_AFTER_DAYS } from './instance.rules';
 import { InvitationSendService } from './invitation-send.service';
+import { OrganisationSyncService } from '../organisation/organisation-sync.service';
 
 export { WAIT, realWait };
 export type { Wait };
@@ -101,6 +103,8 @@ export class InstanceProvisioningService {
     private readonly crypto: CryptoService,
     /** Schickt die Einladung einer selbst registrierten Instanz, sobald sie aktiv ist; ohne ihn (Prüfläufe) entfällt das. */
     @Optional() private readonly invitation?: InvitationSendService,
+    /** Gibt der neuen Instanz den Organisationsdatensatz, bevor die Einrichtungsmail hinausgeht (nur Apps mit Vertrag 2). */
+    @Optional() private readonly organisation?: OrganisationSyncService,
   ) {}
 
   private hostFor(subdomain: string, appSlug?: string): string {
@@ -140,6 +144,11 @@ export class InstanceProvisioningService {
       // GENAU EINMAL erzeugt. Ein zweiter Aufruf lieferte andere Zufallswerte —
       // dann stünde in der Anwendung ein anderes Datenbankpasswort als in den
       // Umgebungsvariablen, und die Instanz käme nie hoch.
+      // Die Anbindung (Vertrag 2) bekommt eine neue Instanz nur nach bestandener „Vertrag prüfen"-Probe; sonst setzt der Updater
+      // die Variablen nach, sobald die Probe besteht und die Instanz das nächste Mal aktualisiert wird.
+      const organisationReady =
+        this.instanceContract.organisationPath(appSlug) !== null &&
+        (await this.prisma.app.findUnique({ where: { slug: appSlug }, select: { contractCheckPassed: true } }))?.contractCheckPassed === true;
       const environment = buildInstanceEnvironment({
         host,
         subdomain,
@@ -150,6 +159,14 @@ export class InstanceProvisioningService {
           this.instanceContract.passesRegistrationData(appSlug) && registration?.email
             ? { email: registration.email, name: registration.name }
             : undefined,
+        organisation:
+          !organisationReady
+            ? undefined
+            : {
+                token: randomBytes(32).toString('hex'),
+                signingKey: randomBytes(32).toString('hex'),
+                noticeUrl: this.instanceContract.noticeUrl(instanceId),
+              },
       });
       // Die Umgebung (alle Geheimnisse der Instanz) liegt ab hier verschlüsselt
       // in der Verwaltung — VOR dem Anlegen, damit sie auch bei einem
@@ -266,7 +283,24 @@ export class InstanceProvisioningService {
     this.logger.log(`Instanz ${fqdn} ist bereit.`);
     // Nur der Lauf, der `provisioning` → `active` wirklich gesetzt hat, verschickt: so geht es auch dann genau einmal hinaus,
     // wenn Aufbau und „Erneut prüfen" zugleich fertigmelden.
-    if (adopted.count === 1) await this.inviteWhenActive(instanceId);
+    if (adopted.count === 1) {
+      // Erst der Datensatz, dann die Einladung: Die Einrichtung soll bekannte Angaben nicht noch einmal erfragen. Scheitert
+      // die Übergabe, bleibt sie zur Wiederholung vorgemerkt und die Einladung geht trotzdem hinaus (sie ließe sich sonst
+      // von einer nicht erreichbaren Instanz beliebig lange aufhalten).
+      await this.deliverOrganisation(instanceId);
+      await this.inviteWhenActive(instanceId);
+    }
+  }
+
+  private async deliverOrganisation(instanceId: string): Promise<void> {
+    if (this.organisation === undefined) return;
+    try {
+      await this.organisation.deliverInitial(instanceId);
+    } catch (error) {
+      this.logger.error(
+        `Organisationsdaten für Instanz ${instanceId} konnten nicht übergeben werden: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /**

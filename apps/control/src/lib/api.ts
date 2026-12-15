@@ -781,6 +781,9 @@ export type TaskKind =
   | 'pause_failed'
   // Ein Update einer Instanz ist gescheitert (Grund und Sicherung vor dem Update stehen im Text).
   | 'update_failed'
+  // Eine Instanz ist länger als 24 Stunden nicht mit den Organisationsdaten abgeglichen.
+  | 'organisation_stale'
+  | 'contract_unchecked'
   // Zahlende Buchung wartet auf Freigabe / Bestätigungslink abgelaufen.
   | 'registration_review'
   | 'confirmation_pending'
@@ -790,6 +793,7 @@ export type Urgency = 'high' | 'medium' | 'low';
 
 export type ActionKind =
   | 'company_open'
+  | 'app_open'
   | 'status_change'
   | 'deletion_check'
   | 'price_agree'
@@ -1149,6 +1153,8 @@ export interface AppSettings {
   latestVersionCheckedAt: string | null;
   /** Aktive Instanzen, die nicht auf `latestVersion` laufen. */
   outdatedInstances: number;
+  /** Instanz-Vertrag (Manifest `provisioning.contract`) und das Ergebnis der letzten Vertragsprüfung. */
+  contract: { version: 1 | 2; passed: boolean | null; checkedAt: string | null; checks: ContractCheckItem[] };
   inquiry: {
     method: 'POST';
     path: string;
@@ -1171,6 +1177,30 @@ export function saveAppSettings(
   return apiFetch<AppSettings>(`/api/settings/apps/${encodeURIComponent(slug)}`, {
     method: 'PATCH',
     body: JSON.stringify({ ...change, ...(evidence ?? {}) }),
+  });
+}
+
+export interface ContractCheckItem {
+  check: 'read' | 'schema' | 'write' | 'conditional' | 'signature';
+  ok: boolean;
+  detail: string;
+}
+
+export interface ContractCheckResult {
+  passed: boolean;
+  checkedAt: string;
+  checks: ContractCheckItem[];
+}
+
+/** „Vertrag prüfen": probiert den Instanz-Vertrag 2 gegen eine Probe-Instanz aus; nichts davon wird gespeichert außer dem Ergebnis. */
+export function checkAppContract(
+  slug: string,
+  probe: { url: string; token: string; signingKey: string },
+  evidence?: SecondFactorEvidence,
+): Promise<ContractCheckResult> {
+  return apiFetch<ContractCheckResult>(`/api/settings/apps/${encodeURIComponent(slug)}/contract/check`, {
+    method: 'POST',
+    body: JSON.stringify({ ...probe, ...(evidence ?? {}) }),
   });
 }
 

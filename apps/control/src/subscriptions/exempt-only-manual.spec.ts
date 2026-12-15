@@ -148,6 +148,8 @@ describe('exempt wird nur von Hand gesetzt', () => {
       'prisma/demo-seed.ts:create',
       'public/public.service.ts:create',
       'subscriptions/subscription.service.ts:create',
+      // `confirmAttach`: das Abo einer bekannten Adresse entsteht erst nach dem Klick, nur als Anfrage oder Demo.
+      'subscriptions/subscription.service.ts:create',
     ]);
     const importer = files.find((f) => f.path === 'cli/import-soziolog.ts')!.content;
     expect(importer).toMatch(/phase: mapped\('Organisation', o\.id, PHASE, o\.status\)/);

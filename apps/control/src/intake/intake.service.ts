@@ -15,6 +15,9 @@ import type { IntakeDetails } from './dto/intake.dto';
 import { IntakeSendService } from './intake-send.service';
 import { IntakeAccessService } from './intake-access.service';
 import { IntakeCompletionHook } from './intake-completion.hook';
+import { ContactEmailService } from '../organisation/contact-email.service';
+import { isContactEmailConflict } from '../organisation/organisation.errors';
+import { OrganisationSyncService } from '../organisation/organisation-sync.service';
 import { mandateText } from './mandate-text';
 import { PaidTerms } from './steps';
 
@@ -42,6 +45,9 @@ export class IntakeService {
     private readonly send: IntakeSendService,
     /** Meldet einen abgeschickten Bogen einer Registrierung weiter; ohne ihn (Tests) bleibt es beim Speichern. */
     @Optional() private readonly completion?: IntakeCompletionHook,
+    /** Eine neue Kontaktadresse aus dem Formular gilt erst nach Bestätigung; ohne ihn (Tests) wird sie wie bisher gesetzt. */
+    @Optional() private readonly contactEmail?: ContactEmailService,
+    @Optional() private readonly organisation?: OrganisationSyncService,
   ) {}
 
   /**
@@ -113,7 +119,7 @@ export class IntakeService {
     const day = today();
     const a = (await this.issuer.current()).issuer;
 
-    const result = await this.prisma.$transaction(async (tx) => {
+    const attempt = (forceKeep: boolean) => this.prisma.$transaction(async (tx) => {
       // ZUERST einlösen: Trifft das bedingte UPDATE keine Zeile, war jemand
       // schneller, und nichts weiter darf geschehen.
       const redeemed = await this.accesses.resolveA(tx, checked.accessId);
@@ -138,7 +144,16 @@ export class IntakeService {
 
       // Der Rhythmus gehört den Abos: Er gilt für alle laufenden Abos der
       // Organisation (UI 2.0: Rhythmus je App). Ohne Abo bleibt er ungespeichert.
-      const { paymentInterval, ...companyData } = draft;
+      const { paymentInterval, contactEmail: enteredEmail, ...companyData } = draft;
+      // DIE KONTAKTADRESSE ÄNDERT DAS FORMULAR NICHT SOFORT. Hat die Organisation schon eine, bleibt sie, bis die neue
+      // bestätigt ist; sonst ginge der Einrichtungslink nach der Bestätigung an eine unbestätigte Adresse.
+      const current = await tx.company.findUnique({ where: { id: checked.companyId }, select: { contactEmail: true } });
+      const currentEmail = (current?.contactEmail ?? '').trim();
+      // Auch bei leerer Adresse: gehört die eingegebene schon einer anderen Organisation, wird sie nicht geschrieben, sondern
+      // geht (und scheitert dort still) über die Bestätigung.
+      const entered = (enteredEmail ?? '').trim();
+      const differs = this.contactEmail !== undefined && entered !== '' && currentEmail.toLowerCase() !== entered.toLowerCase();
+      const keepEmail = forceKeep || differs && (currentEmail !== '' || (await (this.contactEmail as ContactEmailService).isTaken(entered, checked.companyId)));
       if (paymentInterval !== null) {
         await tx.subscription.updateMany({
           where: { companyId: checked.companyId, phase: { not: 'ended' } },
@@ -149,6 +164,7 @@ export class IntakeService {
         where: { id: checked.companyId },
         data: {
           ...companyData,
+          ...(keepEmail ? {} : { contactEmail: enteredEmail }),
           website: details['website'] || null,
           contactRole: details['contactRole'] || null,
           deputyName: details['deputyName'] || null,
@@ -208,10 +224,30 @@ export class IntakeService {
         tx,
       );
 
-      return { kind: 'saved' as const, mandateReference };
+      return { kind: 'saved' as const, mandateReference, newEmail: keepEmail ? (enteredEmail ?? '').trim() : null };
+    });
+    // Wettlauf um dieselbe Adresse (Eindeutigkeitsindex): zweiter Versuch, die Adresse geht dann über die Bestätigung.
+    const result = await attempt(false).catch((error: unknown) => {
+      if (isContactEmailConflict(error)) return attempt(true);
+      throw error;
     });
 
     if (result === 'already_there') return { kind: 'already_there' };
+
+    // Nach dem Speichern: die Bestätigung der neuen Adresse und die Verteilung an die Instanzen. Scheitert eines davon,
+    // stehen die Angaben trotzdem; der nächtliche Abgleich holt die Verteilung nach.
+    try {
+      if (result.newEmail !== null) {
+        const sub = await this.prisma.subscription.findFirst({
+          where: checked.subscriptionId === null ? { companyId: checked.companyId } : { id: checked.subscriptionId },
+          select: { app: { select: { slug: true } } },
+        });
+        if (sub !== null) await this.contactEmail?.requestChange(checked.companyId, result.newEmail, sub.app.slug);
+      }
+      await this.organisation?.companyChanged(checked.companyId, { actor: { name: null, role: 'customer' } });
+    } catch (error) {
+      this.logger.error(`Folgearbeit zu den Aufnahmeangaben (Organisation ${checked.companyId}) scheiterte: ${String(error)}`);
+    }
 
     // Der Eingang aendert keinen Status: die Testphase beginnt mit dem
     // Wechsel von Hand, der Aufnahmelink geht erst dabei hinaus.

@@ -70,6 +70,9 @@ export const TASK_ICON: Record<TaskKind, LucideIcon> = {
   pause_failed: PauseCircle,
   // Update einer Instanz gescheitert.
   update_failed: RefreshCw,
+  // Organisationsdaten einer Instanz seit über 24 Stunden nicht abgeglichen.
+  organisation_stale: RefreshCw,
+  contract_unchecked: ShieldAlert,
   // Buchung prüfen / Bestätigung ausstehend.
   registration_review: Building2,
   confirmation_pending: Clock,
@@ -107,6 +110,8 @@ export const TASK_LABEL: Record<TaskKind, string> = {
   purge_failed: t('common.tasks.purgeFailed'),
   pause_failed: t('common.tasks.pauseFailed'),
   update_failed: t('common.tasks.updateFailed'),
+  organisation_stale: t('common.tasks.organisationStale'),
+  contract_unchecked: t('common.tasks.contractUnchecked'),
   registration_review: t('common.tasks.registrationReview'),
   confirmation_pending: t('common.tasks.confirmationPending'),
   registration_no_instance: t('common.tasks.registrationNoInstance'),

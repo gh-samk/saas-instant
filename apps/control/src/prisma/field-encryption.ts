@@ -293,8 +293,9 @@ function encryptRow(
   for (const spec of BLIND_INDEXES[model] ?? []) {
     if (spec.source in data) {
       const raw = plainOf(data[spec.source]);
+      // Eine leere Adresse hat keinen Index: Der Index von „“ wäre für alle gleich und bräche die Eindeutigkeit.
       out[spec.index] =
-        typeof raw === 'string' ? blindIndex(raw, spec.label) : null;
+        typeof raw === 'string' && raw.trim() !== '' ? blindIndex(raw, spec.label) : null;
     }
   }
   return out;

@@ -65,6 +65,10 @@ afterAll(async () => {
   await disconnect();
 });
 
+// Eine Kontaktadresse gehört genau einer Organisation: jede Anlage bekommt eine eigene; `lastAnna` ist die zuletzt ausgegebene.
+let lastAnna = '';
+const anna = () => (lastAnna = `anna.${Math.random().toString(36).slice(2, 10)}@example.com`);
+
 describe('Anlegen und Bearbeiten', () => {
   it('schreibt beim Bearbeiten nur die geänderten Felder ins Audit-Log', async () => {
     const created = await service.create(
@@ -341,7 +345,7 @@ describe('Aufnahmelink beim Wechsel auf Testphase', () => {
     const withSend = subscriptionsWith(send);
     const company = await createCompany(Prefix, {
       status: 'inquiry',
-      contactEmail: 'link@example.com',
+      contactEmail: `link.${Prefix}@example.com`,
       customAmount: 10,
     });
 
@@ -362,7 +366,7 @@ describe('Aufnahmelink beim Wechsel auf Testphase', () => {
     const withSend = subscriptionsWith(send);
     const company = await createCompany(Prefix, {
       status: 'inquiry',
-      contactEmail: 'link2@example.com',
+      contactEmail: `link2.${Prefix}@example.com`,
     });
 
     await phaseChange(company, 'exempt', withSend);
@@ -375,7 +379,7 @@ describe('Wechsel der Ansprechpartnerin', () => {
   it('ersetzt den Datensatz und schreibt die Notiz im vorgegebenen Wortlaut', async () => {
     const company = await createCompany(Prefix, {
       contactName: 'Anna Berg',
-      contactEmail: 'anna@example.com',
+      contactEmail: anna(),
       contactPhone: '0561 123',
       contactRole: 'Vorstand',
     });
@@ -486,7 +490,7 @@ describe('[W4] Kontaktdaten löschen', () => {
         website: 'https://beispiel.test',
         notes: 'Interne Bemerkung mit Namen.',
         contactName: 'Anna Berg',
-        contactEmail: 'anna@example.com',
+        contactEmail: anna(),
         contactPhone: '0561 123',
       },
       actor,
@@ -578,7 +582,7 @@ describe('[W4] Kontaktdaten löschen', () => {
     // Daten nicht mehr hergeben — sonst hätte die Löschung nichts bewirkt.
     const entries = await auditFrom(created.id);
     const everything = JSON.stringify(entries);
-    expect(everything).not.toContain('anna@example.com');
+    expect(everything).not.toContain(lastAnna);
     expect(everything).not.toContain('Anna Berg');
     expect(everything).not.toContain('Tim Roth');
     expect(everything).not.toContain('DE02120300000000202051');
@@ -729,7 +733,7 @@ describe('Organisation vollständig löschen', () => {
     const created = await createCompany(Prefix, {
       name: `${Prefix} ${label}`,
       contactName: 'Anna Berg',
-      contactEmail: 'anna@example.com',
+      contactEmail: anna(),
     });
     await prisma.note.create({
       data: {
@@ -999,6 +1003,6 @@ describe('Organisation vollständig löschen', () => {
     const everything = JSON.stringify(entries);
     expect(everything).not.toContain(created.name);
     expect(everything).not.toContain('Anna Berg');
-    expect(everything).not.toContain('anna@example.com');
+    expect(everything).not.toContain(lastAnna);
   });
 });

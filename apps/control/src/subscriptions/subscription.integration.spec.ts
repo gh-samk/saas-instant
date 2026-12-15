@@ -130,7 +130,7 @@ async function companyWithAddress(label: string) {
       postalCode: '99423',
       city: 'Weimar',
       country: 'Deutschland',
-      contactEmail: `${label}@example.com`,
+      contactEmail: `${label}.${Math.random().toString(36).slice(2, 10)}@example.com`,
     },
     actor,
     SOURCE,

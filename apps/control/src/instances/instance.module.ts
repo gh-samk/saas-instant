@@ -3,6 +3,7 @@ import { AuthModule } from '../auth/auth.module';
 import { CompanyModule } from '../companies/company.module';
 import { SubscriptionModule } from '../subscriptions/subscription.module';
 import { MailModule } from '../mail/mail.module';
+import { OrganisationModule } from '../organisation/organisation.module';
 import { PurgeService } from './purge.service';
 import { ReconciliationService } from './reconciliation.service';
 import { InvitationSendService } from './invitation-send.service';
@@ -48,7 +49,7 @@ import { SETUP_STATUS_FETCH, getSetupStatusViaHttp } from './setup-status';
 @Module({
   // `MailModule` für den Versand des Einrichtungslinks. Es ist nicht global,
   // also steht es hier — an der Stelle, an der die Abhängigkeit besteht.
-  imports: [AuthModule, MailModule, BackupSettingsModule, CompanyModule, SubscriptionModule],
+  imports: [AuthModule, MailModule, BackupSettingsModule, CompanyModule, SubscriptionModule, OrganisationModule],
   controllers: [
     InstanceController,
     InstancesController,

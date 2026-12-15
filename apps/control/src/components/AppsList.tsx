@@ -76,6 +76,9 @@ export function AppsList() {
                   >
                     {app.demoEnabled ? t('apps.demoOn') : t('apps.demoOff')}
                   </Badge>
+                  {app.contract.version === 2 && app.contract.passed !== true && (
+                    <Badge className="bg-flaeche-3 text-gefahr">{t('apps.contractUnchecked')}</Badge>
+                  )}
                   <span className="ziffern-tabellarisch">
                     {t('apps.trialDaysShort', { days: app.trialDays })}
                   </span>

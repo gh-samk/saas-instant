@@ -2,10 +2,12 @@ import type { ConfigService } from '@nestjs/config';
 import { AuditService } from '../audit/audit.service';
 import { IssuerConfigService } from '../invoices/document/issuer.config';
 import { IntakeService } from './intake.service';
+import { ContactEmailService } from '../organisation/contact-email.service';
 import type { IntakeSendService } from './intake-send.service';
 import { IntakeAccessService } from './intake-access.service';
 import { mandateText } from './mandate-text';
 import {
+  TEST_APP,
   createCompany,
   newPrefix,
   notesFrom,
@@ -47,6 +49,9 @@ const service = new IntakeService(
 );
 
 /** Ein vollständig ausgefülltes Formular ohne Lastschrift. */
+// Eine Adresse gehört genau einer Organisation: jede Verwendung (auch jedes `...BankTransfer`) bekommt eine eigene;
+// `lastEmail` ist die zuletzt ausgegebene.
+let lastEmail = '';
 const BankTransfer = {
   name: 'Solawi Beispiel eG',
   legalForm: 'eingetragene Genossenschaft',
@@ -55,7 +60,10 @@ const BankTransfer = {
   postalCode: '79576',
   city: 'Weil am Rhein',
   contactName: 'Lena Brandt',
-  contactEmail: 'lena@example.com',
+  get contactEmail() {
+    lastEmail = `lena.${Math.random().toString(36).slice(2, 10)}@example.com`;
+    return lastEmail;
+  },
   contactPhone: '+49 7621 123456',
   paymentInterval: 'yearly',
   paymentMethod: 'bank_transfer',
@@ -63,6 +71,10 @@ const BankTransfer = {
 
 const DirectDebit = {
   ...BankTransfer,
+  // Auch hier bei jedem Zugriff eine frische Adresse (der Spread oben hätte sie festgeschrieben).
+  get contactEmail() {
+    return BankTransfer.contactEmail;
+  },
   paymentInterval: 'monthly',
   paymentMethod: 'direct_debit',
   accountHolder: 'Solawi Beispiel eG',
@@ -93,7 +105,7 @@ describe('Das Absenden des Aufnahmeformulars', () => {
     });
     expect(after.legalForm).toBe('eingetragene Genossenschaft');
     expect(after.postalCode).toBe('79576');
-    expect(after.contactEmail).toBe('lena@example.com');
+    expect(after.contactEmail).toBe(lastEmail);
     expect(after.intakeCompletedAt).not.toBeNull();
     // Ohne Lastschrift KEINE Bankdaten — auch kein leeres Mandat.
     expect(after.iban).toBeNull();
@@ -367,5 +379,78 @@ describe('Die Eingangsmeldung an die Betreiberin', () => {
 
     await service.save(token, BankTransfer, Source);
     expect(reported).toEqual([]);
+  });
+});
+
+describe('Die Kontaktadresse im Aufnahmeformular', () => {
+  const requested: { companyId: string; email: string; appSlug: string }[] = [];
+  const confirmed = new IntakeService(
+    prisma,
+    audit,
+    accesses,
+    new IssuerConfigService(config),
+    send,
+    undefined,
+    {
+      isTaken: async () => false,
+      requestChange: async (companyId: string, email: string, appSlug: string) => {
+        requested.push({ companyId, email, appSlug });
+        return 'requested';
+      },
+    } as never,
+  );
+
+  it('ändert eine bestätigte Adresse nicht sofort, sondern beantragt die Bestätigung der neuen', async () => {
+    requested.length = 0;
+    const org = await createCompany(Prefix, { status: 'trial', contactEmail: 'alt@example.com' });
+    const { token } = await accesses.create(org.id, 'test', null);
+    expect(await confirmed.save(token, { ...BankTransfer, contactEmail: 'neu@example.com' }, Source)).toEqual({ kind: 'saved' });
+    const after = await prisma.company.findUniqueOrThrow({ where: { id: org.id } });
+    expect(after.contactEmail).toBe('alt@example.com');
+    expect(after.city).toBe('Weil am Rhein');
+    expect(requested).toEqual([{ companyId: org.id, email: 'neu@example.com', appSlug: TEST_APP }]);
+  });
+
+  it('beantragt nichts, wenn die Adresse gleich bleibt oder noch keine bestätigt ist', async () => {
+    requested.length = 0;
+    const entered = BankTransfer.contactEmail;
+    const same = await createCompany(Prefix, { status: 'trial', contactEmail: entered.toUpperCase() });
+    await confirmed.save((await accesses.create(same.id, 'test', null)).token, { ...BankTransfer, contactEmail: entered }, Source);
+    const none = await createCompany(Prefix, { status: 'trial' });
+    await confirmed.save((await accesses.create(none.id, 'test', null)).token, BankTransfer, Source);
+    expect(requested).toEqual([]);
+    expect((await prisma.company.findUniqueOrThrow({ where: { id: none.id } })).contactEmail).toBe(lastEmail);
+  });
+
+  it('holt einen Wettlauf um dieselbe Adresse nach: zweiter Versuch, die Angaben stehen, die Adresse geht über die Bestätigung', async () => {
+    const taken = BankTransfer.contactEmail;
+    await createCompany(Prefix, { status: 'trial', contactEmail: taken });
+    const none = await createCompany(Prefix, { status: 'trial' });
+    const contact = new ContactEmailService(prisma, audit, {} as never, config as never);
+    // Die Vorabprüfung sieht „frei“, der Eindeutigkeitsindex schlägt erst beim Schreiben zu.
+    jest.spyOn(contact, 'isTaken').mockResolvedValue(false);
+    const request = jest.spyOn(contact, 'requestChange').mockResolvedValue('taken');
+    const racing = new IntakeService(prisma, audit, accesses, new IssuerConfigService(config), send, undefined, contact);
+    expect(await racing.save((await accesses.create(none.id, 'test', null)).token, { ...BankTransfer, contactEmail: taken }, Source)).toEqual({ kind: 'saved' });
+    const after = await prisma.company.findUniqueOrThrow({ where: { id: none.id } });
+    expect(after.contactEmail).toBeNull();
+    expect(after.city).toBe('Weil am Rhein');
+    expect(request).toHaveBeenCalledWith(none.id, taken, TEST_APP);
+  });
+
+  it('schreibt auch bei leerer Adresse keine, die schon einer anderen Organisation gehört, und geht über die Bestätigung', async () => {
+    requested.length = 0;
+    const taken = BankTransfer.contactEmail;
+    await createCompany(Prefix, { status: 'trial', contactEmail: taken });
+    const none = await createCompany(Prefix, { status: 'trial' });
+    const real = new IntakeService(prisma, audit, accesses, new IssuerConfigService(config), send, undefined, new ContactEmailService(prisma, audit, {} as never, config as never));
+    const interceptRequest = jest.spyOn(ContactEmailService.prototype, 'requestChange').mockResolvedValue('taken');
+    try {
+      expect(await real.save((await accesses.create(none.id, 'test', null)).token, { ...BankTransfer, contactEmail: taken }, Source)).toEqual({ kind: 'saved' });
+      expect((await prisma.company.findUniqueOrThrow({ where: { id: none.id } })).contactEmail).toBeNull();
+      expect(interceptRequest).toHaveBeenCalledWith(none.id, taken, TEST_APP);
+    } finally {
+      interceptRequest.mockRestore();
+    }
   });
 });

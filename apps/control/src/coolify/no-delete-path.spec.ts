@@ -203,6 +203,7 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
           'deleteApplication',
           'deploy',
           'setDomain',
+          'setEnvironment',
           'start',
           'status',
           'stop',
@@ -214,7 +215,7 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
   it('lässt die Schnittstelle Provisioner nur create, status, stop, start, deploy, setDomain und deleteApplication zu', () => {
     // Die abschliessende Liste der Bereitstellungs-Schnittstelle (R1 als
     // Eigenschaft): anlegen, Auskunft, stoppen, auf eine Version ausrollen, Domäne umstellen und das eine Löschen.
-    expect(methodsFrom(CoolifyProvisioner)).toEqual(['create', 'deleteApplication', 'deploy', 'setDomain', 'start', 'status', 'stop']);
+    expect(methodsFrom(CoolifyProvisioner)).toEqual(['create', 'deleteApplication', 'deploy', 'setDomain', 'setEnvironment', 'start', 'status', 'stop']);
     const source = sourceFiles().find((d) => d.path === 'provisioning/provisioner.ts');
     expect(source).toBeDefined();
     const code = (source as { content: string }).content
@@ -224,7 +225,7 @@ describe('R1 — kein Löschpfad gegen einen Anbieter', () => {
       .join('\n');
     const body = code.slice(code.indexOf('export interface Provisioner'), code.indexOf('export class ProvisioningFailedError'));
     const declared = [...body.matchAll(/^\s{2}([a-z][A-Za-z]*)(?:\(|<)/gm)].map((m) => m[1]);
-    expect([...new Set(declared)].sort()).toEqual(['create', 'deleteApplication', 'deploy', 'setDomain', 'start', 'status', 'stop']);
+    expect([...new Set(declared)].sort()).toEqual(['create', 'deleteApplication', 'deploy', 'setDomain', 'setEnvironment', 'start', 'status', 'stop']);
   });
 
   it('schickt ein HTTP-DELETE nur in deleteApplication hinaus, gegen /applications/', () => {

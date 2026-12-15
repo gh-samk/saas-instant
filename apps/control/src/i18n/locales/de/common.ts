@@ -68,6 +68,8 @@ export default {
   'tasks.inquiryUnanswered': 'Anfragen ohne Reaktion',
   'tasks.pauseFailed': 'Pausieren oder Wiederaufnehmen fehlgeschlagen',
   'tasks.updateFailed': 'Update fehlgeschlagen',
+  'tasks.organisationStale': 'Organisationsdaten nicht abgeglichen',
+  'tasks.contractUnchecked': 'Vertrag nicht geprüft',
   'tasks.purgeFailed': 'Löschung archivierter Instanzen fehlgeschlagen',
   'tasks.registrationReview': 'Registrierung prüfen',
   'tasks.confirmationPending': 'Bestätigung ausstehend',

@@ -1,5 +1,6 @@
 import { Global, Injectable, Module, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { baseUrl } from '../common/base-url';
 import { ManifestService } from '../manifest/manifest.service';
 import { PROVISIONING_PRESET, UPDATES_PRESET } from '../manifest/sections/provisioning';
 import { isHttpsRepository } from '../updates/release-source';
@@ -207,6 +208,17 @@ export class InstanceContractService {
     const slugs = (this.manifestService?.apps ?? []).map((a) => a.product.slug);
     const all = slugs.length === 0 ? [this.contract()] : slugs.map((slug) => this.contract(slug));
     return [...new Set(all.map((c) => c.instancePrefix))].sort((a, b) => b.length - a.length);
+  }
+
+  /** Pfad des Organisations-Endpunkts, wenn die App den Instanz-Vertrag 2 erklärt; sonst `null` (kein Abgleich). */
+  organisationPath(appSlug: string): string | null {
+    const manifest = this.manifestOf(appSlug);
+    return manifest !== undefined && manifest.contract === 2 ? manifest.organisationPath : null;
+  }
+
+  /** Adresse, an die eine Instanz ihre signierte Änderungsmeldung schickt. */
+  noticeUrl(instanceId: string): string {
+    return `${baseUrl(this.config)}/api/organisation/notice/${instanceId}`;
   }
 
   /** Fordert das App-Manifest die Registrierungsdaten (`SETUP_EMAIL`, `SETUP_NAME`) an? Ohne Manifest: nein. */

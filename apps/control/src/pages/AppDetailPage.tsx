@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { Button, Skeleton, Tabs } from '@saas-instant/ui';
 import { AppAccessTab } from '../components/AppAccessTab';
+import { AppContractTab } from '../components/AppContractTab';
 import { AppFlowTab } from '../components/AppFlowTab';
 import { AppMailsTab } from '../components/AppMailsTab';
 import { AppUpdatesTab } from '../components/AppUpdatesTab';
@@ -72,6 +73,9 @@ export function AppDetailPage() {
             {app.name}
           </h1>
           <p className="text-sm text-leise">{app.slug}</p>
+          {app.contract.version === 2 && app.contract.passed !== true && (
+            <p role="status" className="mt-1 text-sm font-medium text-gefahr">{t('apps.contractUnchecked')}</p>
+          )}
         </div>
       </div>
       {staff && <p role="note" className="mb-4 text-sm text-leise">{t('sso.staffReadOnly')}</p>}
@@ -106,6 +110,15 @@ export function AppDetailPage() {
                 />
               ),
             },
+            ...(app.contract.version === 2 && !staff
+              ? [
+                  {
+                    key: 'contract',
+                    title: t('apps.tabContract'),
+                    content: <AppContractTab app={app} totpPossible={totpPossible} onSaved={setApp} />,
+                  },
+                ]
+              : []),
             ...(!staff
               ? [
                   {
