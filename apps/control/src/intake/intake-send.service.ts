@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import { baseUrl } from '../common/base-url';
 import { recordSentMail } from '../mail/delivery-record';
-import { MailService } from '../mail/mail.service';
+import { MailAppUnknownError, MailService } from '../mail/mail.service';
 import { CompanyNotFoundError } from '../companies/company.errors';
 import { missingDetails } from '../companies/completeness';
 import { PrismaService } from '../prisma/prisma.service';
@@ -61,7 +61,7 @@ export class IntakeSendService {
     email: string | null,
     actor: { name: string; userId: string | null },
     automatic: boolean,
-    appSlug?: string,
+    appSlug: string,
   ): Promise<IntakeLinkSend> {
     const target = (email ?? '').trim();
     if (target === '') {
@@ -228,18 +228,14 @@ export class IntakeManagementService {
   async sendAgain(
     companyId: string,
     actor: { name: string; userId: string | null },
+    app?: string,
   ): Promise<IntakeLinkSend> {
     const company = await this.read(companyId);
-    // Die Marke der App, wenn die Organisation genau eine laufende (nicht beendete) hat; bei mehreren Apps gilt der Rahmen des Hauses.
+    // Die Mail trägt die Marke EINER App: der gewählten oder der einzigen laufenden (nicht beendeten). Sonst geht nichts hinaus.
     const slugs = [...new Set(company.subscriptions.filter((s) => s.phase !== 'ended').map((s) => s.app.slug))];
-    return this.send.send(
-      companyId,
-      company.name,
-      company.contactEmail,
-      actor,
-      false,
-      slugs.length === 1 ? slugs[0] : undefined,
-    );
+    const slug = app ?? (slugs.length === 1 ? slugs[0] : undefined);
+    if (slug === undefined || !slugs.includes(slug)) throw new MailAppUnknownError(slug);
+    return this.send.send(companyId, company.name, company.contactEmail, actor, false, slug);
   }
 
   /**

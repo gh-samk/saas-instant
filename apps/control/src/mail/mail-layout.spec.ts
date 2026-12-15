@@ -188,7 +188,7 @@ describe('Der Vorschautext verrät weder Code noch Passwort', () => {
   });
 
   it('nennt bei der Demo-Mail das Passwort nicht', async () => {
-    await service().sendDemoAccess('anna@example.com');
+    await service().sendDemoAccess('anna@example.com', 'alpha');
     const preview = preheaderFrom(String(mailbox[0]!['html']));
     expect(preview).toBe(PREHEADER_DEMO);
     expect(preview).not.toContain(CONFIG['DEMO_LOGIN_PASS']!);

@@ -3,7 +3,7 @@ import * as nodemailer from 'nodemailer';
 import type { ManifestService } from '../manifest/manifest.service';
 import type { AppMailManifest } from '../manifest/sections/mail';
 import { noAppBrand, setTestBrand } from './layout/test-brand';
-import { MailService } from './mail.service';
+import { MailAppUnknownError, MailService } from './mail.service';
 
 beforeAll(() => setTestBrand());
 
@@ -59,13 +59,11 @@ describe('Absender und Produktname je App', () => {
     delete APPS['evil'];
   });
 
-  it('ohne App oder mit unbekannter App bleibt der Absender der Verwaltung', async () => {
+  it('ohne App oder mit unbekannter App geht nichts hinaus, statt auf die Marke der Verwaltung zu fallen', async () => {
     const mail = service();
-    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14);
-    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, 'gibt-es-nicht');
-    expect(mailbox.map((m) => m['from'])).toEqual([
-      'Verwaltung <noreply@example.com>',
-      'Verwaltung <noreply@example.com>',
-    ]);
+    await expect(mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, undefined as never)).rejects.toBeInstanceOf(MailAppUnknownError);
+    await expect(mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, 'gibt-es-nicht')).rejects.toBeInstanceOf(MailAppUnknownError);
+    await expect(mail.sendTrialReminder('a@example.com', { subject: 's', text: 't' }, 'gibt-es-nicht')).rejects.toBeInstanceOf(MailAppUnknownError);
+    expect(mailbox).toEqual([]);
   });
 });

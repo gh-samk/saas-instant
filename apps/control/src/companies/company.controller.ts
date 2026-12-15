@@ -134,8 +134,9 @@ export class CompanyController {
   async intakeLinkSend(
     @LoggedInUser() user: SessionUser,
     @Param('id') id: string,
+    @Query('app') app?: string,
   ) {
-    return this.intake.sendAgain(id, asActor(user));
+    return this.intake.sendAgain(id, asActor(user), app);
   }
 
   @Post(':id/contact-person')

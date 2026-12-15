@@ -2,7 +2,7 @@ import type { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import type { ManifestService } from '../manifest/manifest.service';
 import { noAppBrand, setTestBrand, TEST_BRAND } from './layout/test-brand';
-import { MailService } from './mail.service';
+import { MailAppUnknownError, MailService } from './mail.service';
 
 beforeAll(() => setTestBrand());
 
@@ -54,7 +54,7 @@ describe('Kundenmails im Rahmen der jeweiligen App', () => {
     mailbox = [];
     createTransport.mockReturnValue({ sendMail: async (m: Record<string, string>) => void mailbox.push(m) });
   });
-  const send = (slug?: string, base?: string) =>
+  const send = (slug: string, base?: string) =>
     service(base).sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, slug);
 
   it('rendert Name, Farbe, PNG-Icon, Webseite, Rechtslinks und Anbieterzeile der App - in HTML und Text', async () => {
@@ -93,18 +93,16 @@ describe('Kundenmails im Rahmen der jeweiligen App', () => {
     expect(html).not.toContain('<img');
   });
 
-  it('ohne appSlug, mit unbekannter App und mit App ohne Markenwerte gilt der Rahmen des Hauses, Byte für Byte', async () => {
-    await send();
-    await send('gibt-es-nicht');
+  it('ohne appSlug oder mit unbekannter App geht nichts hinaus; eine App ohne Markenwerte bekommt den Rahmen des Hauses', async () => {
+    await expect(send(undefined as never)).rejects.toBeInstanceOf(MailAppUnknownError);
+    await expect(send('gibt-es-nicht')).rejects.toBeInstanceOf(MailAppUnknownError);
+    expect(mailbox).toEqual([]);
     await send('plain');
-    const [house, unknown, plain] = mailbox;
-    expect(house!['html']).toContain(`>${TEST_BRAND.name}</p>`);
-    expect(house!['html']).toContain('Beispiel GmbH');
-    expect(house!['html']).not.toContain('<img');
-    expect(unknown!['html']).toBe(house!['html']);
+    const [plain] = mailbox;
     // Der Text unterscheidet sich nur im App-Platzhalter des Mailwortlauts, nicht im Rahmen.
     expect(plain!['html']).toContain(`>${TEST_BRAND.name}</p>`);
     expect(plain!['html']).toContain('Beispiel GmbH');
+    expect(plain!['html']).not.toContain('<img');
   });
 
   it('zeigt das Icon nicht, wenn die Verwaltung nicht unter https erreichbar ist', async () => {

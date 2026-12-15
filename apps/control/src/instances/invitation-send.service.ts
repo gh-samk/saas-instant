@@ -4,7 +4,7 @@ import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import type { InquirySource } from '../common/inquiry-source';
 import { InstanceContractService, instanceHost } from './instance-contract.service';
 import { CryptoService } from '../crypto/crypto.service';
-import { SETUP_SUBJECT, MailService, type SentMail } from '../mail/mail.service';
+import { SETUP_SUBJECT, MailAppUnknownError, MailService, type SentMail } from '../mail/mail.service';
 import { SubscriptionNotFoundError } from '../subscriptions/subscription.errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { invitationLinkFrom, toMetrics } from './instance.response';
@@ -111,6 +111,8 @@ export class InvitationSendService {
         subscription.app.slug,
       );
     } catch (error) {
+      // Eine unbekannte App ist kein Zustellproblem: laut melden, statt „send_failed" zu zeigen.
+      if (error instanceof MailAppUnknownError) throw error;
       this.logger.error(
         `Einrichtungslink zu ${instance.subdomain} ging nicht hinaus: ` +
           `${error instanceof Error ? error.message : 'unbekannt'}.`,

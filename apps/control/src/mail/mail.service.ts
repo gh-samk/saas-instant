@@ -358,6 +358,24 @@ export class DemoAccessNotSetUpError extends BusinessError {
   }
 }
 
+/**
+ * Zu einer Kundenmail fehlt die App oder das Manifest kennt sie nicht.
+ *
+ * Eine Mail zu einem Abo oder einer Instanz trägt Name, Rahmen, Absender und Text GENAU dieser App. Ohne bekannte App
+ * würde der Rahmen des Hauses gelten, und das ist die Marke der Standard-App (die erste nach Slug), also fremde.
+ */
+export class MailAppUnknownError extends BusinessError {
+  constructor(appSlug: string | undefined) {
+    super(
+      'mail_app_unbekannt',
+      appSlug === undefined
+        ? 'Die App der Mail ist nicht angegeben. Es wurde nichts gesendet.'
+        : `Die App „${appSlug}" ist im Manifest nicht bekannt. Es wurde nichts gesendet.`,
+      HttpStatus.UNPROCESSABLE_ENTITY,
+    );
+  }
+}
+
 /** Was in einem Nachweis an die Stelle eines Links, Tokens oder Passworts tritt. */
 export const SNAPSHOT_MASK = '[nicht gespeichert]';
 
@@ -410,6 +428,7 @@ export class MailService {
     appSlug: string | undefined,
     values: Record<string, string>,
   ): Promise<{ subject: string; text: string; lines: MailLine[]; snapshot: string }> {
+    this.requireApp(appSlug);
     const custom =
       appSlug !== undefined && this.prisma !== undefined
         ? await this.prisma.appMailTemplate.findFirst({
@@ -426,6 +445,16 @@ export class MailService {
     // Der Nachweis (`MailDelivery.contentSnapshot`) bekommt den gerenderten Text mit maskierten Links und Passwörtern.
     const masked = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, SECRET_PLACEHOLDERS.includes(k) ? SNAPSHOT_MASK : v]));
     return { ...renderAppMail(template, all), snapshot: renderAppMail(template, masked).text };
+  }
+
+  /**
+   * Jede Kundenmail braucht eine App, die das Manifest kennt; sonst gälte still die Marke der Standard-App.
+   * shortcut: ohne ManifestService (nur Prüfläufe) entfällt die Prüfung; in Betrieb ist er immer da.
+   */
+  private requireApp(appSlug: string | undefined): asserts appSlug is string {
+    if (this.manifest !== undefined && (appSlug === undefined || this.manifest.app(appSlug) === undefined)) {
+      throw new MailAppUnknownError(appSlug);
+    }
   }
 
   /** Produktname (`{appName}` in den Texten) und Absendername der App; ohne bekannte App die Marke der Verwaltung. */
@@ -707,7 +736,7 @@ export class MailService {
     link: string,
     validDays: number,
     kind: 'trial' | 'paid' | 'demo',
-    appSlug?: string,
+    appSlug: string,
   ): Promise<SentMail> {
     const { name: appName } = this.appBrand(appSlug);
     const what =
@@ -738,7 +767,7 @@ export class MailService {
   async sendRegistrationRejected(
     email: string,
     companyName: string,
-    appSlug?: string,
+    appSlug: string,
   ): Promise<SentMail> {
     const content = await this.content('rejection', appSlug, { organisation: companyName });
     await this.send(
@@ -780,7 +809,7 @@ export class MailService {
     companyName: string,
     link: string,
     validDays: number,
-    appSlug?: string,
+    appSlug: string,
   ): Promise<SentMail> {
     const content = await this.content('intake', appSlug, { organisation: companyName, link, tage: String(validDays) });
     await this.send(
@@ -812,7 +841,7 @@ export class MailService {
     companyName: string,
     link: string,
     instanceUrl: string,
-    appSlug?: string,
+    appSlug: string,
   ): Promise<SentMail> {
     const content = await this.content('setup', appSlug, { organisation: companyName, link, adresse: instanceUrl });
     await this.send(
@@ -840,24 +869,25 @@ export class MailService {
     companyName: string,
     endDay: string,
     daysLeft: number,
-    appSlug?: string,
+    appSlug: string,
   ): Promise<{ subject: string; text: string; lines: MailLine[] }> {
     const when = daysLeft === 1 ? 'morgen' : `in ${daysLeft} Tagen`;
     return this.content('trial_reminder', appSlug, { organisation: companyName, ende: endDay, frist: when });
   }
 
   /** Wortlaut der Mitteilung „App pausiert wegen offener Rechnung", je App mit deren Produktnamen. Ohne Link und Geheimnis. */
-  async pausedContent(companyName: string, appSlug?: string): Promise<{ subject: string; text: string; lines: MailLine[] }> {
+  async pausedContent(companyName: string, appSlug: string): Promise<{ subject: string; text: string; lines: MailLine[] }> {
     return this.content('paused', appSlug, { organisation: companyName });
   }
 
   /** Wortlaut der Mitteilung „Testphase verlängert" (`endDay` lesbar formatiert). Ohne Link und Geheimnis. */
-  async trialExtendedContent(companyName: string, endDay: string, appSlug?: string): Promise<{ subject: string; text: string; lines: MailLine[] }> {
+  async trialExtendedContent(companyName: string, endDay: string, appSlug: string): Promise<{ subject: string; text: string; lines: MailLine[] }> {
     return this.content('trial_extended', appSlug, { organisation: companyName, ende: endDay });
   }
 
   /** Verschickt die Mitteilung „Testphase verlängert" (Wortlaut aus `trialExtendedContent`). */
-  async sendTrialExtended(email: string, content: { subject: string; text: string; lines?: MailLine[] }, appSlug?: string): Promise<void> {
+  async sendTrialExtended(email: string, content: { subject: string; text: string; lines?: MailLine[] }, appSlug: string): Promise<void> {
+    this.requireApp(appSlug);
     await this.send(email, content.subject, content.text, 'Testphase-Verlängerung', undefined, 'admin', undefined, appSlug, content.lines);
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Testphase-Verlängerung an ${email}`);
@@ -865,12 +895,14 @@ export class MailService {
   }
 
   /** Verschickt die Pause-Mitteilung (Wortlaut aus `pausedContent`). */
-  async sendPausedNotice(email: string, content: { subject: string; text: string; lines?: MailLine[] }, appSlug?: string): Promise<void> {
+  async sendPausedNotice(email: string, content: { subject: string; text: string; lines?: MailLine[] }, appSlug: string): Promise<void> {
+    this.requireApp(appSlug);
     await this.send(email, content.subject, content.text, 'Pause-Mitteilung', undefined, 'admin', PREHEADER_PAUSED, appSlug, content.lines);
   }
 
   /** Verschickt die Erinnerung (Wortlaut aus `trialReminderContent`). */
-  async sendTrialReminder(email: string, content: { subject: string; text: string; lines?: MailLine[] }, appSlug?: string): Promise<void> {
+  async sendTrialReminder(email: string, content: { subject: string; text: string; lines?: MailLine[] }, appSlug: string): Promise<void> {
+    this.requireApp(appSlug);
     await this.send(
       email,
       content.subject,
@@ -899,7 +931,7 @@ export class MailService {
    * nicht im Code: die Demo wird stündlich zurückgesetzt, es gibt dort nichts
    * zu schützen.
    */
-  async sendDemoAccess(email: string, appSlug?: string): Promise<SentMail> {
+  async sendDemoAccess(email: string, appSlug: string): Promise<SentMail> {
     // Betreff als Konstante, weil das Kontingent aus [W2] danach zählt.
     const url = this.config.get<string>('DEMO_URL');
     const user = this.config.get<string>('DEMO_LOGIN_USER');

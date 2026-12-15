@@ -1,6 +1,7 @@
 import type { ConfigService } from '@nestjs/config';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { IntakeAccessService } from './intake-access.service';
+import { MailAppUnknownError } from '../mail/mail.service';
 import { IntakeManagementService, type IntakeSendService } from './intake-send.service';
 
 function management(slugs: string[], endedSlugs: string[] = []) {
@@ -29,11 +30,17 @@ describe('Aufnahmelink erneut senden: Marke der App', () => {
     expect(send).toHaveBeenCalledWith('c1', 'Verein', 'a@example.com', actor, false, 'alpha');
   });
 
-  it('lässt sie weg, wenn die Organisation mehrere Apps hat oder keine', async () => {
-    for (const slugs of [['alpha', 'beta'], []]) {
-      const { service, send } = management(slugs);
-      await service.sendAgain('c1', actor);
-      expect(send).toHaveBeenCalledWith('c1', 'Verein', 'a@example.com', actor, false, undefined);
+  it('sendet nichts, wenn die App nicht eindeutig ist: mehrere Apps ohne Angabe, keine, oder eine fremde', async () => {
+    for (const [slugs, app] of [[['alpha', 'beta'], undefined], [[], undefined], [['alpha'], 'beta']] as const) {
+      const { service, send } = management([...slugs]);
+      await expect(service.sendAgain('c1', actor, app)).rejects.toBeInstanceOf(MailAppUnknownError);
+      expect(send).not.toHaveBeenCalled();
     }
+  });
+
+  it('nimmt bei mehreren Apps die gewählte', async () => {
+    const { service, send } = management(['alpha', 'beta']);
+    await service.sendAgain('c1', actor, 'beta');
+    expect(send).toHaveBeenCalledWith('c1', 'Verein', 'a@example.com', actor, false, 'beta');
   });
 });
