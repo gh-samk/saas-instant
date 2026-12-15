@@ -784,6 +784,7 @@ describe('Organisation vollständig löschen', () => {
     await prisma.invoice.create({
       data: {
         companyId: created.id,
+        subscriptionId: created.subscriptionId,
         invoiceDate: toDate(today()),
         servicePeriodFrom: toDate(today()),
         servicePeriodUntil: toDate(today()),
@@ -818,6 +819,7 @@ describe('Organisation vollständig löschen', () => {
     await prisma.invoice.create({
       data: {
         companyId: created.id,
+        subscriptionId: created.subscriptionId,
         invoiceDate: toDate(today()),
         servicePeriodFrom: toDate(today()),
         servicePeriodUntil: toDate(today()),

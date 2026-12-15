@@ -540,6 +540,7 @@ model Subscription {
 
   instance         Instance?
   instancePreviews InstancePreview[]
+  invoices         Invoice[]
 
   @@unique([companyId, appId])
   @@index([phase])
@@ -840,6 +841,9 @@ model Invoice {
   // Darstellung auf der Rechnung — dafür sind die Schnappschussfelder da.
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  /// Eine Rechnung gehört zu genau einem Abo und damit zu einer App; `companyId` ist dessen Organisation.
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
 
   // Bleibt null, solange die Rechnung Entwurf ist. Erst das Festschreiben
   // vergibt eine lückenlose Nummer.
@@ -980,10 +984,22 @@ model Invoice {
   lines InvoiceLine[]
 
   @@index([companyId])
+  @@index([subscriptionId])
   @@index([status])
   /// Faellige, noch offene Rechnungen sind eine abgeleitete Dashboard-Aufgabe
   /// und werden bei jedem Aufruf neu gesucht.
   @@index([dueDate])
+}
+
+/// Zähler des lückenlosen Nummernkreises je App und Jahr. Die Nummer wird in der Transaktion der Rechnung vergeben
+/// (`INSERT … ON CONFLICT DO UPDATE` sperrt die Zeile bis zum Ende der Transaktion; ein Rollback nimmt den Zähler zurück).
+model InvoiceCounter {
+  appId String
+  app   App    @relation(fields: [appId], references: [id], onDelete: Restrict)
+  year  Int
+  last  Int
+
+  @@id([appId, year])
 }
 
 model InvoiceLine {
@@ -1246,8 +1262,12 @@ model App {
   contractCheckPassed      Boolean?
   contractCheckedAt        DateTime?
   contractCheckResult      Json?
+  /// Kürzel des Rechnungsnummernkreises dieser App (2 bis 6 Zeichen, A-Z und 0-9, über alle Apps eindeutig), z. B. `TER`
+  /// für `TER-2026-0001`. Ohne Kürzel entsteht keine Rechnung; nach der ersten Rechnung ist es gesperrt.
+  invoicePrefix            String?        @unique
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
+  invoiceCounters InvoiceCounter[]
   priceList     PriceList?
   priceTiers    PriceTier[]
   subscriptions Subscription[]

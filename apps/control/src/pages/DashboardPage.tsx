@@ -150,7 +150,7 @@ function TaskDue({
  */
 function taskTarget(task: Task, t: TFunction, staff: boolean): { to?: string; label?: string } {
   // Eine App-Aufgabe hat keine Organisation: Sie führt in die Verwaltung der App.
-  if (task.kind === 'contract_unchecked' && task.appSlug) {
+  if ((task.kind === 'contract_unchecked' || task.kind === 'invoice_prefix_missing') && task.appSlug) {
     return { to: `/settings/apps/${encodeURIComponent(task.appSlug)}`, label: t('dashboard.openApp') };
   }
   if (!task.company) return {};
@@ -269,6 +269,8 @@ function taskGroups(t: TFunction): { value: string; label: string; kinds: TaskKi
         'price_info_missing',
         'tier_check',
         'document_tampered',
+        'invoice_prefix_missing',
+        'issuer_missing',
       ],
     },
     {

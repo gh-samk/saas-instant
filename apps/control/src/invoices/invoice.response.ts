@@ -73,6 +73,9 @@ export type PaymentState = (typeof PAYMENT_STATES)[number];
 export interface InvoiceResponse {
   id: string;
   companyId: string;
+  /** Das Abo, zu dem die Rechnung gehört (genau eines), und dessen App. */
+  subscriptionId: string;
+  app: { id: string; slug: string; name: string } | null;
   /**
    * Der HEUTIGE Name der Organisation — für Listen, nicht für den Beleg.
    *
@@ -162,6 +165,8 @@ export type InvoiceWithoutDocument = Omit<Invoice, 'pdfContent' | 'xmlContent' |
   cancellationInvoice?: { id: string } | null;
   /** Optional, weil nicht jeder Leseweg die Organisation mitlädt. */
   company?: { name: string } | null;
+  /** Das Abo mit seiner App; optional wie `company`. */
+  subscription?: { app: { id: string; slug: string; name: string } } | null;
 };
 
 function euro(value: Prisma.Decimal | null): string | null {
@@ -274,6 +279,8 @@ export function toInvoiceResponse(
   return {
     id: invoice.id,
     companyId: invoice.companyId,
+    subscriptionId: invoice.subscriptionId,
+    app: invoice.subscription?.app ?? null,
     companyName: invoice.company?.name ?? null,
     introduction: invoice.introduction,
     paymentNote: invoice.paymentNote,

@@ -36,7 +36,7 @@ import {
   BillingRunDto,
   PriceSuggestionQueryDto,
   InvoiceDraftUpdateDto,
-  InvoiceDraftDto,
+  InvoiceCreateDto,
   InvoiceMetricsDto,
   InvoiceListDto,
 } from './dto/invoice.dto';
@@ -108,24 +108,24 @@ export class InvoiceController {
     return this.invoices.listForCompany(id);
   }
 
-  @Post('companies/:id/invoices')
+  /** Legt einen Entwurf an; `subscriptionId` im Body bestimmt Abo, Organisation und App. */
+  @Post('invoices')
   @HttpCode(201)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   async draftCreate(
     @LoggedInUser() user: SessionUser,
-    @Param('id') id: string,
-    @Body() dto: InvoiceDraftDto,
+    @Body() dto: InvoiceCreateDto,
     @Req() req: Request,
   ): Promise<InvoiceResponse> {
     return this.invoices.draftCreate(
-      id,
+      dto.subscriptionId,
       dto,
       asActor(user),
       sourceFrom(req),
     );
   }
 
-  /** Rechnungslauf: EIN Entwurf mit je einem Posten je zahlendem Abo der Organisation. */
+  /** Rechnungslauf: je zahlendem Abo der Organisation EIN Entwurf. */
   @Post('companies/:id/invoices/billing-run')
   @HttpCode(201)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })

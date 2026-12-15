@@ -150,3 +150,10 @@ describe('Der Zeitraum je Posten', () => {
     expect(hits).toBe(1);
   });
 });
+
+describe('HTML-Maskierung im Beleg', () => {
+  it('maskiert auch Anführungszeichen und Apostroph, damit ein App-Name kein Attribut oder Markup aufbricht', () => {
+    const html = createHtml({ ...REASON, appName: `Sam's "App" <b>` });
+    expect(html).toContain('Sam&#39;s &quot;App&quot; &lt;b&gt;');
+  });
+});

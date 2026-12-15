@@ -10,10 +10,11 @@ import type { InquirySource } from '../common/inquiry-source';
 import { dayReadable } from '../common/calendar';
 import { writeSystemNote } from '../notes/system-note';
 import { CompanyNotFoundError } from '../companies/company.errors';
+import { SubscriptionNotFoundError } from '../subscriptions/subscription.errors';
+import { BILLABLE_PHASES } from '../subscriptions/subscription.status';
 import { PrismaService } from '../prisma/prisma.service';
-import { IssuerConfigService, isPlaceholderIssuer } from './document/issuer.config';
+import { IssuerConfigService } from './document/issuer.config';
 import { issuerLayoutSnapshot } from './document/issuer-mapping';
-import { validateIssuerProfile } from '@saas-instant/shared';
 import {
   type DateWindow,
   windowFrom,
@@ -36,8 +37,8 @@ import {
   InvoiceStatusMismatchError,
   InvoiceIncompleteError,
   PriceTierUnknownError,
-  InvoiceIssuerPlaceholderError,
-  InvoiceIssuerIncompleteError,
+  InvoicePrefixMissingError,
+  SubscriptionNotBillableError,
   CancellationNotCancellableError,
 } from './invoice.errors';
 import {
@@ -114,22 +115,24 @@ import {
 import type { InvoiceDraftDto } from './dto/invoice.dto';
 
 /**
- * Das Zahlungsziel einer Rechnung: das KÜRZESTE `paymentDueDays` aller Apps ihrer Posten, unabhängig von der
- * Reihenfolge der Posten. Ohne Posten mit App gilt die App des einzigen Abos der Organisation, ohne Abo die
- * Standard-App (UI 2.0: App-Auswahl). Entwurf und Festschreiben rechnen beide hier.
+ * Das Abo einer Rechnung: Organisation und App (Zahlungsziel, Nummernkreis). Ohne Kürzel der App entsteht keine Rechnung.
+ * Das Kürzel wird hier schon beim Entwurf geprüft, damit der Fehler vor dem Festschreiben kommt; vergeben wird die Nummer
+ * erst dort (`assignNextNumber`).
  */
-async function paymentDueDaysFor(
-  prices: PricingConfigService,
+async function subscriptionOf(
   db: Prisma.TransactionClient | PrismaService,
-  companyId: string,
-  appIds: readonly (string | null | undefined)[],
-): Promise<number> {
-  const explicit = [...new Set(appIds.filter((id): id is string => typeof id === 'string'))];
-  if (explicit.length > 0) return Math.min(...explicit.map((id) => prices.read(id).paymentDueDays));
-  const subs = await db.subscription.findMany({ where: { companyId }, select: { appId: true }, take: 2 });
-  // Mehrere Abos: keine Annahme über die App, die Posten müssen sie nennen.
-  if (subs.length > 1) throw new InvoiceIncompleteError(['Die Organisation hat mehrere Abos; die Posten brauchen eine App.']);
-  return prices.read(subs[0]?.appId).paymentDueDays;
+  subscriptionId: string,
+  /** Die Stornorechnung gehört zu einer vorhandenen Rechnung und prüft die Phase nicht. */
+  checkPhase = true,
+) {
+  const sub = await db.subscription.findUnique({
+    where: { id: subscriptionId },
+    select: { companyId: true, appId: true, phase: true, app: { select: { name: true, invoicePrefix: true } } },
+  });
+  if (!sub) throw new SubscriptionNotFoundError();
+  if (checkPhase && !BILLABLE_PHASES.includes(sub.phase)) throw new SubscriptionNotBillableError(sub.phase);
+  if (sub.app.invoicePrefix === null) throw new InvoicePrefixMissingError(sub.app.name);
+  return sub;
 }
 
 /** Wer die Handlung ausgelöst hat — dieselbe Form wie im InstanzService. */
@@ -388,7 +391,7 @@ export class InvoiceService {
    * Festschreiben (R2).
    */
   async draftCreate(
-    companyId: string,
+    subscriptionId: string,
     dto: InvoiceDraftDto,
     actor: Actor,
     source: InquirySource,
@@ -396,10 +399,10 @@ export class InvoiceService {
     outer?: Prisma.TransactionClient,
   ): Promise<InvoiceResponse> {
     const insert = async (tx: Prisma.TransactionClient): Promise<string> => {
-      const paymentDueDays = await paymentDueDaysFor(this.prices, tx, companyId, dto.lines.map((p) => p.appId));
-      const data = await this.draftData(companyId, dto, paymentDueDays, tx);
+      const { companyId, appId } = await subscriptionOf(tx, subscriptionId);
+      const data = await this.draftData(companyId, appId, dto, tx);
       const created = await tx.invoice.create({
-        data: { companyId, ...data.invoice },
+        data: { companyId, subscriptionId, ...data.invoice },
         select: { id: true },
       });
       await tx.invoiceLine.createMany({
@@ -418,6 +421,7 @@ export class InvoiceService {
           // hat keinen Löschweg.
           afterValue: {
             companyId,
+            subscriptionId,
             invoiceDate: dto.invoiceDate,
             servicePeriodFrom: dto.servicePeriodFrom,
             servicePeriodUntil: dto.servicePeriodUntil,
@@ -448,13 +452,8 @@ export class InvoiceService {
   ): Promise<InvoiceResponse> {
     await this.prisma.$transaction(async (tx) => {
       const before = await this.lockAndCheck(tx, id, DRAFT);
-      const paymentDueDays = await paymentDueDaysFor(this.prices, tx, before.companyId, dto.lines.map((p) => p.appId));
-      const data = await this.draftData(
-        before.companyId,
-        dto,
-        paymentDueDays,
-        tx,
-      );
+      const { appId } = await subscriptionOf(tx, before.subscriptionId);
+      const data = await this.draftData(before.companyId, appId, dto, tx);
 
       await tx.invoice.update({ where: { id }, data: data.invoice });
       // Posten eines ENTWURFS. Der einzige Löschaufruf gegen
@@ -588,22 +587,17 @@ export class InvoiceService {
         if (!company) throw new CompanyNotFoundError();
 
         const recipient = recipientSnapshot(company);
-        const issuerNow = await this.issuer.current();
+        const subscription = await subscriptionOf(tx, draft.subscriptionId);
+        // PLATZHALTER-AUSSTELLER und PFLICHTANGABEN JE RECHTSFORM (Einstellungen → Firmendaten): kein Beleg. Geprüft VOR
+        // der Nummernvergabe, damit keine Nummer für ein Muster verbraucht wird.
+        const issuerNow = await this.issuer.usable();
         const issuerConfig = issuerNow.issuer;
-        // PLATZHALTER-AUSSTELLER: kein Beleg. Geprüft VOR der Nummernvergabe,
-        // damit keine Nummer für ein Muster verbraucht wird.
-        if (isPlaceholderIssuer(issuerConfig)) {
-          throw new InvoiceIssuerPlaceholderError();
-        }
-        // DIE PFLICHTANGABEN JE RECHTSFORM (Einstellungen → Firmendaten),
-        // ebenfalls VOR der Nummernvergabe. Jedes fehlende Feld wird genannt.
-        const issuerIssues = validateIssuerProfile(issuerNow.profile);
-        if (issuerIssues.length > 0) {
-          throw new InvoiceIssuerIncompleteError(issuerIssues);
-        }
         const issuerData = {
           ...issuerSnapshot(issuerConfig),
-          issuerLayout: issuerLayoutSnapshot(issuerNow) as unknown as Prisma.InputJsonValue,
+          issuerLayout: issuerLayoutSnapshot(
+            issuerNow,
+            subscription.app.name,
+          ) as unknown as Prisma.InputJsonValue,
         };
         const linesCount = await tx.invoiceLine.count({
           where: { invoiceId: id },
@@ -634,7 +628,8 @@ export class InvoiceService {
         // gehört in den Kreis des alten Jahres. Sonst entstünde dort eine
         // Lücke — die Nummer wäre vergeben, die Rechnung stünde im neuen Jahr.
         const year = Number(dateStringFromDate(draft.invoiceDate).slice(0, 4));
-        const invoiceNumber = await assignNextNumber(tx, year);
+        const { appId } = subscription;
+        const invoiceNumber = await assignNextNumber(tx, appId, year);
 
         // [M16] Eine aus dem Zahlungsziel abgeleitete Fälligkeit wird mit dem
         // dann geltenden Ziel aus dem Rechnungsdatum neu gebildet; eine von
@@ -645,12 +640,7 @@ export class InvoiceService {
           ? dateStringFromDate(draft.dueDate)
           : datePlusDays(
               invoiceDay,
-              await paymentDueDaysFor(
-                this.prices,
-                tx,
-                draft.companyId,
-                (await tx.invoiceLine.findMany({ where: { invoiceId: id }, select: { appId: true } })).map((l) => l.appId),
-              ),
+              this.prices.read(subscription.appId).paymentDueDays,
             );
         if (dueDay < invoiceDay) {
           throw new InvoiceIncompleteError([
@@ -749,7 +739,8 @@ export class InvoiceService {
     actor: Actor,
     source: InquirySource,
   ): Promise<{ original: InvoiceResponse; cancellation: InvoiceResponse }> {
-    const todayDay = today();
+    // Datum und Kreisjahr der Stornorechnung nach deutscher Zeit, wie die Aufbewahrungsfrist beim Festschreiben.
+    const todayDay = dayInBerlin(new Date());
 
     const cancellationId = await this.prisma.$transaction(
       async (tx) => {
@@ -778,12 +769,15 @@ export class InvoiceService {
           orderBy: LINE_ORDER,
         });
 
+        // Die Stornorechnung steht im Nummernkreis der App des Originals.
+        const { appId } = await subscriptionOf(tx, original.subscriptionId, false);
         const year = Number(todayDay.slice(0, 4));
-        const invoiceNumber = await assignNextNumber(tx, year);
+        const invoiceNumber = await assignNextNumber(tx, appId, year);
 
         const cancellation = await tx.invoice.create({
           data: {
             companyId: original.companyId,
+            subscriptionId: original.subscriptionId,
             invoiceNumber,
             status: 'finalized',
             finalizedAt: new Date(),
@@ -973,11 +967,11 @@ export class InvoiceService {
   /** Rechnet den Entwurf durch und formt die Datenbankfelder. */
   private async draftData(
     companyId: string,
+    appId: string,
     dto: InvoiceDraftDto,
-    paymentDueDays: number,
     db: Prisma.TransactionClient | PrismaService = this.prisma,
   ): Promise<{
-    invoice: Omit<Prisma.InvoiceUncheckedCreateInput, 'companyId'>;
+    invoice: Omit<Prisma.InvoiceUncheckedCreateInput, 'companyId' | 'subscriptionId'>;
     lines: Omit<Prisma.InvoiceLineUncheckedCreateInput, 'invoiceId'>[];
     sumGrossCent: number;
   }> {
@@ -1078,23 +1072,13 @@ export class InvoiceService {
     // Preisstufe je Posten: der Schlüssel muss in der Preisliste stehen (auch
     // archiviert — ein Entwurf darf eine ältere Stufe weiterführen); das
     // Etikett kommt aus der Preisliste, nicht vom Client.
-    const subs = await db.subscription.findMany({ where: { companyId }, select: { appId: true } });
-    const known = new Set(
-      (await db.app.findMany({ where: { id: { in: dto.lines.flatMap((p) => (p.appId ? [p.appId] : [])) } }, select: { id: true } })).map(
-        (a) => a.id,
-      ),
+    // Alle Posten gehören zur App des Abos; eine andere App am Posten ist ein Fehler, keine stille Korrektur.
+    const otherApp = dto.lines.flatMap((p, i) =>
+      p.appId && p.appId !== appId ? [`Posten ${i + 1}: Die Rechnung gehört zur App des Abos, nicht zu einer anderen App.`] : [],
     );
-    const unknownApp = dto.lines.flatMap((p, i) =>
-      p.appId && !known.has(p.appId) ? [`Posten ${i + 1}: Die App gibt es nicht.`] : [],
-    );
-    if (unknownApp.length > 0) throw new InvoiceIncompleteError(unknownApp);
-    const tierOfLine = dto.lines.map((p, i) => {
+    if (otherApp.length > 0) throw new InvoiceIncompleteError(otherApp);
+    const tierOfLine = dto.lines.map((p) => {
       if (!p.priceTierKey) return { key: null, label: null };
-      // Die Stufe gehört zur Preisliste der App des Postens; ohne App gilt das einzige Abo (UI 2.0: App-Auswahl).
-      const appId = p.appId ?? (subs.length === 1 ? subs[0]!.appId : undefined);
-      if (appId === undefined) {
-        throw new InvoiceIncompleteError([`Posten ${i + 1}: Zur Preisstufe fehlt die App.`]);
-      }
       const tier = this.prices.tier(p.priceTierKey, appId);
       if (tier === null) throw new PriceTierUnknownError(p.priceTierKey);
       return { key: tier.key, label: tier.label };
@@ -1104,7 +1088,7 @@ export class InvoiceService {
     // Vor dem Rechnungsdatum ist sie nie sinnvoll (die Rechnung wäre mit
     // Ausstellung überfällig) und wird hier wie beim Festschreiben abgewiesen.
     const dueDateManual = dto.dueDate !== undefined;
-    const due = dto.dueDate ?? datePlusDays(dto.invoiceDate, paymentDueDays);
+    const due = dto.dueDate ?? datePlusDays(dto.invoiceDate, this.prices.read(appId).paymentDueDays);
     if (due < dto.invoiceDate) {
       throw new InvoiceIncompleteError([
         'Die Fälligkeit liegt vor dem Rechnungsdatum.',
@@ -1144,7 +1128,7 @@ export class InvoiceService {
         // [M11] Eingabereihenfolge festhalten; ab 0.
         position: index,
         label: p.label,
-        appId: dto.lines[index]?.appId ?? null,
+        appId,
         priceTierKey: tierOfLine[index]?.key ?? null,
         priceTierLabel: tierOfLine[index]?.label ?? null,
         // [H2]: WIRD JETZT GESPEICHERT. Vorher endete die Angabe hier und im
@@ -1211,6 +1195,10 @@ export function retentionEnd(finalizedAt: Date, years: number): Date {
  * 00:30 Uhr am 1.1. = 23:30 UTC des Vortags) ins falsche Jahr und verkürzte
  * die Aufbewahrungsfrist um ein Jahr. Maßgeblich ist der deutsche Kalender.
  */
+export function dayInBerlin(at: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+}
+
 export function yearInBerlin(at: Date): number {
   const year = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Europe/Berlin',

@@ -119,6 +119,8 @@ const SUGGESTION: PriceSuggestion = {
 const DRAFT: Invoice = {
   id: DRAFT_ID,
   companyId: ORG,
+  subscriptionId: 'abo-1',
+  app: { id: 'app-1', slug: 'termind', name: 'Termind' },
   companyName: 'Kollektiv Grünspecht e. V.',
   introduction: null,
   paymentNote: null,

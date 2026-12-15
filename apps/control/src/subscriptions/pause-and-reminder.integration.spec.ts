@@ -73,6 +73,7 @@ async function payingWithInvoice(label: string, overdueDays: number, options: { 
   const invoice = await prisma.invoice.create({
     data: {
       companyId: company.id,
+      subscriptionId: company.subscriptionId,
       invoiceNumber: `${PREFIX}-${label}`,
       invoiceDate: due,
       servicePeriodFrom: due,

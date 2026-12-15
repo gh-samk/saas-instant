@@ -44,7 +44,7 @@ function setup(numbers: string[] = []) {
         'finalizedAt' in args.where
           ? args.cursor
             ? []
-            : [documentRow({ id: 'inv-1', invoiceNumber: '2026-001', pdf: 'mismatch', xml: 'ok', xrechnung: 'ok' })]
+            : [documentRow({ id: 'inv-1', invoiceNumber: 'TER-2026-0001', pdf: 'mismatch', xml: 'ok', xrechnung: 'ok' })]
           : numbers.map((invoiceNumber) => ({ invoiceNumber })),
       ),
     },
@@ -107,13 +107,13 @@ describe('Naechtlicher Integritaetslauf: Dedupe je Rechnung', () => {
     expect(audit.log).toHaveBeenCalledTimes(2);
   });
 
-  it('gilt auch fuer Luecken im Nummernkreis (je Jahr)', async () => {
-    const { audit, run } = setup(['2026-001', '2026-003']);
+  it('gilt auch fuer Luecken im Nummernkreis (je App und Jahr)', async () => {
+    const { audit, run } = setup(['TER-2026-0001', 'TER-2026-0003']);
     const first = await run(NOW);
-    expect(first.gapYears).toEqual([2026]);
+    expect(first.gapCircles).toEqual(['TER-2026']);
     expect(first.audited).toBe(2);
     const second = await run(new Date(NOW.getTime() + DAY));
-    expect(second.gapYears).toEqual([2026]);
+    expect(second.gapCircles).toEqual(['TER-2026']);
     expect(second.audited).toBe(0);
     expect(audit.log).toHaveBeenCalledTimes(2);
   });

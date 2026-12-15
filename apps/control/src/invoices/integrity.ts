@@ -83,6 +83,8 @@ export function isFailure(status: DocumentStatus): boolean {
 }
 
 export interface NumberGap {
+  /** Der Nummernkreis: `KÜRZEL-JJJJ` (je App und Jahr ein eigener). */
+  circle: string;
   year: number;
   /** Fehlende laufende Nummern, aufsteigend (hoechstens `maxListed`). */
   missing: number[];
@@ -94,25 +96,26 @@ export interface NumberGap {
 
 export interface NumberCheckResult {
   gaps: NumberGap[];
-  /** Nummern, die nicht dem Format `JJJJ-NNN` entsprechen. */
+  /** Nummern, die nicht dem Format `KÜRZEL-JJJJ-NNNN` entsprechen. */
   unparseable: string[];
   /** Doppelte Nummern (kann die Unique-Constraint verhindern; Pruefung bleibt). */
   duplicates: string[];
 }
 
 /**
- * Luecken im Nummernkreis, je Jahr.
+ * Luecken im Nummernkreis, je App und Jahr.
  *
- * Erwartet: Je Jahr sind die laufenden Nummern 1..max vollstaendig vergeben
- * (der Kreis ist luckenlos, R2). `onlyYear` beschraenkt die Pruefung auf ein
- * Jahr; die uebrigen Nummern werden dann ignoriert.
+ * Erwartet: Je Kreis (`KÜRZEL-JJJJ`) sind die laufenden Nummern 1..max
+ * vollstaendig vergeben (der Kreis ist luckenlos, R2). `onlyCircle`
+ * beschraenkt die Pruefung auf einen Kreis; die uebrigen Nummern werden dann
+ * ignoriert.
  */
 export function findNumberGaps(
   numbers: readonly string[],
-  options: { onlyYear?: number; maxListed?: number } = {},
+  options: { onlyCircle?: string; maxListed?: number } = {},
 ): NumberCheckResult {
   const maxListed = options.maxListed ?? 50;
-  const byYear = new Map<number, Set<number>>();
+  const byCircle = new Map<string, Set<number>>();
   const unparseable: string[] = [];
   const seen = new Set<string>();
   const duplicates: string[] = [];
@@ -128,17 +131,19 @@ export function findNumberGaps(
       unparseable.push(number);
       continue;
     }
-    if (options.onlyYear !== undefined && parts.year !== options.onlyYear) {
+    const circle = `${parts.prefix}-${parts.year}`;
+    if (options.onlyCircle !== undefined && circle !== options.onlyCircle) {
       continue;
     }
-    const set = byYear.get(parts.year) ?? new Set<number>();
+    const set = byCircle.get(circle) ?? new Set<number>();
     set.add(parts.running);
-    byYear.set(parts.year, set);
+    byCircle.set(circle, set);
   }
 
   const gaps: NumberGap[] = [];
-  for (const year of [...byYear.keys()].sort((a, b) => a - b)) {
-    const set = byYear.get(year) as Set<number>;
+  for (const circle of [...byCircle.keys()].sort()) {
+    const set = byCircle.get(circle) as Set<number>;
+    const year = Number(circle.slice(-4));
     const highest = Math.max(...set);
     const missing: number[] = [];
     let missingTotal = 0;
@@ -148,7 +153,7 @@ export function findNumberGaps(
         if (missing.length < maxListed) missing.push(n);
       }
     }
-    if (missingTotal > 0) gaps.push({ year, missing, missingTotal, highest });
+    if (missingTotal > 0) gaps.push({ circle, year, missing, missingTotal, highest });
   }
   return { gaps, unparseable, duplicates };
 }

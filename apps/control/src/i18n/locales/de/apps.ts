@@ -30,6 +30,21 @@ export default {
   tabAccess: 'Zugangswege',
   tabPrices: 'Preise',
   tabMails: 'Mails',
+  tabInvoices: 'Rechnungen',
+
+  // --- Reiter „Rechnungen"
+  invoiceTitle: 'Rechnungsnummern',
+  invoiceIntro: 'Jede App hat ihren eigenen, lückenlosen Nummernkreis im Format KÜRZEL-JJJJ-NNNN. Ohne Kürzel lässt sich für diese App keine Rechnung erzeugen.',
+  invoicePrefixLabel: 'Kürzel',
+  invoicePrefixExample: 'Beispiel: {prefix}-2026-0001',
+  invoicePrefixHint: '2 bis 6 Zeichen, Großbuchstaben A–Z und Ziffern 0–9, über alle Apps eindeutig. Nach der ersten Rechnung lässt es sich nicht mehr ändern.',
+  invoicePrefixMissing: 'Noch kein Kürzel: Für diese App entsteht keine Rechnung. 2 bis 6 Zeichen, A–Z und 0–9, über alle Apps eindeutig; nach der ersten Rechnung gesperrt.',
+  invoicePrefixLocked: 'Es gibt schon eine Rechnung mit diesem Kürzel. Es lässt sich nicht mehr ändern.',
+  invoicePrefixSave: 'Kürzel speichern',
+  invoicePrefixSaved: 'Kürzel gespeichert.',
+  invoicePrefixFailed: 'Das Kürzel konnte nicht gespeichert werden.',
+  invoicePrefixSaveTitle: 'Rechnungskürzel speichern',
+  invoicePrefixDeclaration: 'Das Kürzel steht auf jeder Rechnungsnummer der App und ist nach der ersten Rechnung gesperrt. Bestätige deshalb noch einmal, dass du es bist.',
 
   // --- Reiter „Mails"
   mailsTitle: 'Mails von {name}',

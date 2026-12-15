@@ -63,54 +63,57 @@ describe('checkDocument (Hash-Vergleich)', () => {
 
 describe('findNumberGaps (Nummernkreis)', () => {
   it('meldet nichts bei lueckenlosem Kreis', () => {
-    const result = findNumberGaps(['2026-001', '2026-002', '2026-003']);
+    const result = findNumberGaps(['TER-2026-0001', 'TER-2026-0002', 'TER-2026-0003']);
     expect(result).toEqual({ gaps: [], unparseable: [], duplicates: [] });
   });
 
-  it('findet fehlende Nummern je Jahr', () => {
+  it('findet fehlende Nummern je App und Jahr', () => {
     const result = findNumberGaps([
-      '2025-001',
-      '2025-002',
-      '2026-001',
-      '2026-004',
-      '2026-005',
+      'TER-2025-0001',
+      'TER-2025-0002',
+      'TER-2026-0001',
+      'TER-2026-0004',
+      'TER-2026-0005',
+      // Eine andere App hat ihren eigenen Kreis: Dort ist alles in Ordnung.
+      'HYS-2026-0001',
+      'HYS-2026-0002',
     ]);
     expect(result.gaps).toEqual([
-      { year: 2026, missing: [2, 3], missingTotal: 2, highest: 5 },
+      { circle: 'TER-2026', year: 2026, missing: [2, 3], missingTotal: 2, highest: 5 },
     ]);
   });
 
-  it('vergleicht numerisch: 2026-1000 steht hinter 2026-999', () => {
-    const numbers = Array.from({ length: 1000 }, (_, i) =>
-      `2026-${String(i + 1).padStart(3, '0')}`,
+  it('vergleicht numerisch: 10000 steht hinter 9999', () => {
+    const numbers = Array.from({ length: 10_000 }, (_, i) =>
+      `TER-2026-${String(i + 1).padStart(4, '0')}`,
     );
     expect(findNumberGaps(numbers).gaps).toEqual([]);
   });
 
-  it('beschraenkt auf ein Jahr', () => {
-    const result = findNumberGaps(['2025-002', '2026-001'], { onlyYear: 2026 });
+  it('beschraenkt auf einen Kreis', () => {
+    const result = findNumberGaps(['TER-2025-0002', 'HYS-2026-0002', 'TER-2026-0001'], { onlyCircle: 'TER-2026' });
     expect(result.gaps).toEqual([]);
   });
 
   it('meldet unlesbare und doppelte Nummern', () => {
-    const result = findNumberGaps(['2026-001', 'ABC', '2026-001']);
+    const result = findNumberGaps(['TER-2026-0001', 'ABC', 'TER-2026-0001']);
     expect(result.unparseable).toEqual(['ABC']);
-    expect(result.duplicates).toEqual(['2026-001']);
+    expect(result.duplicates).toEqual(['TER-2026-0001']);
   });
 
   it('kappt die Liste der fehlenden Nummern, zaehlt aber alle', () => {
-    const result = findNumberGaps(['2026-100'], { maxListed: 5 });
+    const result = findNumberGaps(['TER-2026-0100'], { maxListed: 5 });
     expect(result.gaps[0]).toMatchObject({ missingTotal: 99, highest: 100 });
     expect(result.gaps[0]?.missing).toEqual([1, 2, 3, 4, 5]);
   });
 
   it('sequenceLine: ok / gap', () => {
-    expect(sequenceLine(findNumberGaps(['2026-001']))).toEqual({
+    expect(sequenceLine(findNumberGaps(['TER-2026-0001']))).toEqual({
       check: 'number_sequence',
       ok: true,
       status: 'ok',
     });
-    const bad = sequenceLine(findNumberGaps(['2026-002']));
+    const bad = sequenceLine(findNumberGaps(['TER-2026-0002']));
     expect(bad.ok).toBe(false);
     expect(bad.status).toBe('gap');
     expect(bad.detail).toBeDefined();

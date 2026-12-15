@@ -80,6 +80,8 @@ export default {
   'tasks.companyNameMismatch': 'Abweichende Organisationsnamen',
   'tasks.invoiceOverdue': 'Überfällige Rechnungen',
   'tasks.invoiceDue': 'Fällige Rechnungen',
+  'tasks.invoicePrefixMissing': 'Rechnungskürzel fehlt',
+  'tasks.issuerMissing': 'Aussteller-Profil fehlt',
   'tasks.tierCheck': 'Zu prüfende Preisstufen',
   'tasks.outboxDisrupted': 'Gestörter Postausgang',
   'tasks.documentTampered': 'Beanstandete Belege',

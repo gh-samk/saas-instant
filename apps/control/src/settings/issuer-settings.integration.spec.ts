@@ -140,7 +140,7 @@ const complete = (form: LegalForm): IssuerProfile => ({
 });
 
 async function draft(svc: InvoiceService, label: string) {
-  const created = await createCompany(PREFIX, {
+  const created = await createCompany(PREFIX, { status: 'paying',
     street: 'Ziegelgasse',
     houseNumber: '14',
     postalCode: '99423',
@@ -149,7 +149,7 @@ async function draft(svc: InvoiceService, label: string) {
     contactEmail: `${label}@example.com`,
   });
   const invoice = await svc.draftCreate(
-    created.id,
+    created.subscriptionId,
     {
       invoiceDate: INVOICE_DATE,
       servicePeriodFrom: INVOICE_DATE,

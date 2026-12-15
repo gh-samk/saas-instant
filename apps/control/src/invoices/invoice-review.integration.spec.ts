@@ -85,7 +85,7 @@ const line = (label: string, unitPriceNetCent = 38_500): LineInput => ({
 });
 
 async function companyWithAddress(label: string, override = {}) {
-  return createCompany(PREFIX, {
+  return createCompany(PREFIX, { status: 'paying',
     street: 'Ziegelgasse',
     houseNumber: '14',
     postalCode: '99423',
@@ -108,7 +108,7 @@ async function draft(
   const company = await companyWithAddress(label, options.company);
   const invoiceDate = options.invoiceDate ?? `${YEAR}-03-01`;
   const created = await service.draftCreate(
-    company.id,
+    company.subscriptionId,
     {
       invoiceDate,
       servicePeriodFrom: invoiceDate,
@@ -229,7 +229,7 @@ describe('[M16] Fälligkeit folgt dem Rechnungsdatum', () => {
     const company = await companyWithAddress('faellig-vor');
     await expect(
       service.draftCreate(
-        company.id,
+        company.subscriptionId,
         {
           invoiceDate: `${YEAR}-03-10`,
           servicePeriodFrom: `${YEAR}-03-01`,

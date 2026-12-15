@@ -7,6 +7,7 @@ import { AppContractTab } from '../components/AppContractTab';
 import { AppFlowTab } from '../components/AppFlowTab';
 import { AppMailsTab } from '../components/AppMailsTab';
 import { AppUpdatesTab } from '../components/AppUpdatesTab';
+import { AppInvoiceTab } from '../components/AppInvoiceTab';
 import { AppIcon } from '../components/AppIcon';
 import { PricesCard } from '../components/PricesCard';
 import { useAuth } from '../context/AuthContext';
@@ -91,6 +92,11 @@ export function AppDetailPage() {
               key: 'flow',
               title: t('apps.tabFlow'),
               content: <AppFlowTab app={app} totpPossible={totpPossible} onSaved={setApp} />,
+            },
+            {
+              key: 'invoices',
+              title: t('apps.tabInvoices'),
+              content: <AppInvoiceTab app={app} totpPossible={totpPossible} onSaved={setApp} />,
             },
             {
               key: 'updates',

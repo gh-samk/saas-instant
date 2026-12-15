@@ -32,7 +32,9 @@ function h(text: string | number): string {
   return String(text)
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
 /** `2026-08-31` → `31.08.2026` */
@@ -115,6 +117,7 @@ export function createHtml(r: InvoiceDocument, profile: LayoutProfile = 'EN16931
 
   const meta: Array<[string, string]> = [
     ['Nummer', h(r.number)],
+    ...(r.appName ? ([['App', h(r.appName)]] as Array<[string, string]>) : []),
     ['Datum', dateAsText(r.invoiceDate)],
     ['Zeitraum', periodAsText(r.servicePeriod.from, r.servicePeriod.until)],
     ['Fällig am', dateAsText(r.dueAt)],

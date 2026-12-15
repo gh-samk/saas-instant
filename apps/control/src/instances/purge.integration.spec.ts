@@ -93,6 +93,7 @@ async function archived(
     await prisma.invoice.create({
       data: {
         companyId: company.id,
+        subscriptionId: company.subscriptionId,
         invoiceDate: new Date('2026-05-01'),
         servicePeriodFrom: new Date('2026-05-01'),
         servicePeriodUntil: new Date('2026-05-31'),
@@ -353,6 +354,7 @@ describe('Löschung nach 14 Tagen', () => {
     await prisma.invoice.create({
       data: {
         companyId: exact.id,
+        subscriptionId: exact.subscriptionId,
         invoiceDate: new Date('2026-05-01'),
         servicePeriodFrom: new Date('2026-05-01'),
         servicePeriodUntil: new Date('2026-05-31'),

@@ -33,9 +33,9 @@ import { SubscriptionService } from './subscription.service';
  * Abos gegen eine ECHTE Postgres-Datenbank.
  *
  * Der Kern ist der Fall „eine Organisation, zwei Apps": zwei Abos, zwei
- * Instanzen, und der Rechnungslauf macht daraus EINE Rechnung mit einer
- * Position je zahlendem Abo — mit dem Preis der Preisliste der jeweiligen App
- * und aus EINEM Nummernkreis.
+ * Instanzen, und der Rechnungslauf macht daraus je zahlendem Abo EINE Rechnung
+ * — mit dem Preis der Preisliste der jeweiligen App und aus dem Nummernkreis
+ * der App.
  */
 
 jest.setTimeout(120_000);
@@ -94,8 +94,8 @@ let appA: { id: string };
 let appB: { id: string };
 
 beforeAll(async () => {
-  appA = await ensureApp(SLUG_A);
-  appB = await ensureApp(SLUG_B);
+  appA = await ensureApp(SLUG_A, 'SBA');
+  appB = await ensureApp(SLUG_B, 'SBB');
   // Zweite App: andere Testdauer — Grundlage für die Prüfung „Dauer aus App.trialDays".
   await prisma.app.update({ where: { id: appB.id }, data: { trialDays: 7 } });
   // Die Demo ist nur in App A eingeschaltet (App B: abgeschaltet, siehe „Demo je App“).
@@ -159,7 +159,7 @@ const periodOf = (year: number) => ({
 });
 
 describe('Eine Organisation, zwei Apps', () => {
-  it('führt zwei Abos und zwei Instanzen; der Rechnungslauf macht EINE Rechnung mit zwei Posten, die nächste hat die nächste Nummer', async () => {
+  it('führt zwei Abos und zwei Instanzen; der Rechnungslauf macht je Abo eine Rechnung, jede in ihrem Nummernkreis', async () => {
     const company = await companyWithAddress('zwei-apps');
     const tierKey = prices.read(appA.id).tiers[0]!.key;
     const subA = await subscribe(company.id, SLUG_A, 'paying', { priceTier: tierKey, paymentInterval: 'monthly' });
@@ -177,27 +177,26 @@ describe('Eine Organisation, zwei Apps', () => {
     // Der Rechnungslauf bildet nur Posten, deren Rhythmus zum Leistungszeitraum passt: der Monat trifft das
     // Monatsabo, das Jahresabo wird gemeldet und fehlt (je Zeitraum ein Lauf).
     const draftOne = await billing.run(company.id, periodOf(YEAR), actor, SOURCE);
-    expect(draftOne.lines).toHaveLength(1);
+    expect(draftOne.drafts).toHaveLength(1);
     expect(draftOne.omitted).toHaveLength(1);
     const euro = (cent: number) => (cent / 100).toFixed(2);
-    expect(draftOne.lines[0]).toMatchObject({
+    expect(draftOne.drafts[0]!.lines[0]).toMatchObject({
       appId: appA.id,
       unit: 'MON',
       unitPriceNet: euro(prices.read(appA.id).tiers[0]!.monthlyCent),
     });
-    const first = await invoices.finalize(draftOne.id, actor, SOURCE);
+    const first = await invoices.finalize(draftOne.drafts[0]!.id, actor, SOURCE);
 
     // Das Jahr trifft das Jahresabo (Preis aus der Preisliste der App, Einheit ANN); das Monatsabo fehlt dort.
     const year = { ...periodOf(YEAR), servicePeriodFrom: `${YEAR}-01-01`, servicePeriodUntil: `${YEAR}-12-31` };
     const draftTwo = await billing.run(company.id, year, actor, SOURCE);
-    expect(draftTwo.lines).toHaveLength(1);
-    expect(draftTwo.lines[0]).toMatchObject({ appId: appB.id, unit: 'ANN', unitPriceNet: euro(77_777) });
+    expect(draftTwo.drafts).toHaveLength(1);
+    expect(draftTwo.drafts[0]!.lines[0]).toMatchObject({ appId: appB.id, unit: 'ANN', unitPriceNet: euro(77_777) });
     expect(await prisma.invoice.count({ where: { companyId: company.id } })).toBe(2);
-    const second = await invoices.finalize(draftTwo.id, actor, SOURCE);
-    const one = splitNumber(first.invoiceNumber!)!;
-    const two = splitNumber(second.invoiceNumber!)!;
-    expect(one.year).toBe(YEAR);
-    expect(two).toEqual({ year: YEAR, running: one.running + 1 });
+    const second = await invoices.finalize(draftTwo.drafts[0]!.id, actor, SOURCE);
+    // Zwei Apps, zwei Nummernkreise: jede Rechnung trägt das Kürzel ihrer App und beginnt bei 1.
+    expect(splitNumber(first.invoiceNumber!)).toEqual({ prefix: 'SBA', year: YEAR, running: 1 });
+    expect(splitNumber(second.invoiceNumber!)).toEqual({ prefix: 'SBB', year: YEAR, running: 1 });
   });
 
   it('bietet den Preisvorschlag je Abo an und verlangt bei mehreren Abos die App', async () => {
@@ -221,8 +220,8 @@ describe('Rechnungslauf', () => {
     await subscribe(company.id, SLUG_B, 'exempt', { priceTier: tierKey, paymentInterval: 'monthly' });
 
     const draft = await billing.run(company.id, periodOf(YEAR), actor, SOURCE);
-    expect(draft.lines).toHaveLength(1);
-    expect(draft.lines[0]!.appId).toBe(appA.id);
+    expect(draft.drafts).toHaveLength(1);
+    expect(draft.drafts[0]!.lines[0]!.appId).toBe(appA.id);
   });
 
   it('weist ab, wenn nichts zu berechnen ist oder ein zahlendes Abo keinen Preis hat — und legt dann nichts an', async () => {
@@ -267,26 +266,29 @@ describe('Abgeleiteter Status der Organisation', () => {
   });
 });
 
-describe('Rechnungslauf: Sammelrechnung', () => {
-  it('zwei zahlende Abos zweier Apps im selben Rhythmus: EINE Rechnung mit zwei Posten, je mit der richtigen App, Nummer fortlaufend', async () => {
+describe('Rechnungslauf: je Abo eine Rechnung', () => {
+  it('zwei zahlende Abos zweier Apps im selben Rhythmus: zwei Entwürfe, je mit der richtigen App, Nummern je App fortlaufend', async () => {
     const company = await companyWithAddress('sammel');
     const tierKey = prices.read(appA.id).tiers[0]!.key;
     await subscribe(company.id, SLUG_A, 'paying', { priceTier: tierKey, paymentInterval: 'monthly' });
     await subscribe(company.id, SLUG_B, 'paying', { priceTier: tierKey, paymentInterval: 'monthly' });
 
-    const draft = await billing.run(company.id, periodOf(YEAR), actor, SOURCE);
-    expect(draft.omitted).toEqual([]);
-    expect(draft.lines).toHaveLength(2);
-    expect(draft.lines.map((l) => l.appId).sort()).toEqual([appA.id, appB.id].sort());
-    expect(draft.lines.every((l) => l.unit === 'MON')).toBe(true);
-    expect(await prisma.invoice.count({ where: { companyId: company.id } })).toBe(1);
-
-    const first = await invoices.finalize(draft.id, actor, SOURCE);
-    const april = { ...periodOf(YEAR), servicePeriodFrom: `${YEAR}-04-01`, servicePeriodUntil: `${YEAR}-04-30` };
-    const second = await invoices.finalize((await billing.run(company.id, april, actor, SOURCE)).id, actor, SOURCE);
-    const one = splitNumber(first.invoiceNumber!)!;
-    expect(splitNumber(second.invoiceNumber!)).toEqual({ year: YEAR, running: one.running + 1 });
+    const run = await billing.run(company.id, periodOf(YEAR), actor, SOURCE);
+    expect(run.omitted).toEqual([]);
+    expect(run.drafts).toHaveLength(2);
+    expect(run.drafts.map((d) => d.app?.id).sort()).toEqual([appA.id, appB.id].sort());
+    expect(run.drafts.every((d) => d.lines.length === 1 && d.lines[0]!.unit === 'MON')).toBe(true);
     expect(await prisma.invoice.count({ where: { companyId: company.id } })).toBe(2);
+
+    const numbers = [];
+    for (const d of run.drafts) numbers.push(splitNumber((await invoices.finalize(d.id, actor, SOURCE)).invoiceNumber!)!);
+    expect(numbers.map((n) => n.prefix).sort()).toEqual(['SBA', 'SBB']);
+
+    const april = { ...periodOf(YEAR), servicePeriodFrom: `${YEAR}-04-01`, servicePeriodUntil: `${YEAR}-04-30` };
+    const next = await billing.run(company.id, april, actor, SOURCE);
+    const again = await invoices.finalize(next.drafts.find((d) => d.app?.id === appA.id)!.id, actor, SOURCE);
+    const before = numbers.find((n) => n.prefix === 'SBA')!;
+    expect(splitNumber(again.invoiceNumber!)).toEqual({ prefix: 'SBA', year: YEAR, running: before.running + 1 });
   });
 });
 
@@ -294,7 +296,7 @@ describe('Rechnungslauf: Überlappung zählt nur Abo-Posten', () => {
   it('ein Einrichtungsposten derselben App im selben Zeitraum sperrt den Lauf nicht', async () => {
     const company = await companyWithAddress('einrichtung');
     const tierKey = prices.read(appA.id).tiers[0]!.key;
-    await subscribe(company.id, SLUG_A, 'paying', { priceTier: tierKey, paymentInterval: 'monthly' });
+    const sub = await subscribe(company.id, SLUG_A, 'paying', { priceTier: tierKey, paymentInterval: 'monthly' });
     const setupLine = (extra: Record<string, unknown>) => ({
       label: 'Einrichtung',
       quantity: 1,
@@ -306,7 +308,7 @@ describe('Rechnungslauf: Überlappung zählt nur Abo-Posten', () => {
     });
     // Eigener Zeitraum zur App, aber kein Abo-Posten (Einheit Stunde); und einer ohne eigenen Zeitraum.
     await invoices.draftCreate(
-      company.id,
+      sub.id,
       {
         invoiceDate: `${YEAR}-02-01`,
         servicePeriodFrom: `${YEAR}-01-01`,
@@ -316,7 +318,7 @@ describe('Rechnungslauf: Überlappung zählt nur Abo-Posten', () => {
       actor,
       SOURCE,
     );
-    await expect(billing.run(company.id, periodOf(YEAR), actor, SOURCE)).resolves.toMatchObject({ status: 'draft' });
+    await expect(billing.run(company.id, periodOf(YEAR), actor, SOURCE)).resolves.toMatchObject({ drafts: [expect.objectContaining({ status: 'draft' })] });
   });
 });
 
@@ -324,9 +326,9 @@ describe('Rechnungslauf: Abo-Posten ohne Zeitraum', () => {
   it('ein Abo-Posten (MON) ohne eigenen Zeitraum gilt vorsichtshalber als überlappend', async () => {
     const company = await companyWithAddress('ohne-zeitraum');
     const tierKey = prices.read(appA.id).tiers[0]!.key;
-    await subscribe(company.id, SLUG_A, 'paying', { priceTier: tierKey, paymentInterval: 'monthly' });
+    const sub = await subscribe(company.id, SLUG_A, 'paying', { priceTier: tierKey, paymentInterval: 'monthly' });
     await invoices.draftCreate(
-      company.id,
+      sub.id,
       {
         invoiceDate: `${YEAR}-02-01`,
         servicePeriodFrom: `${YEAR}-01-01`,
@@ -373,7 +375,7 @@ describe('Rechnungslauf: Rhythmus und Überlappung', () => {
     await expect(billing.run(company.id, shifted, actor, SOURCE)).rejects.toBeInstanceOf(BillingRunAlreadyDoneError);
 
     const secondHalf = { ...periodOf(YEAR), servicePeriodFrom: `${YEAR}-07-01`, servicePeriodUntil: `${YEAR}-12-31` };
-    await expect(billing.run(company.id, secondHalf, actor, SOURCE)).resolves.toMatchObject({ status: 'draft' });
+    await expect(billing.run(company.id, secondHalf, actor, SOURCE)).resolves.toMatchObject({ drafts: [expect.objectContaining({ status: 'draft' })] });
   });
 });
 
@@ -383,7 +385,7 @@ describe('Rechnungslauf: kein Doppellauf', () => {
     const tierKey = prices.read(appA.id).tiers[0]!.key;
     await subscribe(company.id, SLUG_A, 'paying', { priceTier: tierKey, paymentInterval: 'monthly' });
 
-    const draft = await billing.run(company.id, periodOf(YEAR), actor, SOURCE);
+    const draft = (await billing.run(company.id, periodOf(YEAR), actor, SOURCE)).drafts[0]!;
     await expect(billing.run(company.id, periodOf(YEAR), actor, SOURCE)).rejects.toMatchObject({
       errorCode: 'billing_run_already_done',
       status: 409,
@@ -396,7 +398,7 @@ describe('Rechnungslauf: kein Doppellauf', () => {
 
     await invoices.cancel(final.id, 'Doppellauf-Test', actor, SOURCE);
     await expect(billing.run(company.id, periodOf(YEAR), actor, SOURCE)).resolves.toMatchObject({
-      status: 'draft',
+      drafts: [expect.objectContaining({ status: 'draft' })],
     });
   });
 });
@@ -673,7 +675,7 @@ describe('Testphase von Hand verlängern', () => {
   });
 });
 
-describe('Zahlungsziel einer Sammelrechnung', () => {
+describe('Zahlungsziel je Rechnung', () => {
   const line = (appId: string, taxRate: number) => ({
     label: `Posten ${taxRate}`,
     quantity: 1,
@@ -685,7 +687,7 @@ describe('Zahlungsziel einer Sammelrechnung', () => {
   });
   const dueOf = async (id: string) => (await prisma.invoice.findUniqueOrThrow({ where: { id } })).dueDate;
 
-  it('gilt das kürzeste Ziel aller Apps, unabhängig von der Reihenfolge der Posten — im Entwurf und beim Festschreiben', async () => {
+  it('gilt das Ziel der Preisliste der App des Abos — im Entwurf und beim Festschreiben', async () => {
     const stored = async (appId: string) => (await prisma.priceList.findUniqueOrThrow({ where: { appId } })).paymentTermDays;
     const [oldA, oldB] = [await stored(appA.id), await stored(appB.id)];
     await prisma.priceList.update({ where: { appId: appA.id }, data: { paymentTermDays: 30 } });
@@ -693,18 +695,20 @@ describe('Zahlungsziel einer Sammelrechnung', () => {
     await prices.reload(appA.id);
     await prices.reload(appB.id);
     try {
-      const company = await companyWithAddress('sammel-ziel');
+      const company = await companyWithAddress('ziel');
+      const subA = await subscribe(company.id, SLUG_A, 'paying');
+      const subB = await subscribe(company.id, SLUG_B, 'paying');
       const base = { ...periodOf(YEAR), servicePeriodUntil: `${YEAR}-03-31` };
-      // Zwei Apps, zwei Steuersätze: A zuerst, dann B zuerst.
-      const ab = await invoices.draftCreate(company.id, { ...base, lines: [line(appA.id, 19), line(appB.id, 7)] }, actor, SOURCE);
-      const ba = await invoices.draftCreate(company.id, { ...base, lines: [line(appB.id, 7), line(appA.id, 19)] }, actor, SOURCE);
-      expect(await dueOf(ab.id)).toEqual(toDate(`${YEAR}-03-11`));
-      expect(await dueOf(ba.id)).toEqual(toDate(`${YEAR}-03-11`));
-      expect(ab.lines.map((l) => l.taxRate).sort()).toEqual(['19.00', '7.00']);
-      const finalized = await invoices.finalize(ab.id, actor, SOURCE);
-      expect(finalized.dueDate).toBe(`${YEAR}-03-11`);
-      const finalizedBa = await invoices.finalize(ba.id, actor, SOURCE);
-      expect(finalizedBa.dueDate).toBe(`${YEAR}-03-11`);
+      const a = await invoices.draftCreate(subA.id, { ...base, lines: [line(appA.id, 19)] }, actor, SOURCE);
+      const b = await invoices.draftCreate(subB.id, { ...base, lines: [line(appB.id, 7)] }, actor, SOURCE);
+      expect(await dueOf(a.id)).toEqual(toDate(`${YEAR}-03-31`));
+      expect(await dueOf(b.id)).toEqual(toDate(`${YEAR}-03-11`));
+      expect((await invoices.finalize(a.id, actor, SOURCE)).dueDate).toBe(`${YEAR}-03-31`);
+      expect((await invoices.finalize(b.id, actor, SOURCE)).dueDate).toBe(`${YEAR}-03-11`);
+      // Ein Posten einer fremden App gehört nicht in die Rechnung dieses Abos.
+      await expect(
+        invoices.draftCreate(subA.id, { ...base, lines: [line(appB.id, 19)] }, actor, SOURCE),
+      ).rejects.toBeInstanceOf(InvoiceIncompleteError);
     } finally {
       await prisma.priceList.update({ where: { appId: appA.id }, data: { paymentTermDays: oldA } });
       await prisma.priceList.update({ where: { appId: appB.id }, data: { paymentTermDays: oldB } });
@@ -717,7 +721,7 @@ describe('Zahlungsziel einer Sammelrechnung', () => {
 describe('Rechnungslauf ohne Preisliste', () => {
   it('lehnt eine App ohne Preisliste mit einem BusinessError ab und legt nichts an', async () => {
     const slug = `${PREFIX}-ohne-liste`;
-    const bare = await ensureApp(slug);
+    const bare = await ensureApp(slug, 'SBZ');
     // `ensureApp` gibt der Prüf-App Vorgabestufen; diese App soll gerade keine Preisliste haben.
     await prisma.priceTier.deleteMany({ where: { appId: bare.id } });
     await prisma.priceList.deleteMany({ where: { appId: bare.id } });

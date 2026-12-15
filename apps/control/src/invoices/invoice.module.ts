@@ -82,6 +82,6 @@ import { InternalInvoiceArchiveController } from './internal-invoice-archive.con
   ],
   // PreisKonfigService nach aussen, weil die Aufgabenliste gegen dieselbe
   // Preistafel prueft, aus der die Rechnungen entstehen.
-  exports: [InvoiceService, PricingService, PricingConfigService],
+  exports: [InvoiceService, PricingService, PricingConfigService, IssuerConfigService],
 })
 export class InvoiceModule {}

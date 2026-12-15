@@ -1,4 +1,4 @@
-import { IsBoolean, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 /** Einstellungen einer App: Demo an/aus, Dauer neuer Testphasen, automatische Updates. Fehlende Felder bleiben, wie sie sind. */
 export class AppSettingsUpdateDto {
@@ -12,6 +12,12 @@ export class AppSettingsUpdateDto {
   @Min(1, { message: 'Die Testphase dauert mindestens einen Tag.' })
   @Max(365, { message: 'Die Testphase dauert höchstens 365 Tage.' })
   trialDays?: number;
+
+  /** Kürzel des Rechnungsnummernkreises (`TER` → `TER-2026-0001`). Nach der ersten Rechnung gesperrt, über alle Apps eindeutig. */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Z0-9]{2,6}$/, { message: 'Das Kürzel hat 2 bis 6 Zeichen: Großbuchstaben A–Z und Ziffern 0–9.' })
+  invoicePrefix?: string;
 }
 
 /** Angepasster Text einer Kundenmail. Platzhalter und Pflichtangaben prüft `checkAppMail`, die Längen auch. */

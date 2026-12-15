@@ -19,12 +19,26 @@ vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ reload: vi.fn().mockResolvedValue(undefined), state: { totpSetUp: false } }),
 }));
 
-const COMPANY = { id: 'c1', name: 'Solawi Rheintal', paymentInterval: 'monthly' } as unknown as Company;
+const COMPANY = {
+  id: 'c1',
+  name: 'Solawi Rheintal',
+  paymentInterval: 'monthly',
+  subscriptions: [{ id: 's1', appName: 'Termind' }],
+} as unknown as Company;
+const TWO_SUBSCRIPTIONS = {
+  ...COMPANY,
+  subscriptions: [
+    { id: 's1', appName: 'Termind' },
+    { id: 's2', appName: 'Hofladen' },
+  ],
+} as unknown as Company;
 
 function draft(unit: string | null): Invoice {
   return {
     id: 'r1',
     companyId: 'c1',
+    subscriptionId: 's1',
+    app: { id: 'a1', slug: 'termind', name: 'Termind' },
     companyName: 'Solawi Rheintal',
     introduction: null,
     paymentNote: null,
@@ -394,5 +408,49 @@ describe('InvoiceDraftForm: Fälligkeit wandert mit dem Rechnungsdatum [M16]', (
   it('behandelt einen Entwurf ohne Angabe wie bisher als von Hand gesetzt', async () => {
     const body = await saved(draft('C62'));
     expect(body.dueDate).toBe('2026-09-14');
+  });
+});
+
+describe('InvoiceDraftForm: Abo statt Organisation', () => {
+  beforeEach(() => {
+    updateInvoiceDraft.mockReset();
+    createInvoiceDraft.mockReset();
+    createInvoiceDraft.mockResolvedValue(draft('C62'));
+  });
+
+  function fill() {
+    fireEvent.change(screen.getByLabelText('Bezeichnung'), { target: { value: 'Paket' } });
+    fireEvent.change(screen.getByLabelText(/Einzelpreis/), { target: { value: '10' } });
+  }
+
+  it('wählt bei genau einem Abo dieses vor und schickt dessen Kennung mit, ohne App je Posten', async () => {
+    show(null);
+    expect(screen.getByLabelText('Abo (App)')).toHaveValue('s1');
+    fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Als Entwurf speichern' }));
+    await waitFor(() => expect(createInvoiceDraft).toHaveBeenCalled());
+    expect(createInvoiceDraft.mock.calls[0]?.[0]).toBe('s1');
+    expect(createInvoiceDraft.mock.calls[0]?.[1]).not.toHaveProperty('subscriptionId');
+    const lines = (createInvoiceDraft.mock.calls[0]?.[1] as { lines: object[] }).lines;
+    expect(lines[0]).not.toHaveProperty('appId');
+  });
+
+  it('verlangt bei mehreren Abos eine Wahl und sendet erst danach', async () => {
+    show(null, TWO_SUBSCRIPTIONS);
+    expect(screen.getByLabelText('Abo (App)')).toHaveValue('');
+    fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Als Entwurf speichern' }));
+    expect(createInvoiceDraft).not.toHaveBeenCalled();
+    expect(screen.getAllByText(/Abo/).length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText('Abo (App)'), { target: { value: 's2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Als Entwurf speichern' }));
+    await waitFor(() => expect(createInvoiceDraft).toHaveBeenCalled());
+    expect(createInvoiceDraft.mock.calls[0]?.[0]).toBe('s2');
+  });
+
+  it('zeigt bei einem bestehenden Entwurf das Abo schreibgeschützt', () => {
+    show(draft('C62'));
+    expect(screen.getByLabelText('Abo (App)')).toHaveValue('Termind');
+    expect(screen.getByLabelText('Abo (App)')).toBeDisabled();
   });
 });

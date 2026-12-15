@@ -13,6 +13,7 @@ import { buildTransport, transportEnvironment } from './transport';
 import { APP_MAIL, checkAppMail, renderAppMail, SECRET_PLACEHOLDERS } from './app-mail-templates';
 import type { AppMailKind } from '.prisma/control-client';
 import { PrismaService } from '../prisma/prisma.service';
+import type { IssuerMail } from '../invoices/document/issuer-mail';
 
 /**
  * Einordnung eines Versandfehlers — das Einzige, was den Server nach aussen
@@ -1005,8 +1006,9 @@ export class MailService {
     subject: string,
     text: string,
     attachment: { filename: string; content: Buffer },
+    issuer: IssuerMail,
   ): Promise<void> {
-    await this.send(email, subject, text, 'Rechnung', attachment, 'invoice');
+    await this.send(email, subject, text, 'Rechnung', attachment, 'invoice', undefined, undefined, undefined, issuer);
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Rechnung an ${email} (${attachment.filename})`);
     }
@@ -1029,7 +1031,8 @@ export class MailService {
     email: string,
     subject: string,
     text: string,
-    attachment?: { filename: string; content: Buffer },
+    attachment: { filename: string; content: Buffer } | undefined,
+    issuer: IssuerMail,
   ): Promise<void> {
     await this.send(
       email,
@@ -1038,6 +1041,10 @@ export class MailService {
       'Zahlungserinnerung',
       attachment,
       'invoice',
+      undefined,
+      undefined,
+      undefined,
+      issuer,
     );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Zahlungserinnerung an ${email}`);
@@ -1088,17 +1095,19 @@ export class MailService {
      * Rechnungsempfänger …) bekommen nie Struktur.
      */
     lines?: MailLine[],
+    /** Rechnungsmails: Design und Absendername des Ausstellers statt einer App-Marke. */
+    issuer?: IssuerMail,
   ): Promise<void> {
     const { transporter, sender: defaultSender } = this.transport(senderKind);
-    // Mit App trägt die Mail deren Absendernamen; die Adresse bleibt die der Verwaltung (DMARC-Ausrichtung).
-    const { senderName } = this.appBrand(appSlug);
+    // Mit App trägt die Mail deren Absendernamen, mit Aussteller dessen Namen; die Adresse bleibt die der Verwaltung (DMARC-Ausrichtung).
+    const senderName = issuer?.senderName ?? this.appBrand(appSlug).senderName;
     const sender = senderName ? { name: senderName, address: addressFrom(defaultSender) } : defaultSender;
     const addresses = senderAddresses(this.config);
     // DER RAHMEN. Aus demselben Wortlaut entstehen beide Teile: der HTML-Teil
     // fuer die Anzeige, der Textteil fuer alles, was kein HTML zeigt oder
     // zeigen will. `transaktionsRahmen` hat keinen Parameter fuer eine
     // Fusszeile — hier kann kein Abmeldelink hineingeraten (R3).
-    const brand = this.frameBrand(appSlug);
+    const brand = issuer?.brand ?? this.frameBrand(appSlug);
     const mail = transactionalLayout({
       subject,
       html: lines ? htmlFromLines(lines, brand?.accent) : htmlFromText(text),

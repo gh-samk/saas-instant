@@ -17,9 +17,9 @@ export async function truncateAuditLog(client: PrismaService): Promise<void> {
   await client.$executeRawUnsafe('TRUNCATE TABLE "AuditLog"');
 }
 
-/** Leert Rechnungen samt Posten (TRUNCATE ... CASCADE). */
+/** Leert Rechnungen samt Posten und Nummernzählern (TRUNCATE ... CASCADE). */
 export async function truncateInvoices(client: PrismaService): Promise<void> {
   await client.$executeRawUnsafe(
-    'TRUNCATE TABLE "InvoiceLine", "Invoice" CASCADE',
+    'TRUNCATE TABLE "InvoiceLine", "Invoice", "InvoiceCounter" CASCADE',
   );
 }

@@ -288,18 +288,20 @@ export function InvoicesPage() {
               columns={[
                 t('rechnungen.columnNumber'),
                 t('rechnungen.company'),
+                t('rechnungen.app'),
                 t('rechnungen.amount'),
                 t('rechnungen.due'),
                 t('rechnungen.status'),
                 t('rechnungen.actions'),
               ]}
               columnsWidths={[
-                'w-[13%]',
-                'w-[22%]',
                 'w-[12%]',
+                'w-[20%]',
+                'w-[12%]',
+                'w-[11%]',
                 'w-[13%]',
-                'w-[15%]',
-                'w-[25%]',
+                'w-[14%]',
+                'w-[18%]',
               ]}
               variant="list"
               actionColumn
@@ -327,6 +329,9 @@ export function InvoicesPage() {
                     >
                       {r.companyName ?? t('rechnungen.company')}
                     </Link>
+                  </td>
+                  <td className={`${tableRow.compact} ${tableText.compact.data}`}>
+                    {r.app?.name ?? '—'}
                   </td>
                   <td
                     className={`${tableRow.compact} whitespace-nowrap ${tableText.compact.primary}`}
@@ -376,6 +381,7 @@ export function InvoicesPage() {
                   >
                     {r.companyName ?? t('rechnungen.company')}
                   </Link>
+                  {r.app && <p className="text-sm text-leise">{r.app.name}</p>}
                   <dl className="ziffern-tabellarisch flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
                     <div className="flex items-baseline gap-1.5">
                       <dt className="text-leise">{t('rechnungen.amount')}</dt>

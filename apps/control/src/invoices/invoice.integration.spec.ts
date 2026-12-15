@@ -7,6 +7,7 @@ import {
   createCompany,
   newPrefix,
   prisma,
+  TEST_PREFIX,
   cleanUp,
   disconnect,
 } from '../test-support/company-provisioning';
@@ -150,7 +151,7 @@ async function draft(
   override: Partial<Prisma.CompanyUncheckedCreateInput> = {},
   invoiceDate: string = INVOICE_DATE,
 ): Promise<Created> {
-  const company = await createCompany(PREFIX, {
+  const company = await createCompany(PREFIX, { status: 'paying',
     street: 'Ziegelgasse',
     houseNumber: '14',
     postalCode: '99423',
@@ -160,7 +161,7 @@ async function draft(
     ...override,
   });
   const invoice = await service.draftCreate(
-    company.id,
+    company.subscriptionId,
     {
       invoiceDate,
       servicePeriodFrom: invoiceDate,
@@ -196,7 +197,7 @@ async function draftInNow(label: string): Promise<Created> {
 /** Alle in diesem Jahr vergebenen Nummern, numerisch sortiert. */
 async function numbersOfYear(year = YEAR): Promise<number[]> {
   const rows = await prisma.invoice.findMany({
-    where: { invoiceNumber: { startsWith: `${year}-` } },
+    where: { invoiceNumber: { startsWith: `${TEST_PREFIX}-${year}-` } },
     select: { invoiceNumber: true },
   });
   return rows
@@ -222,7 +223,7 @@ describe('Der Nummernkreis', () => {
     expect(asDraft.finalizedAt).toBeNull();
 
     const fest = await service.finalize(invoiceId, actor, SOURCE);
-    expect(fest.invoiceNumber).toMatch(new RegExp(`^${YEAR}-\\d{3,}$`));
+    expect(fest.invoiceNumber).toMatch(new RegExp(`^${TEST_PREFIX}-${YEAR}-\\d{4,}$`));
     expect(fest.status).toBe('finalized');
     expect(fest.finalizedAt).not.toBeNull();
   });
@@ -234,7 +235,7 @@ describe('Der Nummernkreis', () => {
     for (let i = 0; i < 3; i += 1) {
       const { invoiceId } = await draft(`fortlaufend-${i}`);
       const fest = await service.finalize(invoiceId, actor, SOURCE);
-      expect(fest.invoiceNumber).toBe(formatNumber(YEAR, next + i));
+      expect(fest.invoiceNumber).toBe(formatNumber(TEST_PREFIX, YEAR, next + i));
     }
   });
 
@@ -307,6 +308,7 @@ describe('Der Nummernkreis', () => {
             return tx.invoice.create({
               data: {
                 companyId: company.id,
+                subscriptionId: company.subscriptionId,
                 invoiceNumber: number,
                 status: 'finalized',
                 invoiceDate: toDate(`${year}-03-01`),
@@ -341,7 +343,7 @@ describe('Der Nummernkreis', () => {
 
     // Aufräumen: Diese Zeilen gehören zu keiner der übrigen Prüfungen.
     await prisma.invoice.deleteMany({
-      where: { invoiceNumber: { startsWith: `${year}-` } },
+      where: { invoiceNumber: { startsWith: `${TEST_PREFIX}-${year}-` } },
     });
   });
 
@@ -364,7 +366,7 @@ describe('Der Nummernkreis', () => {
       actor,
       SOURCE,
     );
-    expect(oldInvoice.invoiceNumber).toBe(formatNumber(oldYear, 1));
+    expect(oldInvoice.invoiceNumber).toBe(formatNumber(TEST_PREFIX, oldYear, 1));
 
     // Dann eine im NEUEN Jahr.
     const fresh = await draft(
@@ -377,11 +379,11 @@ describe('Der Nummernkreis', () => {
       actor,
       SOURCE,
     );
-    expect(newInvoice.invoiceNumber).toBe(formatNumber(nextYear, 1));
+    expect(newInvoice.invoiceNumber).toBe(formatNumber(TEST_PREFIX, nextYear, 1));
 
     // Die alte Nummer steht unverändert.
     expect((await service.get(old.invoiceId)).invoiceNumber).toBe(
-      formatNumber(oldYear, 1),
+      formatNumber(TEST_PREFIX, oldYear, 1),
     );
   });
 
@@ -400,7 +402,7 @@ describe('Der Nummernkreis', () => {
       `${retroactive}-12-31`,
     );
     const fest = await service.finalize(invoiceId, actor, SOURCE);
-    expect(fest.invoiceNumber?.startsWith(`${retroactive}-`)).toBe(true);
+    expect(fest.invoiceNumber?.startsWith(`${TEST_PREFIX}-${retroactive}-`)).toBe(true);
   });
 
   it('verbraucht bei einem gescheiterten Festschreiben KEINE Nummer', async () => {
@@ -408,13 +410,13 @@ describe('Der Nummernkreis', () => {
 
     // Organisation ohne Anschrift: Das Festschreiben scheitert an den
     // Pflichtangaben nach § 14 UStG.
-    const withoutAddress = await createCompany(PREFIX, {
+    const withoutAddress = await createCompany(PREFIX, { status: 'paying',
       street: null,
       postalCode: null,
       city: null,
     });
     const draftWithout = await service.draftCreate(
-      withoutAddress.id,
+      withoutAddress.subscriptionId,
       {
         invoiceDate: INVOICE_DATE,
         servicePeriodFrom: INVOICE_DATE,
@@ -568,7 +570,7 @@ describe('Eine festgeschriebene Rechnung', () => {
    * Beleg trägt seine Angaben selbst.
    */
   it('überlebt die Kontaktdatenlöschung unverändert', async () => {
-    const company = await createCompany(PREFIX, {
+    const company = await createCompany(PREFIX, { status: 'paying',
       street: 'Ziegelgasse',
       houseNumber: '14',
       postalCode: '99423',
@@ -578,7 +580,7 @@ describe('Eine festgeschriebene Rechnung', () => {
       contactEmail: `loeschung.${PREFIX}@example.com`,
     });
     const created = await service.draftCreate(
-      company.id,
+      company.subscriptionId,
       {
         invoiceDate: INVOICE_DATE,
         servicePeriodFrom: INVOICE_DATE,
@@ -875,16 +877,17 @@ describe('Audit-Log', () => {
    * die zugesagte Löschung wäre eine Behauptung.
    */
   it('schreibt weder Empfängernamen noch Anschrift in den Nachweis', async () => {
-    const company = await createCompany(PREFIX, {
+    const company = await createCompany(PREFIX, { status: 'paying',
       name: `${PREFIX} Geheimhof e. V.`,
       street: 'Ziegelgasse',
       houseNumber: '14',
       postalCode: '99423',
       city: 'Weimar',
+      contactEmail: `audit.${PREFIX}@example.com`,
     });
     const past = datePlusDays(today(), -10);
     const created = await service.draftCreate(
-      company.id,
+      company.subscriptionId,
       {
         invoiceDate: past,
         servicePeriodFrom: past,
@@ -933,7 +936,7 @@ async function nextNumberWithoutLock(
   year: number,
 ): Promise<string> {
   const taken = await tx.invoice.findMany({
-    where: { invoiceNumber: { startsWith: `${year}-` } },
+    where: { invoiceNumber: { startsWith: `${TEST_PREFIX}-${year}-` } },
     select: { invoiceNumber: true },
   });
   const highest = taken.reduce((largest, row) => {
@@ -941,7 +944,7 @@ async function nextNumberWithoutLock(
     if (split === null || split.year !== year) return largest;
     return Math.max(largest, split.running);
   }, 0);
-  return formatNumber(year, highest + 1);
+  return formatNumber(TEST_PREFIX, year, highest + 1);
 }
 
 /**
@@ -961,7 +964,7 @@ describe('[W1] Ein fremdes Geschäftsjahr lässt sich nicht eröffnen', () => {
   const TODAY = today();
 
   async function companyWithAddress() {
-    return createCompany(PREFIX, {
+    return createCompany(PREFIX, { status: 'paying',
       street: 'Ziegelgasse',
       houseNumber: '14',
       postalCode: '99423',
@@ -993,7 +996,7 @@ describe('[W1] Ein fremdes Geschäftsjahr lässt sich nicht eröffnen', () => {
       const company = await companyWithAddress();
       await expect(
         serviceWithWindow.draftCreate(
-          company.id,
+          company.subscriptionId,
           draftData(date),
           actor,
           SOURCE,
@@ -1015,7 +1018,7 @@ describe('[W1] Ein fremdes Geschäftsjahr lässt sich nicht eröffnen', () => {
     const company = await companyWithAddress();
     // Angelegt mit weit geöffnetem Fenster — so, wie ein Altbestand aussähe.
     const created = await service.draftCreate(
-      company.id,
+      company.subscriptionId,
       draftData('2062-12-31'),
       actor,
       SOURCE,
@@ -1034,7 +1037,7 @@ describe('[W1] Ein fremdes Geschäftsjahr lässt sich nicht eröffnen', () => {
     expect(after.status).toBe('draft');
     expect(
       await prisma.invoice.count({
-        where: { invoiceNumber: { startsWith: '2062-' } },
+        where: { invoiceNumber: { startsWith: `${TEST_PREFIX}-2062-` } },
       }),
     ).toBe(0);
   });
@@ -1042,7 +1045,7 @@ describe('[W1] Ein fremdes Geschäftsjahr lässt sich nicht eröffnen', () => {
   it('lässt ein Datum im Fenster unverändert durch', async () => {
     const company = await companyWithAddress();
     const created = await serviceWithWindow.draftCreate(
-      company.id,
+      company.subscriptionId,
       draftData(datePlusDays(TODAY, -5)),
       actor,
       SOURCE,
@@ -1165,7 +1168,7 @@ describe('[W2] Ein Beleg hat genau eine Ausfertigung', () => {
  */
 describe('[H2] Die Mengeneinheit landet auf dem Beleg', () => {
   async function withUnit(label: string, unit?: string) {
-    const company = await createCompany(PREFIX, {
+    const company = await createCompany(PREFIX, { status: 'paying',
       street: 'Ziegelgasse',
       houseNumber: '14',
       postalCode: '99423',
@@ -1174,7 +1177,7 @@ describe('[H2] Die Mengeneinheit landet auf dem Beleg', () => {
       contactEmail: `${label}@example.com`,
     });
     const invoice = await service.draftCreate(
-      company.id,
+      company.subscriptionId,
       {
         invoiceDate: INVOICE_DATE,
         servicePeriodFrom: INVOICE_DATE,
@@ -1246,7 +1249,7 @@ describe('Die Texte des Bearbeiten-Screens stehen auf dem Beleg', () => {
   const NOTE = 'Zahlt erfahrungsgemäß spät — im Oktober nachfassen.';
 
   async function withTexts(label: string) {
-    const company = await createCompany(PREFIX, {
+    const company = await createCompany(PREFIX, { status: 'paying',
       street: 'Ziegelgasse',
       houseNumber: '14',
       postalCode: '99423',
@@ -1255,7 +1258,7 @@ describe('Die Texte des Bearbeiten-Screens stehen auf dem Beleg', () => {
       contactEmail: `${label}@example.com`,
     });
     const invoice = await service.draftCreate(
-      company.id,
+      company.subscriptionId,
       {
         invoiceDate: INVOICE_DATE,
         servicePeriodFrom: INVOICE_DATE,
@@ -1356,7 +1359,7 @@ describe('Die Texte des Bearbeiten-Screens stehen auf dem Beleg', () => {
   });
 
   it('weist einen halben Postenzeitraum ab, statt ihn zu verschlucken', async () => {
-    const company = await createCompany(PREFIX, {
+    const company = await createCompany(PREFIX, { status: 'paying',
       street: 'Ziegelgasse',
       houseNumber: '14',
       postalCode: '99423',
@@ -1368,7 +1371,7 @@ describe('Die Texte des Bearbeiten-Screens stehen auf dem Beleg', () => {
     // Beanstandung steht in `detail.missingDetails`. Auf den Rahmensatz zu
     // prüfen hiesse, jeden beliebigen Pflichtfehler zu akzeptieren.
     const attempt = service.draftCreate(
-        company.id,
+        company.subscriptionId,
         {
           invoiceDate: INVOICE_DATE,
           servicePeriodFrom: INVOICE_DATE,

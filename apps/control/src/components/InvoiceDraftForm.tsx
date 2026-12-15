@@ -341,6 +341,10 @@ export function InvoiceDraftForm({
   const [internalNote, setInternalNote] = useState(
     () => invoice?.internalNote ?? '',
   );
+  // Das Abo bestimmt App und Nummernkreis: bei der Neuanlage gewählt (bei nur einem Abo vorbelegt), danach fest.
+  const [subscriptionId, setSubscriptionId] = useState(
+    () => invoice?.subscriptionId ?? (company.subscriptions.length === 1 ? company.subscriptions[0]!.id : ''),
+  );
   const [lines, setLines] = useState<LinesDraft[]>(() =>
     invoice === null ? [emptyLines()] : linesFrom(invoice),
   );
@@ -592,9 +596,12 @@ export function InvoiceDraftForm({
           taxRate,
           unit: p.unit,
           ...(p.priceTierKey === '' ? {} : { priceTierKey: p.priceTierKey }),
-          ...(p.appId === '' ? {} : { appId: p.appId }),
         });
       }
+    }
+
+    if (isNew && subscriptionId === '') {
+      errorList['rechnung-abo'] = t('components.invoiceDraftForm.subscriptionRequired');
     }
 
     if (period.until < period.from) {
@@ -655,7 +662,7 @@ export function InvoiceDraftForm({
       };
       const saved =
         invoice === null
-          ? await createInvoiceDraft(company.id, body)
+          ? await createInvoiceDraft(subscriptionId, body)
           : await updateInvoiceDraft(invoice.id, body);
       // Vor `onSaved`: Der Aufrufer navigiert dort unter Umständen sofort weiter.
       savedKeys.current = linesRef.current.map((l) => l.key);
@@ -1146,6 +1153,34 @@ export function InvoiceDraftForm({
               onChange={() => {}}
               className="bg-flaeche-3"
             />
+
+            {isNew ? (
+              <SelectField
+                id="rechnung-abo"
+                label={t('components.invoiceDraftForm.subscription')}
+                value={subscriptionId}
+                onChange={setSubscriptionId}
+                helperText={t('components.invoiceDraftForm.subscriptionHelp')}
+                error={fieldError['rechnung-abo']}
+              >
+                <option value="">{t('components.invoiceDraftForm.subscriptionPlaceholder')}</option>
+                {company.subscriptions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.appName}
+                  </option>
+                ))}
+              </SelectField>
+            ) : (
+              <InputField
+                id="rechnung-abo"
+                label={t('components.invoiceDraftForm.subscription')}
+                value={invoice?.app?.name ?? ''}
+                readOnly
+                disabled
+                onChange={() => {}}
+                className="bg-flaeche-3"
+              />
+            )}
 
             <DateField
               id="rechnung-rechnungsdatum"

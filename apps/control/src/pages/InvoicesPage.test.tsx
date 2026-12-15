@@ -42,6 +42,8 @@ function invoice(
     id,
     companyId: ORG,
     companyName: 'Verein Beispielgarten',
+    subscriptionId: 'abo-1',
+    app: { id: 'app-1', slug: 'termind', name: 'Termind' },
     invoiceNumber: number,
     status: paymentState === 'draft' ? 'draft' : 'finalized',
     paymentState,

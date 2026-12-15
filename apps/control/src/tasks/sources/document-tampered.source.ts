@@ -4,6 +4,7 @@ import {
   type DocumentFindings,
 } from '../../invoices/integrity.service';
 import { findNumberGaps, type NumberGap } from '../../invoices/integrity';
+import { formatNumber } from '../../invoices/number-sequence';
 import { derivedStatus } from '../../subscriptions/subscription.status';
 import { COMPANY_REF_SELECT } from '../company-ref';
 import type { PrismaService } from '../../prisma/prisma.service';
@@ -118,15 +119,16 @@ export const documentTampered: TaskSource = {
     });
 
     for (const gap of gaps) {
+      const prefix = gap.circle.slice(0, -5);
       tasks.push({
         kind: 'document_tampered',
         dueAt: day,
         urgency: 'high',
         title: 'Lücke im Rechnungsnummernkreis',
         reason:
-          `Im Jahr ${gap.year} fehlen ${gap.missingTotal} Nummer(n) bis ` +
-          `${gap.year}-${String(gap.highest).padStart(3, '0')}: ` +
-          `${gap.missing.map((n) => `${gap.year}-${String(n).padStart(3, '0')}`).join(', ')}` +
+          `Im Nummernkreis ${gap.circle} fehlen ${gap.missingTotal} Nummer(n) bis ` +
+          `${formatNumber(prefix, gap.year, gap.highest)}: ` +
+          `${gap.missing.map((n) => formatNumber(prefix, gap.year, n)).join(', ')}` +
           (gap.missingTotal > gap.missing.length ? ' …' : '') +
           '. Der Kreis muss lückenlos sein; bitte mit der Steuerberatung klären.',
         action: {

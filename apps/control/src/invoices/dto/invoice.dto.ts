@@ -89,8 +89,8 @@ export class InvoiceLineDto {
    * der Dienst aus der Preisliste, nicht der Client.
    */
   /**
-   * App, deren Abo dieser Posten berechnet; fehlt sie, ist der Posten frei.
-   * Die Preisstufe wird in der Preisliste dieser App gesucht.
+   * Optional: Alle Posten gehören zur App des Abos der Rechnung, die Preisstufe wird in deren Preisliste gesucht.
+   * Eine andere App wird abgewiesen.
    */
   @IsOptional() @IsUUID() appId?: string;
 
@@ -165,6 +165,12 @@ export class InvoiceDraftDto {
    * deshalb auch nicht im Schnappschuss.
    */
   @IsOptional() @IsString() @MaxLength(2000) internalNote?: string;
+}
+
+/** Ein neuer Entwurf: Er gehört zu genau einem Abo (damit zu einer App und deren Nummernkreis). */
+export class InvoiceCreateDto extends InvoiceDraftDto {
+  @IsUUID()
+  subscriptionId!: string;
 }
 
 /**

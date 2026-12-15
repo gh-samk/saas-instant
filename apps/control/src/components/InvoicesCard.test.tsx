@@ -21,6 +21,8 @@ function invoice(part: Partial<Invoice>): Invoice {
   return {
     id: 'r1',
     companyId: COMPANY_ID,
+    subscriptionId: 'abo-1',
+    app: { id: 'app-1', slug: 'termind', name: 'Termind' },
     companyName: 'Kollektiv Grünspecht e. V.',
     introduction: null,
     paymentNote: null,

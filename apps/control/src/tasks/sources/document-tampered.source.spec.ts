@@ -73,14 +73,14 @@ function setup(findingRows: unknown[], numbers: string[]) {
 
 describe('Aufgabenquelle document_tampered', () => {
   it('liefert nichts bei sauberem Bestand (kein gruener Haken)', async () => {
-    const { context } = setup([], ['2026-001', '2026-002']);
+    const { context } = setup([], ['TER-2026-0001', 'TER-2026-0002']);
     expect(await documentTampered.collect(context)).toEqual({ tasks: [], total: 0 });
   });
 
   it('meldet einen Beleg mit abweichender Pruefsumme, dringend, mit Organisation', async () => {
     const { context } = setup(
-      [{ id: 'inv-1', invoiceNumber: '2026-001', pdf: 'mismatch', xml: 'ok', xrechnung: 'absent', total: 1 }],
-      ['2026-001'],
+      [{ id: 'inv-1', invoiceNumber: 'TER-2026-0001', pdf: 'mismatch', xml: 'ok', xrechnung: 'absent', total: 1 }],
+      ['TER-2026-0001'],
     );
     const result = await documentTampered.collect(context);
     expect(result.total).toBe(1);
@@ -93,22 +93,22 @@ describe('Aufgabenquelle document_tampered', () => {
       company: { id: 'c1', name: 'Muster GmbH', status: 'paying' },
       action: { kind: 'company_open', target: '/companies/c1' },
     });
-    expect(task?.reason).toContain('2026-001');
+    expect(task?.reason).toContain('TER-2026-0001');
     expect(task?.reason).toContain('PDF: Prüfsumme stimmt nicht');
     // Kein Inhalt, keine Hashes in der Aufgabe.
     expect(task?.reason).not.toMatch(/[0-9a-f]{64}/);
   });
 
   it('meldet eine Luecke im Nummernkreis', async () => {
-    const { context } = setup([], ['2026-001', '2026-004']);
+    const { context } = setup([], ['TER-2026-0001', 'TER-2026-0004']);
     const result = await documentTampered.collect(context);
     expect(result.total).toBe(1);
     expect(result.tasks[0]?.title).toBe('Lücke im Rechnungsnummernkreis');
-    expect(result.tasks[0]?.reason).toContain('2026-002, 2026-003');
+    expect(result.tasks[0]?.reason).toContain('TER-2026-0002, TER-2026-0003');
   });
 
   it('haelt das Ergebnis kurz vor und rechnet danach neu', async () => {
-    const { context, queryRaw } = setup([], ['2026-001']);
+    const { context, queryRaw } = setup([], ['TER-2026-0001']);
     await documentTampered.collect(context);
     await documentTampered.collect(context);
     expect(queryRaw).toHaveBeenCalledTimes(1);

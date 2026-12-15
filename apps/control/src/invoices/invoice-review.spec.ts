@@ -4,6 +4,8 @@ import { InvoiceService, retentionEnd, yearInBerlin } from './invoice.service';
 import { InvoiceSendService } from './send.service';
 import { paymentStateFrom } from './invoice.response';
 import { ReminderNotApplicableError } from './invoice.errors';
+import { emptyIssuerProfile } from '@saas-instant/shared';
+import { currentFromProfile } from './document/issuer-mapping';
 
 /**
  * Befunde der Prüfung (H2, N8a, N8b, M15) — ohne Datenbank.
@@ -158,9 +160,10 @@ describe('[M15][H2] Zahlungserinnerung', () => {
       invoice: {
         findUnique: async () => ({
           companyId: 'c1',
-          invoiceNumber: '2026-001',
+          invoiceNumber: 'TER-2026-0001',
           status: row.status,
           recipientEmail: 'kunde@example.com',
+          issuerLayout: { legalForm: 'gmbh', blocks: { companyLines: [], contactLines: [], bankLines: [], legalLines: [] }, legalAddition: '', appName: 'termind' },
           recipientName: 'Kunde e. V.',
           issuerCompanyName: 'Testhaus',
           issuerBankDetails: null,
@@ -182,12 +185,14 @@ describe('[M15][H2] Zahlungserinnerung', () => {
     };
     const audit = { log: async () => undefined };
     // Rechnungsabfrage `getInvoice` am Ende: nicht Teil dieser Prüfung.
+    const issuer = { usable: async () => currentFromProfile({ ...emptyIssuerProfile('gmbh'), name: 'Grüne Horizonte GmbH' }, null, null) };
     const service = new InvoiceSendService(
       prisma as never,
       audit as never,
       mail as never,
       documents as never,
       {} as never,
+      issuer as never,
     );
     return { service, mails };
   }
@@ -259,7 +264,8 @@ describe('[M15][H2] Zahlungserinnerung', () => {
     });
     const text = service.reminderText({
       recipientName: 'Kunde',
-      invoiceNumber: '2026-001',
+      appName: 'termind',
+      invoiceNumber: 'TER-2026-0001',
       sumGrossCent: 11_900,
       paidCent: 5_000,
       dueDate: '2026-10-01',
@@ -282,7 +288,8 @@ describe('[M15][H2] Zahlungserinnerung', () => {
     });
     const text = service.reminderText({
       recipientName: 'Kunde',
-      invoiceNumber: '2026-001',
+      appName: 'termind',
+      invoiceNumber: 'TER-2026-0001',
       sumGrossCent: 11_900,
       paidCent: 0,
       dueDate: '2026-10-01',

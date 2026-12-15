@@ -129,6 +129,7 @@ export function InvoicesCard({
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-text">
                       {r.invoiceNumber ?? t('components.invoicesCard.text3')}
+                      {r.app && <span className="ml-1.5 font-normal text-leise">· {r.app.name}</span>}
                       {r.isCancellation && (
                         <span className="ml-1.5 text-sm text-leise">
                           {t('components.invoicesCard.label')}</span>

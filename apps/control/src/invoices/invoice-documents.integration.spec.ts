@@ -110,7 +110,7 @@ async function draft(
     taxExemptionReason: string;
   }> = {},
 ) {
-  const created = await createCompany(PREFIX, {
+  const created = await createCompany(PREFIX, { status: 'paying',
     street: 'Ziegelgasse',
     houseNumber: '14',
     postalCode: '99423',
@@ -120,7 +120,7 @@ async function draft(
     ...company,
   });
   const invoice = await service.draftCreate(
-    created.id,
+    created.subscriptionId,
     {
       invoiceDate: INVOICE_DATE,
       servicePeriodFrom: INVOICE_DATE,

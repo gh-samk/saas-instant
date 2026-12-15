@@ -12,6 +12,7 @@ export default {
   chipPaid: 'Bezahlt',
   columnNumber: 'Nummer',
   company: 'Organisation',
+  app: 'App',
   draftDeleted: 'Entwurf gelöscht.',
   draftNotice:
     'Aus dem Vertrag der Organisation vorbelegt. Änderungen hier gelten nur für diese Rechnung — der Vertrag bleibt unverändert. Nummer und Datum werden erst beim Festschreiben endgültig.',

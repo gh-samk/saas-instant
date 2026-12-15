@@ -1,7 +1,8 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type { LegalForm } from '@saas-instant/shared';
+import { validateIssuerProfile, type LegalForm } from '@saas-instant/shared';
 import { ConfigService } from '@nestjs/config';
 import { ManifestService } from '../../manifest/manifest.service';
+import { InvoiceIssuerIncompleteError, InvoiceIssuerPlaceholderError } from '../invoice.errors';
 import {
   DEFAULT_RETENTION_YEARS,
   ISSUER_LEGAL_FORMS,
@@ -258,6 +259,18 @@ export class IssuerConfigService {
   async current(): Promise<CurrentIssuer> {
     if (this.source) return this.source.currentIssuer();
     return currentFromProfile(profileFromIssuer(this.read()), null, null);
+  }
+
+  /**
+   * Das geltende Firmenprofil — oder ein klarer Fehler, wenn es nur Platzhalter enthält oder für die Rechtsform
+   * unvollständig ist. Wer Rechnungen festschreibt oder versendet, ruft diese Methode (kein Rückfall auf irgendeine Marke).
+   */
+  async usable(): Promise<CurrentIssuer> {
+    const current = await this.current();
+    if (isPlaceholderIssuer(current.issuer)) throw new InvoiceIssuerPlaceholderError();
+    const issues = validateIssuerProfile(current.profile);
+    if (issues.length > 0) throw new InvoiceIssuerIncompleteError(issues);
+    return current;
   }
 
   private value(name: string, preset: string): string {

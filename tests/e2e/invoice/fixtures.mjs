@@ -316,3 +316,20 @@ export function makeLogoPng(width = 240, height = 72) {
 
 /** Ein JPEG-Anfang (für den Test "Typ stimmt nicht mit dem Inhalt überein"). */
 export const JPEG_BYTES = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), Buffer.from('JFIF\0')]);
+
+/**
+ * Legt einen Rechnungsentwurf zum Abo der Organisation an (`POST /api/invoices` mit `subscriptionId`). Das Abo muss zahlend,
+ * pausiert oder beendet sein und die App ein Rechnungskürzel haben; beides richtet der Helfer bei Bedarf ein.
+ */
+export async function createInvoiceDraft(api, companyId, body) {
+  const subs = await api('GET', `/api/companies/${companyId}/subscriptions`);
+  const sub = subs.body[0];
+  if (!sub) throw new Error(`Organisation ${companyId} hat kein Abo`);
+  if (!['paying', 'paused', 'ended'].includes(sub.phase)) {
+    const tier = sub.priceTier ?? (await api('GET', `/api/companies/${companyId}/price-suggestion`)).body?.tier?.key;
+    await api('PATCH', `/api/subscriptions/${sub.id}`, { phase: 'paying', ...(tier ? { priceTier: tier } : {}), paymentInterval: sub.paymentInterval ?? 'yearly' });
+  }
+  const app = await api('PATCH', `/api/settings/apps/${sub.appSlug}`, { invoicePrefix: 'E2E' });
+  if (!app.ok && app.status !== 409) throw new Error(`Rechnungskürzel: HTTP ${app.status}`);
+  return api('POST', '/api/invoices', { subscriptionId: sub.id, ...body });
+}

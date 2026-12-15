@@ -284,6 +284,29 @@ export class PaymentChangedMeanwhileError extends BusinessError {
 }
 
 /** Die Rechnung hat keine Empfängeradresse für den Versand. */
+/** Im Beleg-Schnappschuss fehlt der App-Name (Altbeleg ohne Namen): PDF und Mail gehen nicht hinaus. */
+export class InvoiceAppNameMissingError extends BusinessError {
+  constructor() {
+    super(
+      'invoice_app_name_missing',
+      'Im Beleg fehlt der Name der App. PDF und Mail lassen sich dafür nicht erzeugen.',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+/** Das Abo ist in einer Phase, in der es keine Rechnung gibt (Testphase, befreit, Anfrage, Demo). */
+export class SubscriptionNotBillableError extends BusinessError {
+  constructor(phase: string) {
+    super(
+      'subscription_not_billable',
+      `Zu diesem Abo gibt es keine Rechnung: Es ist in der Phase „${phase}“. Rechnungen gibt es für zahlende, pausierte und beendete Abos.`,
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      { phase },
+    );
+  }
+}
+
 export class InvoiceWithoutRecipientAddressError extends BusinessError {
   constructor() {
     super(
@@ -328,6 +351,36 @@ export class PriceTierUnknownError extends BusinessError {
         'Bitte eine aktive Stufe aus Einstellungen → Preise wählen.',
       HttpStatus.BAD_REQUEST,
       { key },
+    );
+  }
+}
+
+/** Das Kürzel einer App lässt sich nicht mehr ändern, sobald eine Rechnung mit ihm existiert. */
+export class InvoicePrefixLockedError extends BusinessError {
+  constructor() {
+    super(
+      'invoice_prefix_locked',
+      'Das Rechnungskürzel lässt sich nicht mehr ändern, weil schon eine Rechnung damit vergeben wurde.',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+/** Das Kürzel gehört schon einer anderen App. */
+export class InvoicePrefixTakenError extends BusinessError {
+  constructor() {
+    super('invoice_prefix_taken', 'Dieses Kürzel gehört schon einer anderen App.', HttpStatus.CONFLICT);
+  }
+}
+
+/** Die App hat kein Rechnungskürzel: Für sie lässt sich keine Rechnung erzeugen. */
+export class InvoicePrefixMissingError extends BusinessError {
+  constructor(appName: string) {
+    super(
+      'invoice_prefix_missing',
+      `Für ${appName} ist kein Rechnungskürzel eingestellt. Bitte zuerst in der App-Verwaltung ein Kürzel festlegen.`,
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      { appName },
     );
   }
 }

@@ -27,6 +27,7 @@ import {
 export const HEADER_FIELDS = {
   id: true,
   companyId: true,
+  subscriptionId: true,
   invoiceNumber: true,
   invoiceDate: true,
   servicePeriodFrom: true,
@@ -119,6 +120,8 @@ export const RESPONSE_FIELDS = {
    * Organisation heute sucht, sucht sie unter ihrem heutigen Namen.
    */
   company: { select: { name: true } },
+  /** Die App des Abos (Name für Liste und Detail). */
+  subscription: { select: { app: { select: { id: true, slug: true, name: true } } } },
 } satisfies Prisma.InvoiceSelect;
 
 /**

@@ -458,6 +458,9 @@ export function InvoiceView({
 
       <Card className="p-6">
         <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label={t('components.invoiceView.subscription')}>
+            {invoice.app?.name ?? '—'}
+          </Field>
           <Field label={t('components.invoiceView.label')}>
             <span className="ziffern-tabellarisch">
               {formatDate(invoice.invoiceDate)}

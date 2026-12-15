@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { IssuerConfigService } from './document/issuer.config';
 import {
   documentIssuerFromCurrent,
+  appNameFrom,
   parseIssuerLayout,
 } from './document/issuer-mapping';
 import { createCii } from './document/cii-en16931';
@@ -555,6 +556,7 @@ export class InvoiceDocumentService {
 
     return {
       number: r.invoiceNumber,
+      appName: appNameFrom(r.issuerLayout),
       invoiceDate: dateStringFromDate(r.invoiceDate),
       dueAt,
       currency: r.currency,

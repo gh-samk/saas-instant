@@ -78,6 +78,16 @@ export interface IssuerSnapshot {
   issuerBankName: string | null;
 }
 
+/**
+ * Die Adresse für Rechnung und Zahlungserinnerung: die Rechnungs-E-Mail der Organisation, ersatzweise die bestätigte
+ * Kontaktadresse (`contactEmail` ändert sich erst nach der Bestätigung; eine neue, unbestätigte Adresse steht nur in
+ * der Bestätigungsanfrage und zählt nie). Sie wird beim Festschreiben in `recipientEmail` eingefroren; Versand und
+ * Erinnerung lesen von dort.
+ */
+export function invoiceEmail(company: { billingEmail: string | null; contactEmail: string | null }): string | null {
+  return company.billingEmail?.trim() || company.contactEmail?.trim() || null;
+}
+
 function row(...parts: (string | null)[]): string {
   return parts
     .map((part) => part?.trim() ?? '')
@@ -101,8 +111,7 @@ export function recipientSnapshot(
     (company.billingPostalCode ?? '').trim() !== '' ||
     (company.billingCity ?? '').trim() !== '';
 
-  const recipientEmail =
-    company.billingEmail?.trim() || company.contactEmail?.trim() || null;
+  const recipientEmail = invoiceEmail(company);
 
   const address = ownBillingAddress
     ? {
@@ -212,6 +221,8 @@ export function missingMandatoryDetails(
   // § 14 Abs. 4 Nr. 1 UStG: vollständiger Name und Anschrift der Empfängerin.
   required('Name der Rechnungsempfängerin', invoice.recipientName);
   required('Anschrift der Rechnungsempfängerin', invoice.recipientAddress);
+  // Ohne Adresse im Schnappschuss ließe sich die Rechnung nie versenden: Rechnungs-E-Mail oder bestätigte Kontaktadresse.
+  required('E-Mail-Adresse für den Rechnungsversand (Rechnungs-E-Mail oder bestätigte Kontaktadresse)', invoice.recipientEmail);
 
   // Eine Behörde erwartet ihre Leitweg-ID (BT-10). Ohne sie kann die
   // Rechnung dort nicht zugeordnet werden und wird abgewiesen.

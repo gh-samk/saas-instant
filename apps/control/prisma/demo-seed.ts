@@ -331,7 +331,7 @@ const INVOICES: DemoInvoice[] = [
   {
     n: 1,
     companyN: 6,
-    number: "DEMO-0001",
+    number: "DEMO-2026-0001",
     invoiceDay: -330,
     dueInDays: 14,
     state: "paid",
@@ -341,7 +341,7 @@ const INVOICES: DemoInvoice[] = [
   {
     n: 2,
     companyN: 7,
-    number: "DEMO-0002",
+    number: "DEMO-2026-0002",
     invoiceDay: -200,
     dueInDays: 14,
     state: "paid",
@@ -354,7 +354,7 @@ const INVOICES: DemoInvoice[] = [
   {
     n: 3,
     companyN: 7,
-    number: "DEMO-0003",
+    number: "DEMO-2026-0003",
     invoiceDay: -20,
     dueInDays: 14,
     state: "open",
@@ -364,7 +364,7 @@ const INVOICES: DemoInvoice[] = [
   {
     n: 4,
     companyN: 6,
-    number: "DEMO-0004",
+    number: "DEMO-2026-0004",
     invoiceDay: -5,
     dueInDays: 14,
     state: "open",
@@ -377,7 +377,7 @@ const INVOICES: DemoInvoice[] = [
   {
     n: 5,
     companyN: 8,
-    number: "DEMO-0005",
+    number: "DEMO-2026-0005",
     invoiceDay: -75,
     dueInDays: 14,
     state: "open",
@@ -387,7 +387,7 @@ const INVOICES: DemoInvoice[] = [
   {
     n: 6,
     companyN: 7,
-    number: "DEMO-0006",
+    number: "DEMO-2026-0006",
     invoiceDay: -50,
     dueInDays: 14,
     state: "open",
@@ -397,7 +397,7 @@ const INVOICES: DemoInvoice[] = [
   {
     n: 7,
     companyN: 6,
-    number: "DEMO-0007",
+    number: "DEMO-2026-0007",
     invoiceDay: 0,
     dueInDays: 14,
     state: "draft",
@@ -426,6 +426,11 @@ async function createCompanies(prisma: PrismaService): Promise<void> {
   const app = await prisma.app.findFirst({ where: { active: true }, orderBy: { slug: "asc" } });
   if (!app) {
     throw new Error("Es ist keine aktive App gespiegelt (kein App-Manifest geladen). Abbruch, es wurde nichts geschrieben.");
+  }
+  // Die Demo-Rechnungen stehen im Nummernkreis `DEMO-2026-…`: Kürzel und Zähler dazu, damit eine neue Rechnung nicht mit einer Demo-Nummer kollidiert.
+  if (app.invoicePrefix === null) {
+    await prisma.app.update({ where: { id: app.id }, data: { invoicePrefix: "DEMO" } });
+    await prisma.invoiceCounter.create({ data: { appId: app.id, year: 2026, last: INVOICES.length } });
   }
   // Zahlende Demo-Abos brauchen etwas Abrechenbares: die erste aktive Stufe der App, sonst ein abweichender Betrag.
   const tier = await prisma.priceTier.findFirst({ where: { appId: app.id, archivedAt: null }, orderBy: { sortOrder: "asc" } });
@@ -554,6 +559,7 @@ async function createInvoices(prisma: PrismaService): Promise<void> {
       data: {
         id: invoiceId(inv.n),
         companyId: companyId(inv.companyN),
+        subscriptionId: subscriptionId(inv.companyN),
         invoiceNumber: draft ? null : inv.number,
         invoiceDate,
         servicePeriodFrom: periodFrom,

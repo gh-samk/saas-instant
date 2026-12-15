@@ -6,6 +6,8 @@ import { OutboxService } from '../outbox/outbox.service';
 import { PriceListMissingError } from '../invoices/invoice.errors';
 import type { PriceTable } from '../invoices/pricing.types';
 import { PricingConfigService } from '../invoices/pricing.config';
+import { IssuerConfigService } from '../invoices/document/issuer.config';
+import { BusinessError } from '../common/errors/business-error';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
   Task,
@@ -38,6 +40,8 @@ import { confirmationPending } from './sources/confirmation-pending.source';
 import { registrationNoInstance } from './sources/registration-no-instance.source';
 import { organisationStale } from './sources/organisation-stale.source';
 import { contractUnchecked } from './sources/contract-unchecked.source';
+import { invoicePrefixMissing } from './sources/invoice-prefix-missing.source';
+import { issuerMissing } from './sources/issuer-missing.source';
 
 /**
  * Alle Quellen. Eine neue Aufgabenart wird HIER eingetragen — und sonst
@@ -95,6 +99,8 @@ export const Sources: readonly TaskSource[] = [
   registrationReview,
   confirmationPending,
   registrationNoInstance,
+  invoicePrefixMissing,
+  issuerMissing,
 ];
 
 /** Voreinstellung für „seit dem letzten Blick", wenn niemand etwas sagt. */
@@ -134,6 +140,7 @@ export class TasksService {
     private readonly priceConfig: PricingConfigService,
     private readonly outbox: OutboxService,
     @Optional() private readonly manifest?: ManifestService,
+    @Optional() private readonly issuer?: IssuerConfigService,
   ) {}
 
   /**
@@ -180,6 +187,7 @@ export class TasksService {
         (this.manifest.app(appSlug)?.app.metrics.some((m) => m.key === key) ?? false),
       contractApps: (this.manifest?.apps ?? []).filter((a) => a.provisioning.contract === 2).map((a) => a.product.slug),
       priceTables: await this.priceTables(),
+      issuerProblem: await this.issuerProblem(),
       outbox: this.outbox.situation(),
     };
 
@@ -213,6 +221,18 @@ export class TasksService {
         reconciliation: await this.reconciliationState(),
       },
     };
+  }
+
+  /** Taugt das Aussteller-Profil für Rechnungen? Sonst ein Satz, warum nicht (`IssuerConfigService.usable`). */
+  private async issuerProblem(): Promise<string | null> {
+    if (this.issuer === undefined) return null;
+    try {
+      await this.issuer.usable();
+      return null;
+    } catch (exception) {
+      if (exception instanceof BusinessError) return exception.message;
+      throw exception;
+    }
   }
 
   /** Der Befund des letzten Abgleichs, soweit er erfolgreich war. */

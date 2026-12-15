@@ -35,12 +35,16 @@ const truncateInvoices = () => truncateInvoicesOn(prisma);
  * Legt (oder aktiviert) eine App an, damit eine Preisliste einen Besitzer hat. Die Prüf-App bekommt die neutralen
  * Vorgabestufen als Preisliste (Prüfdaten; die Verwaltung selbst übernimmt keine Vorgaben für Apps ohne Manifest-Stufen).
  */
-export async function ensureApp(slug: string) {
+export async function ensureApp(slug: string, invoicePrefix: string | null = slug === TEST_APP ? TEST_PREFIX : null) {
   const app = await prisma.app.upsert({
     where: { slug },
     update: { active: true },
-    create: { slug, name: slug, manifestText: '', manifestHash: '', demoEnabled: false, trialDays: 14 },
+    create: { slug, name: slug, manifestText: '', manifestHash: '', demoEnabled: false, trialDays: 14, invoicePrefix },
   });
+  // Eine App aus einem früheren Lauf ohne Kürzel bekommt es nachträglich (Rechnungen brauchen es).
+  if (app.invoicePrefix === null && invoicePrefix !== null) {
+    await prisma.app.update({ where: { id: app.id }, data: { invoicePrefix } });
+  }
   if ((await prisma.priceList.count({ where: { appId: app.id } })) === 0) {
     await prisma.priceList.createMany({
       data: [
@@ -76,8 +80,9 @@ export async function clearApps(): Promise<void> {
   await prisma.backup.deleteMany({ where: { instanceId: { in: ids } } });
   await prisma.instance.deleteMany();
   await prisma.instancePreview.deleteMany();
-  await prisma.subscription.deleteMany();
-  const unused = { invoiceLines: { none: {} } };
+  // Abos mit Rechnungen bleiben (Fremdschlüssel; festgeschriebene Rechnungen sind unveränderlich), ebenso ihre Apps.
+  await prisma.subscription.deleteMany({ where: { invoices: { none: {} } } });
+  const unused = { invoiceLines: { none: {} }, invoiceCounters: { none: {} }, subscriptions: { none: {} } };
   await prisma.appMailTemplate.deleteMany({ where: { app: unused } });
   await prisma.priceTier.deleteMany({ where: { app: unused } });
   await prisma.priceList.deleteMany({ where: { app: unused } });
@@ -109,6 +114,8 @@ export interface TestSubscription {
 }
 
 export const TEST_APP = 'test-app';
+/** Rechnungskürzel der Test-App (`TST-2099-0001`). */
+export const TEST_PREFIX = 'TST';
 
 /** Legt eine Organisation samt Abo an der festen Test-App an. */
 export async function createCompany(

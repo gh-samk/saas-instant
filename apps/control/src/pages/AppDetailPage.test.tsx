@@ -187,8 +187,34 @@ describe('App-Detailseite', () => {
   it('hat „Mails“ als letzten Reiter', async () => {
     renderDetail();
     const tabs = await screen.findAllByRole('tab');
-    expect(tabs.map((x) => x.textContent)).toEqual(['Preise', 'Ablauf', 'Updates', 'Zugangswege', 'Mails']);
+    expect(tabs.map((x) => x.textContent)).toEqual(['Preise', 'Ablauf', 'Rechnungen', 'Updates', 'Zugangswege', 'Mails']);
     expect(fetchAppMails).toHaveBeenCalledWith('termind');
+  });
+
+  it('Rechnungen: speichert das Kürzel in Großbuchstaben, nur im richtigen Format', async () => {
+    fetchAppSettings.mockResolvedValue([{ ...TERMIND, invoicePrefix: null, invoicePrefixLocked: false }, KURSBUCH]);
+    renderDetail();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Rechnungen' }));
+    const save = screen.getByRole('button', { name: 'Kürzel speichern' });
+    expect(save).toBeDisabled();
+    const input = screen.getByLabelText('Kürzel');
+    fireEvent.change(input, { target: { value: 'a' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(input, { target: { value: 'ter' } });
+    expect(input).toHaveValue('TER');
+    expect(screen.getByText('Beispiel: TER-2026-0001')).toBeInTheDocument();
+    saveAppSettings.mockResolvedValueOnce({ ...TERMIND, invoicePrefix: 'TER', invoicePrefixLocked: false });
+    fireEvent.click(save);
+    await waitFor(() => expect(saveAppSettings).toHaveBeenLastCalledWith('termind', { invoicePrefix: 'TER' }, undefined));
+  });
+
+  it('Rechnungen: das Kürzel ist nach der ersten Rechnung gesperrt', async () => {
+    fetchAppSettings.mockResolvedValue([{ ...TERMIND, invoicePrefix: 'TER', invoicePrefixLocked: true }, KURSBUCH]);
+    renderDetail();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Rechnungen' }));
+    expect(screen.getByLabelText('Kürzel')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Kürzel speichern' })).toBeNull();
+    expect(screen.getByText(/Es gibt schon eine Rechnung mit diesem Kürzel/)).toBeInTheDocument();
   });
 
   it('Updates: zeigt Version und veraltete Instanzen, prüft auf Knopfdruck', async () => {

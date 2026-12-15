@@ -8,6 +8,7 @@ import {
   plaintextPolicy,
 } from '../crypto/field-crypto';
 import {
+  addSubscription,
   cleanUp,
   disconnect,
   newPrefix,
@@ -32,6 +33,7 @@ const isEnc = (v: unknown): boolean => typeof v === 'string' && v.startsWith('en
 function invoiceData(companyId: string, extra: Record<string, unknown> = {}) {
   return {
     companyId,
+    subscriptionId: extra['subscriptionId'] as string,
     invoiceDate: new Date('2026-05-01'),
     servicePeriodFrom: new Date('2026-05-01'),
     servicePeriodUntil: new Date('2026-05-31'),
@@ -43,6 +45,9 @@ function invoiceData(companyId: string, extra: Record<string, unknown> = {}) {
     ...extra,
   };
 }
+
+/** Rechnungen gehören zu einem Abo. */
+const subscriptionOf = async (companyId: string) => ({ subscriptionId: await addSubscription(companyId) });
 
 const lineData = (description: string | null) => ({
   label: 'Jahresabo',
@@ -128,7 +133,7 @@ describe('Feldverschlüsselung: Schreiben und Lesen', () => {
     });
     const invoice = await prisma.invoice.create({
       data: {
-        ...invoiceData(company.id, { internalNote: 'nur intern' }),
+        ...invoiceData(company.id, { internalNote: 'nur intern', ...(await subscriptionOf(company.id)) }),
         lines: { create: [lineData('Leistung A'), lineData(null)] },
       },
       include: { lines: true },
@@ -170,7 +175,7 @@ describe('Feldverschlüsselung: Schreiben und Lesen', () => {
   it('Bytes- und Json-Spalten (Entwurf): Dokument und Layout verschlüsselt, Roundtrip exakt', async () => {
     const company = await prisma.company.create({ data: { name: `${PREFIX} Docs` } });
     const invoice = await prisma.invoice.create({
-      data: invoiceData(company.id, { issuerLayout: { accent: '#123456', lines: ['a', 'b'] } }),
+      data: invoiceData(company.id, { issuerLayout: { accent: '#123456', lines: ['a', 'b'] }, ...(await subscriptionOf(company.id)) }),
     });
     const pdf = Buffer.from('%PDF-1.7 geheimer Inhalt');
     await prisma.invoice.update({ where: { id: invoice.id }, data: { pdfContent: pdf, xmlContent: Buffer.from('<xml>x</xml>') } });
@@ -294,13 +299,14 @@ describe('encrypt-existing', () => {
     const noteId = randomUUID();
     await (raw as any).note.create({ data: { id: noteId, companyId, date: new Date('2026-01-01'), text: 'Alt-Notiz' } });
     const draftId = randomUUID();
-    await (raw as any).invoice.create({ data: { id: draftId, ...invoiceData(companyId), lines: { create: [{ id: randomUUID(), ...lineData('Alt-Posten') }] } } });
+    const subscriptionId = await addSubscription(companyId);
+    await (raw as any).invoice.create({ data: { id: draftId, ...invoiceData(companyId, { subscriptionId }), lines: { create: [{ id: randomUUID(), ...lineData('Alt-Posten') }] } } });
     const finalId = randomUUID();
     const finalLineId = randomUUID();
     await (raw as any).invoice.create({
       data: {
         id: finalId,
-        ...invoiceData(companyId, { finalizedAt: new Date(), invoiceNumber: `${PREFIX}-001`, status: 'finalized' }),
+        ...invoiceData(companyId, { subscriptionId, finalizedAt: new Date(), invoiceNumber: `${PREFIX}-001`, status: 'finalized' }),
         lines: { create: [{ id: finalLineId, ...lineData('Festgeschrieben') }] },
       },
     });
@@ -371,10 +377,11 @@ describe('Klartext nach dem Einmal-Lauf (N2)', () => {
     const company = await prisma.company.create({ data: { name: `${PREFIX} Rechnungen` } });
     const draftId = randomUUID();
     const finalId = randomUUID();
-    await prisma.invoice.create({ data: { id: draftId, ...invoiceData(company.id) } as any });
+    const subscriptionId = await addSubscription(company.id);
+    await prisma.invoice.create({ data: { id: draftId, ...invoiceData(company.id, { subscriptionId }) } as any });
     // Altbestand: festgeschrieben, Klartext (nur an der Rohschnittstelle anlegbar).
     await (raw as any).invoice.create({
-      data: { id: finalId, ...invoiceData(company.id, { finalizedAt: new Date(), invoiceNumber: `${PREFIX}-N2`, status: 'finalized' }) },
+      data: { id: finalId, ...invoiceData(company.id, { subscriptionId, finalizedAt: new Date(), invoiceNumber: `${PREFIX}-N2`, status: 'finalized' }) },
     });
     await (prisma as any).$executeRawUnsafe('UPDATE "Invoice" SET "recipientName" = $1 WHERE "id" = $2', 'Klartext-Entwurf', draftId);
 

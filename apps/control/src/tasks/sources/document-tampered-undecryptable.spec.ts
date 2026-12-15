@@ -9,7 +9,7 @@ jest.mock('../../invoices/integrity.service', () => ({
     findings: [
       {
         id: 'inv-1',
-        invoiceNumber: '2026-001',
+        invoiceNumber: 'TER-2026-0001',
         // Nicht lesbar kommt als `mismatch` plus Feld `undecryptable`.
         formats: [
           { format: 'pdf', status: 'mismatch' },

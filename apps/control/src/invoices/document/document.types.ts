@@ -64,6 +64,8 @@ export type CiiProfile = 'EN16931' | 'XRECHNUNG';
 
 export interface InvoiceDocument {
   number: string;
+  /** Die App des Abos; steht als Zeile „App" im Kopf der Rechnung (sonst nichts von der App). */
+  appName?: string;
   invoiceDate: string;
   dueAt: string;
   currency: string;

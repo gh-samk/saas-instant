@@ -18,7 +18,7 @@ import { startControl, ROOT } from '../lib/control.mjs';
 import { docker, run, waitHealthy } from '../lib/docker.mjs';
 import { createSuite, assert, E2E_OUT, waitFor, sleep } from '../lib/util.mjs';
 import { mailpit, sqlClient, sha256, today, monthRange } from '../invoice/helpers.mjs';
-import { FORMS } from '../invoice/fixtures.mjs';
+import { createInvoiceDraft, FORMS } from '../invoice/fixtures.mjs';
 import {
   ORG, IBAN, NOTE_TEXT, INVOICE_INTRO, LINE, NEEDLES,
 } from './fixtures.mjs';
@@ -314,7 +314,7 @@ try {
 
   await s.step('(2c) Rechnung: Entwurf, festschreiben, Versand an Mailpit (PDF-Anhang), Dokument abrufen', async () => {
     const period = monthRange();
-    const d = await prot('POST', `/api/companies/${st.companyId}/invoices`, {
+    const d = await createInvoiceDraft(prot, st.companyId, {
       invoiceDate: today(), servicePeriodFrom: period.from, servicePeriodUntil: period.until,
       introduction: INVOICE_INTRO, lines: [{ ...LINE }],
     });

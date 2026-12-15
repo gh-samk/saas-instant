@@ -90,7 +90,7 @@ const documents = new InvoiceDocumentService(prisma, audit, issuer, renderer);
 
 async function finalized(label: string): Promise<{ companyId: string; invoiceId: string }> {
   const invoiceDate = `${YEAR}-03-01`;
-  const company = await createCompany(PREFIX, {
+  const company = await createCompany(PREFIX, { status: 'paying',
     street: 'Ziegelgasse',
     houseNumber: '14',
     postalCode: '99423',
@@ -99,7 +99,7 @@ async function finalized(label: string): Promise<{ companyId: string; invoiceId:
     contactEmail: `${label}@example.com`,
   });
   const invoice = await invoices.draftCreate(
-    company.id,
+    company.subscriptionId,
     {
       invoiceDate,
       servicePeriodFrom: invoiceDate,

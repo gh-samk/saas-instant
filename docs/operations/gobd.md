@@ -147,13 +147,12 @@ im Audit-Log. Die Prüfung **repariert nichts und löscht nichts**.
 
 ## 6. Nummernkreis und Storno
 
-- **Lückenlos je Jahr**, Format `JJJJ-NNN`. Die Nummer wird erst beim Festschreiben
-  vergeben, in derselben Transaktion, mit einer Beratungssperre
-  (`pg_advisory_xact_lock`) und als höchste vorhandene Nummer plus eins unter
-  `READ COMMITTED`. Rollt ein Festschreiben zurück, entsteht keine Lücke, weil die
-  Nummer nie vergeben wurde (`invoices/number-sequence.ts`). Eine Datenbanksequenz
+- **Lückenlos je App und Jahr**, Format `<KÜRZEL>-<JJJJ>-<NNNN>`. Die Nummer wird erst beim Festschreiben
+  vergeben, in derselben Transaktion: Die Zählerzeile der App und des Jahres (`InvoiceCounter`) wird unter
+  `READ COMMITTED` mit gesperrter Zeile hochgezählt. Rollt ein Festschreiben zurück, entsteht keine Lücke, weil auch der
+  Zähler zurückrollt (`invoices/number-sequence.ts`). Eine Datenbanksequenz
   wäre dafür falsch, weil sie nach einem Rollback Lücken hinterlässt.
-- **Lückenprüfung:** Der Integritätslauf (Abschnitt 5) sucht Lücken im Nummernkreis
+- **Lückenprüfung:** Der Integritätslauf (Abschnitt 5) sucht Lücken je Kreis (App und Jahr)
   (`findNumberGaps`) und meldet sie in der Aufgabe „Beleg manipuliert“.
 - **Korrektur nur durch Storno.** Eine Stornorechnung ist eine eigene, neue,
   festgeschriebene Rechnung mit eigener Nummer, verweist auf das Original und trägt

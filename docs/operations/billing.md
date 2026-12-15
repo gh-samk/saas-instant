@@ -20,13 +20,32 @@ Umgebungsvariablen.
 | teilweise bezahlt, bezahlt | Zahlungsstand von Hand vermerkt | nur der Zahlungsstand |
 | storniert | eine Stornorechnung hebt sie auf | nein |
 
+**Eine Rechnung, ein Abo.** Jede Rechnung gehört zu genau einem Abo und damit zu genau einer App
+(`Invoice.subscriptionId`, Pflicht). Wer einen Entwurf von Hand anlegt, wählt das Abo, nicht die Organisation
+(`POST /api/invoices` mit `subscriptionId` im Body); alle Posten gehören dann zur App dieses Abos. Liste und Detail der
+Rechnung zeigen App und Abo. Rechnungen gibt es nur für Abos in den Phasen zahlend, pausiert und beendet (bei „beendet“
+ist die Schlussrechnung nach dem Ende zulässig); für Testphase, befreit, Anfrage und Demo lehnt die Verwaltung beim Anlegen
+und beim Festschreiben mit 422 `subscription_not_billable` ab. Datum und Kreisjahr einer Stornorechnung richten sich nach
+deutscher Zeit.
+
 **Rechnungslauf.** Hat eine Organisation mehrere zahlende Abos (mehrere Apps),
-erzeugt `POST /api/companies/:id/invoices/billing-run` EINEN Entwurf mit einem Posten je
-zahlendem Abo: Preis aus der Preisliste der jeweiligen App (oder der abweichende
-Betrag des Abos), Einheit nach dem Rhythmus des Abos, die App steht am Posten.
-Befreite Abos erzeugen nie einen Posten; fehlt einem zahlenden Abo Preisstufe oder
-Rhythmus, entsteht kein Entwurf, und die Fehlermeldung nennt die Abos. Die Nummer
-vergibt wie immer erst das Festschreiben, aus dem einen Nummernkreis.
+erzeugt `POST /api/companies/:id/invoices/billing-run` je zahlendem Abo EINEN Entwurf (Antwort
+`{ drafts, omitted }`): Preis aus der Preisliste der jeweiligen App (oder der abweichende
+Betrag des Abos), Einheit nach dem Rhythmus des Abos. Befreite Abos erzeugen nie einen Entwurf; fehlt einem
+zahlenden Abo Preisstufe oder Rhythmus, entsteht kein Entwurf, und die Fehlermeldung nennt die Abos. Hat ein zahlendes Abo eine App ohne Kürzel, bricht der Lauf ganz ab (422 `invoice_prefix_missing`) und legt auch für die
+übrigen Abos keinen Entwurf an. Die doppelte
+Abrechnung wird je Abo geprüft. Die Nummer vergibt wie immer erst das Festschreiben, aus dem Nummernkreis der App.
+
+**Kürzel der App.** Jede App braucht ein Rechnungskürzel (2 bis 6 Zeichen, A–Z und 0–9, über alle Apps eindeutig),
+einzustellen auf der App-Seite im Reiter „Rechnungen“. Es ist nach der ersten vergebenen Nummer gesperrt (409
+`invoice_prefix_locked`); doppelt vergeben geht nicht (409 `invoice_prefix_taken`). Ohne Kürzel entsteht keine Rechnung
+(422 `invoice_prefix_missing`), und unter „Heute“ steht die Aufgabe „Rechnungskürzel fehlt“ für Apps mit zahlenden, pausierten oder beendeten Abos.
+
+**Aussteller-Design.** Rechnungs-PDF, Rechnungsmail und Zahlungserinnerung kommen im Design des Ausstellers
+(Einstellungen → Firmendaten: Name, Anschrift, Logo, Akzentfarbe, Bank, Steuerangaben), nie in der Marke einer App.
+Die App steht nur im Betreff, im Text und im Kopf des PDF. Fehlt das Profil oder enthält es nur Platzhalter, wird nichts
+festgeschrieben und nichts versendet; unter „Heute“ steht die Aufgabe „Firmendaten für Rechnungen fehlen“. Das Logo
+erscheint nur im PDF, nicht in der Mail. Der Name der App wird beim Festschreiben im Beleg-Schnappschuss (`issuerLayout`) festgehalten; PDF und Mail lesen ihn von dort, eine spätere Umbenennung der App ändert den Beleg nicht.
 
 **Überfällig ist kein gespeicherter Zustand.** Er ergibt sich aus Fälligkeit,
 Status und bezahltem Betrag und wird abgeleitet angezeigt. Dazu gibt es eine
@@ -41,11 +60,12 @@ geht über den Quellbaum und zählt die Dateien, die überhaupt auf Rechnungen
 schreiben, und die Schreibaufrufe je Datei. Ein neuer Schreibpfad lässt den Test
 rot werden.
 
-- Die **fortlaufende Nummer** (Format `<Jahr>-<laufend>`, z. B. `2026-001`) wird erst beim Festschreiben vergeben, in
-  derselben Datenbanktransaktion, mit einer Beratungssperre je Jahr
-  (`pg_advisory_xact_lock`). Daraus folgt: keine Doppelnummer **und keine Lücke**.
+- Die **fortlaufende Nummer** (Format `<KÜRZEL>-<JJJJ>-<NNNN>`, z. B. `TER-2026-0001`) gilt je App und Jahr und wird
+  erst beim Festschreiben vergeben, in derselben Datenbanktransaktion: Eine Zählertabelle (`InvoiceCounter`, eine Zeile je
+  App und Jahr) wird mit gesperrter Zeile hochgezählt. Daraus folgt: keine Doppelnummer **und keine Lücke**.
   Eine Postgres-Sequenz wäre falsch, weil sie bei einem Rollback Lücken
-  hinterlässt. Das neue Jahr beginnt von selbst wieder bei 1.
+  hinterlässt. Das neue Jahr beginnt von selbst wieder bei 1. Die Zählerzeile ist zugleich der Beweis, dass das Kürzel
+  benutzt wurde (Sperre des Kürzels).
 - Empfänger, Adresse, Aussteller, Sitz und (bei Lastschrift) Mandatsreferenz
   stehen als **Schnappschuss** an der Rechnung. Spätere Änderungen an der
   Organisation ändern den Beleg nicht.
@@ -87,6 +107,10 @@ Rechnung verhindern eine Zeilensperre und ein eindeutiger Datenbankschlüssel.
   vermerken. Scheitert der SMTP-Versand, gilt die Rechnung nicht als zugestellt.
   Die Zahlungserinnerung hängt das Dokument an, geht aber auch ohne Anhang
   hinaus, wenn es sich gerade nicht erzeugen lässt.
+- **Empfänger** von Rechnung und Erinnerung ist `recipientEmail` aus dem Beleg-Schnappschuss. Sie wird beim Festschreiben
+  bestimmt: Rechnungs-E-Mail der Organisation, sonst die bestätigte Kontaktadresse; eine neue, noch unbestätigte Adresse
+  zählt nie. Gibt es keine Adresse, wird nicht festgeschrieben (422 `invoice_incomplete`). Eine spätere Änderung der Adresse
+  ändert den Beleg nicht. Die Erinnerung nennt Rechnungsnummer und App.
 
 ## 2. Preise
 

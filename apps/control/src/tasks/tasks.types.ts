@@ -73,6 +73,9 @@ export const TASKS_KINDS = [
   'registration_review',
   'confirmation_pending',
   'registration_no_instance',
+  // Stufe 6: Für eine App mit zahlenden Abos fehlt das Rechnungskürzel / das Aussteller-Profil fehlt oder ist unvollständig.
+  'invoice_prefix_missing',
+  'issuer_missing',
 ] as const;
 
 export type TasksKind = (typeof TASKS_KINDS)[number];
@@ -107,6 +110,8 @@ export type ActionKind =
   // Fuehrt zur Rechnungsliste der Organisation. Sie LEGT NICHTS AN: Zeitraum,
   // Posten und Betraege entscheidet die Betreiberin im Entwurfsformular (R5).
   | 'invoice_create'
+  // Führt in die Einstellungen (Firmendaten).
+  | 'settings_open'
   // Der einzige KNOPF unter den Handlungen: löst eine Probe des Postausgangs
   // aus (anmelden, keine Mail). `target` bleibt leer.
   | 'outbox_check';
@@ -207,6 +212,8 @@ export interface TasksContext {
    * die niemand vereinbart hat.
    */
   priceTables: ReadonlyMap<string, PriceTable>;
+  /** Warum das Aussteller-Profil für Rechnungen nicht taugt (Satz), sonst `null`. */
+  issuerProblem?: string | null;
   /** Stand beider Postausgänge — aus dem Speicher, ohne neue Probe. */
   outbox: readonly OutboxSituation[];
 }

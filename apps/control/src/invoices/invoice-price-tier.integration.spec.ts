@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import type { ConfigService } from '@nestjs/config';
 import { datePlusDays, today } from '@saas-instant/shared';
 import { AuditService } from '../audit/audit.service';
@@ -79,10 +80,10 @@ function draftOf(
 
 describe('Posten mit Stufenbezug', () => {
   it('speichert Schlüssel und Etikett aus der Preisliste, nicht vom Client', async () => {
-    const company = await createCompany(PREFIX, { street: 'A', houseNumber: '1', postalCode: '99423', city: 'Weimar', country: 'Deutschland' });
+    const company = await createCompany(PREFIX, { status: 'paying', street: 'A', houseNumber: '1', postalCode: '99423', city: 'Weimar', country: 'Deutschland', contactEmail: `preis-${randomUUID()}@example.com` });
     const tier = prices.read().tiers[0]!;
     const invoice = await invoices.draftCreate(
-      company.id,
+      company.subscriptionId,
       draftOf([{ priceTierKey: tier.key, priceTierLabel: 'frei erfunden' }, {}]),
       actor,
       SOURCE,
@@ -92,9 +93,9 @@ describe('Posten mit Stufenbezug', () => {
   });
 
   it('weist eine unbekannte Stufe ab', async () => {
-    const company = await createCompany(PREFIX, { street: 'A', houseNumber: '1', postalCode: '99423', city: 'Weimar', country: 'Deutschland' });
+    const company = await createCompany(PREFIX, { status: 'paying', street: 'A', houseNumber: '1', postalCode: '99423', city: 'Weimar', country: 'Deutschland', contactEmail: `preis-${randomUUID()}@example.com` });
     await expect(
-      invoices.draftCreate(company.id, draftOf([{ priceTierKey: 'gibt-es-nicht' }]), actor, SOURCE),
+      invoices.draftCreate(company.subscriptionId, draftOf([{ priceTierKey: 'gibt-es-nicht' }]), actor, SOURCE),
     ).rejects.toBeInstanceOf(PriceTierUnknownError);
   });
 });

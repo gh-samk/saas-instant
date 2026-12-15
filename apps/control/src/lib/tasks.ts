@@ -77,6 +77,9 @@ export const TASK_ICON: Record<TaskKind, LucideIcon> = {
   registration_review: Building2,
   confirmation_pending: Clock,
   registration_no_instance: Building2,
+  // Rechnungskürzel der App / Aussteller-Profil fehlt: Rechnungen sind blockiert.
+  invoice_prefix_missing: Tag,
+  issuer_missing: Landmark,
 };
 
 /**
@@ -115,6 +118,8 @@ export const TASK_LABEL: Record<TaskKind, string> = {
   registration_review: t('common.tasks.registrationReview'),
   confirmation_pending: t('common.tasks.confirmationPending'),
   registration_no_instance: t('common.tasks.registrationNoInstance'),
+  invoice_prefix_missing: t('common.tasks.invoicePrefixMissing'),
+  issuer_missing: t('common.tasks.issuerMissing'),
 };
 
 /**

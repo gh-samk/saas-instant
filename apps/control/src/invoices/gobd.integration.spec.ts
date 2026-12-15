@@ -103,7 +103,7 @@ const sha = (data: Uint8Array | string) => createHash('sha256').update(data).dig
 
 async function draft(label: string, year: number): Promise<{ companyId: string; invoiceId: string }> {
   const invoiceDate = `${year}-03-01`;
-  const company = await createCompany(PREFIX, {
+  const company = await createCompany(PREFIX, { status: 'paying',
     street: 'Ziegelgasse',
     houseNumber: '14',
     postalCode: '99423',
@@ -112,7 +112,7 @@ async function draft(label: string, year: number): Promise<{ companyId: string; 
     contactEmail: `${label}@example.com`,
   });
   const invoice = await invoices.draftCreate(
-    company.id,
+    company.subscriptionId,
     {
       invoiceDate,
       servicePeriodFrom: invoiceDate,
@@ -382,7 +382,7 @@ describe('Integritaetspruefung', () => {
     await invoices.finalize(one.invoiceId, actor, SOURCE);
     const middle = await invoices.finalize(two.invoiceId, actor, SOURCE);
     await invoices.finalize(three.invoiceId, actor, SOURCE);
-    expect(middle.invoiceNumber).toBe(`${GAP_YEAR}-002`);
+    expect(middle.invoiceNumber).toBe(`TST-${GAP_YEAR}-0002`);
 
     // Nummer 2 verschwindet (Trigger umgangen, nur Testcode).
     await withoutTriggers(`DELETE FROM "InvoiceLine" WHERE "invoiceId" = $1`, two.invoiceId);
@@ -396,7 +396,7 @@ describe('Integritaetspruefung', () => {
 
     await integrity.runAll();
     const entries = await prisma.auditLog.findMany({
-      where: { objectType: 'InvoiceNumberSequence', objectId: String(GAP_YEAR), actor: INTEGRITY_ACTOR },
+      where: { objectType: 'InvoiceNumberSequence', objectId: `TST-${GAP_YEAR}`, actor: INTEGRITY_ACTOR },
     });
     expect(entries.length).toBeGreaterThanOrEqual(1);
   });
@@ -500,7 +500,7 @@ describe('GoBD-Export (echte Datenbank)', () => {
     const csv = strFromU8(files['index.csv'] as Uint8Array);
     const rows = csv.replace(/^﻿/, '').trim().split('\r\n');
     expect(rows).toHaveLength(3);
-    expect(rows[1]).toContain('"2093-001"');
+    expect(rows[1]).toContain('"TST-2093-0001"');
     expect(rows[1]).toContain('"385.00";"73.15";"458.15";"EUR"');
     expect(rows[1]).toMatch(/"20\d\d-12-31"/);
     expect(rows[1]?.endsWith('"ok"')).toBe(true);

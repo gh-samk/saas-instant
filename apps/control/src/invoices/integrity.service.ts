@@ -225,12 +225,12 @@ export async function findDocumentFindings(
 /** Alle vergebenen Rechnungsnummern (optional eines Jahres). */
 export async function allInvoiceNumbers(
   prisma: Pick<PrismaService, 'invoice'>,
-  year?: number,
+  circle?: string,
 ): Promise<string[]> {
   const rows = await prisma.invoice.findMany({
     where: {
       invoiceNumber:
-        year === undefined ? { not: null } : { startsWith: `${year}-` },
+        circle === undefined ? { not: null } : { startsWith: `${circle}-` },
     },
     select: { invoiceNumber: true },
   });
@@ -239,7 +239,7 @@ export async function allInvoiceNumbers(
 
 export interface NightlyResult {
   documentFindings: number;
-  gapYears: number[];
+  gapCircles: string[];
   audited: number;
 }
 
@@ -304,8 +304,9 @@ export class IntegrityService {
 
     const parts = row.invoiceNumber ? splitNumber(row.invoiceNumber) : null;
     if (parts !== null) {
-      const numbers = await allInvoiceNumbers(this.prisma, parts.year);
-      result.checks.push(sequenceLine(findNumberGaps(numbers, { onlyYear: parts.year })));
+      const circle = `${parts.prefix}-${parts.year}`;
+      const numbers = await allInvoiceNumbers(this.prisma, circle);
+      result.checks.push(sequenceLine(findNumberGaps(numbers, { onlyCircle: circle })));
     }
 
     result.ok = result.checks.every((c) => c.ok);
@@ -385,16 +386,17 @@ export class IntegrityService {
     const numbers = await allInvoiceNumbers(this.prisma);
     const sequence = findNumberGaps(numbers);
     for (const gap of sequence.gaps) {
-      if (await this.reportedRecently('InvoiceNumberSequence', String(gap.year), now)) continue;
+      if (await this.reportedRecently('InvoiceNumberSequence', gap.circle, now)) continue;
       await this.audit.log({
         userId: null,
         actor: INTEGRITY_ACTOR,
         action: AUDIT_ACTION.invoiceIntegrityFailed,
         objectType: 'InvoiceNumberSequence',
-        objectId: String(gap.year),
+        objectId: gap.circle,
         afterValue: {
           trigger: 'nightly',
           check: 'number_sequence',
+          circle: gap.circle,
           year: gap.year,
           missing: gap.missing,
           missingTotal: gap.missingTotal,
@@ -405,7 +407,7 @@ export class IntegrityService {
     }
     return {
       documentFindings: documents.total,
-      gapYears: sequence.gaps.map((g) => g.year),
+      gapCircles: sequence.gaps.map((g) => g.circle),
       audited,
     };
   }
@@ -415,10 +417,10 @@ export class IntegrityService {
   async nightlyRun(): Promise<void> {
     try {
       const result = await this.runAll();
-      if (result.documentFindings > 0 || result.gapYears.length > 0) {
+      if (result.documentFindings > 0 || result.gapCircles.length > 0) {
         this.logger.warn(
           `Integritaetslauf: ${result.documentFindings} Beleg(e) mit Abweichung, ` +
-            `Nummernkreis-Luecken in ${result.gapYears.join(', ') || '-'}.`,
+            `Nummernkreis-Luecken in ${result.gapCircles.join(', ') || '-'}.`,
         );
       } else {
         this.logger.log('Integritaetslauf ohne Abweichung.');

@@ -47,6 +47,7 @@ export const invoiceDue: TaskSource = {
         OR: [{ priceTier: { not: null } }, { customAmount: { not: null } }],
       },
       select: {
+        id: true,
         appId: true,
         app: { select: { slug: true } },
         paymentInterval: true,
@@ -59,7 +60,7 @@ export const invoiceDue: TaskSource = {
                 status: true,
                 servicePeriodUntil: true,
                 cancelledInvoiceId: true,
-                lines: { select: { appId: true } },
+                subscriptionId: true,
               },
             },
           },
@@ -84,11 +85,10 @@ export const invoiceDue: TaskSource = {
       // geändert oder verworfen werden. Eine stornierte Rechnung deckt
       // ebenfalls nichts ab, sonst verschwände der Zeitraum mit dem Storno
       // lautlos aus der Abrechnung.
-      // Eine Rechnung zählt für DIESES Abo, wenn eine ihrer Positionen die App nennt;
-      // eine Rechnung ganz ohne App-Bezug (freie Posten) zählt für alle Abos (UI 2.0).
+      // Eine Rechnung zählt für DIESES Abo, wenn sie zu ihm gehört (jede Rechnung gehört zu genau einem Abo).
       const covering = row.company.invoices.filter(
         (r) =>
-          (r.lines.some((l) => l.appId === row.appId) || r.lines.every((l) => l.appId === null)) &&
+          r.subscriptionId === row.id &&
           r.cancelledInvoiceId === null &&
           r.status !== 'draft' &&
           r.status !== 'cancelled',
@@ -118,7 +118,7 @@ export const invoiceDue: TaskSource = {
       if (periodsEnd >= context.todayDay) return [];
 
       const dueAt = datePlusDays(periodsEnd, 1);
-      const draftOpen = row.company.invoices.some((r) => r.status === 'draft');
+      const draftOpen = row.company.invoices.some((r) => r.status === 'draft' && r.subscriptionId === row.id);
 
       return [
         {

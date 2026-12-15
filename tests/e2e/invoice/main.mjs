@@ -16,7 +16,7 @@ import {
   mailpit, sqlClient, extractAttachedXml, sha256, today, monthRange, pacer, pdfHasColor, pdfImageObjects,
   normText, countOf, xmlUnescape,
 } from './helpers.mjs';
-import { FORMS, brokenProfile, makeLogoPng, JPEG_BYTES, spacedIban } from './fixtures.mjs';
+import { createInvoiceDraft, FORMS, brokenProfile, makeLogoPng, JPEG_BYTES, spacedIban } from './fixtures.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SUITE = 'invoice';
@@ -295,7 +295,7 @@ try {
     expectOk(sug, 'price-suggestion');
     assert(sug.body.tier, `kein Stufenvorschlag (blockers ${JSON.stringify(sug.body.blockers)})`);
     const tier = sug.body.tier;
-    const draft = await api('POST', `/api/companies/${id}/invoices`, {
+    const draft = await createInvoiceDraft(api, id, {
       invoiceDate: today(), servicePeriodFrom: period.from, servicePeriodUntil: period.until,
       introduction: 'Vielen Dank für Ihr Vertrauen. Wir berechnen Ihnen für den Leistungszeitraum:',
       lines: [{
@@ -349,7 +349,7 @@ try {
     assert(d.body.invoiceNumber === null, 'Nummer wurde trotz Ablehnung vergeben');
   });
   async function makeDraftFromSuggestionNoTier() {
-    const draft = await api('POST', `/api/companies/${inv.nl.companyId}/invoices`, {
+    const draft = await createInvoiceDraft(api, inv.nl.companyId, {
       invoiceDate: today(), servicePeriodFrom: period.from, servicePeriodUntil: period.until,
       lines: [{ label: 'Demo Software – Nutzung', quantity: 1, unitPriceNetCent: 4900, taxRate: 19, unit: 'MON' }],
     });
@@ -396,7 +396,7 @@ try {
       paymentInterval: 'yearly', paymentMethod: 'bank_transfer',
     }));
     expectOk(c, 'Kunde (Platzhalter-Instanz)');
-    const d = await ph.api('POST', `/api/companies/${c.body.id}/invoices`, {
+    const d = await createInvoiceDraft(ph.api, c.body.id, {
       invoiceDate: today(), servicePeriodFrom: period.from, servicePeriodUntil: period.until,
       lines: [{ label: 'Muster', quantity: 1, unitPriceNetCent: 1000, taxRate: 19, unit: 'MON' }],
     });
@@ -458,7 +458,7 @@ try {
 
   // ======================================================================= (M) Matrix der Rechtsformen
   async function createPlainDraft(companyId) {
-    const d = await api('POST', `/api/companies/${companyId}/invoices`, {
+    const d = await createInvoiceDraft(api, companyId, {
       invoiceDate: today(), servicePeriodFrom: period.from, servicePeriodUntil: period.until,
       introduction: 'Vielen Dank für Ihr Vertrauen. Wir berechnen Ihnen für den Leistungszeitraum:',
       lines: [{ ...PLAIN_LINE }],

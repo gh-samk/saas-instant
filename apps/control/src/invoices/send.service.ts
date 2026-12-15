@@ -6,6 +6,9 @@ import { dayReadable } from '../common/calendar';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { InvoiceDocumentService } from './document.service';
+import { IssuerConfigService } from './document/issuer.config';
+import { issuerMail } from './document/issuer-mail';
+import { appNameFrom } from './document/issuer-mapping';
 import { getInvoice } from './invoice.query';
 import { decimalAsCent } from './invoice.amount';
 import {
@@ -23,6 +26,12 @@ import { InvoiceService } from './invoice.service';
  *
  * Transaktion und nicht werblich: Eine Rechnung ist die Erfüllung eines
  * Vertrages, keine Ansprache. Sie braucht keine Einwilligung.
+ *
+ * DESIGN: Rechnungen und Zahlungserinnerungen kommen im Design des Ausstellers (Firmenprofil), nie mit einer App-Marke.
+ * Fehlt das Profil oder enthält es nur Platzhalter, geht nichts hinaus (`IssuerConfigService.usable`). Die App steht nur
+ * im Betreff und im Text.
+ * EMPFÄNGER: `recipientEmail` aus dem Beleg-Schnappschuss; beim Festschreiben gewählt: Rechnungs-E-Mail, sonst bestätigte
+ * Kontaktadresse (unbestätigte neue Adressen zählen nie).
  *
  * DREI SCHRITTE, IN DIESER REIHENFOLGE:
  * 1. Dokument holen oder erzeugen. Scheitert das, geht nichts hinaus — eine
@@ -45,6 +54,7 @@ export class InvoiceSendService {
     private readonly mail: MailService,
     private readonly documents: InvoiceDocumentService,
     private readonly invoices: InvoiceService,
+    private readonly issuer: IssuerConfigService,
   ) {}
 
   /** Schickt die Rechnung an die Empfängeradresse des Schnappschusses. */
@@ -54,16 +64,17 @@ export class InvoiceSendService {
     source: InquirySource,
   ): Promise<InvoiceResponse> {
     const invoice = await this.loadSendable(id);
+    const issuer = issuerMail(await this.issuer.usable());
     const document = await this.documents.getOrCreate(id, actor, source);
 
-    const subject = `Rechnung ${invoice.invoiceNumber} – ${invoice.issuerCompanyName}`;
+    const subject = `Rechnung ${invoice.invoiceNumber} zu ${invoice.appName}`;
     const text = this.invoiceText(invoice);
 
     try {
       await this.mail.sendInvoice(invoice.recipientEmail, subject, text, {
         filename: document.filename,
         content: document.pdf,
-      });
+      }, issuer);
     } catch (exception) {
       await this.audit.log({
         userId: actor.userId,
@@ -121,6 +132,7 @@ export class InvoiceSendService {
     source: InquirySource,
   ): Promise<InvoiceResponse> {
     const invoice = await this.loadSendable(id);
+    const issuer = issuerMail(await this.issuer.usable());
     if (invoice.status === 'paid' || invoice.status === 'cancelled') {
       throw new InvoiceStatusMismatchError(invoice.status, 'open');
     }
@@ -147,7 +159,7 @@ export class InvoiceSendService {
       );
     }
 
-    const subject = `Zahlungserinnerung zu Rechnung ${invoice.invoiceNumber}`;
+    const subject = `Zahlungserinnerung zu Rechnung ${invoice.invoiceNumber} (${invoice.appName})`;
     const text = this.reminderText(invoice);
 
     // Der Anhang ist freiwillig: Liegt kein Dokument vor und lässt es sich
@@ -169,6 +181,7 @@ export class InvoiceSendService {
       subject,
       text,
       attachment,
+      issuer,
     );
 
     await this.prisma.mailDelivery.create({
@@ -208,6 +221,7 @@ export class InvoiceSendService {
     status: string;
     recipientEmail: string;
     recipientName: string;
+    appName: string;
     issuerCompanyName: string;
     issuerBankDetails: string | null;
     dueDate: string;
@@ -221,10 +235,11 @@ export class InvoiceSendService {
         companyId: true,
         invoiceNumber: true,
         status: true,
-        recipientEmail: true,
         recipientName: true,
         issuerCompanyName: true,
         issuerBankDetails: true,
+        recipientEmail: true,
+        issuerLayout: true,
         dueDate: true,
         paidAmount: true,
         cancelledInvoiceId: true,
@@ -236,14 +251,17 @@ export class InvoiceSendService {
       // Ein Entwurf hat keine Nummer und war nie ein Beleg.
       throw new InvoiceStatusMismatchError(row.status, 'finalized');
     }
-    if (!row.recipientEmail) throw new InvoiceWithoutRecipientAddressError();
+    const recipientEmail = row.recipientEmail?.trim();
+    // Nur Altbelege vor dieser Pflicht können hier ohne Adresse ankommen.
+    if (!recipientEmail) throw new InvoiceWithoutRecipientAddressError();
 
     return {
       companyId: row.companyId,
       invoiceNumber: row.invoiceNumber,
       status: row.status,
-      recipientEmail: row.recipientEmail,
+      recipientEmail,
       recipientName: row.recipientName,
+      appName: appNameFrom(row.issuerLayout),
       issuerCompanyName: row.issuerCompanyName,
       issuerBankDetails: row.issuerBankDetails,
       dueDate: dateStringFromDate(row.dueDate),
@@ -265,6 +283,7 @@ export class InvoiceSendService {
 
   private invoiceText(r: {
     recipientName: string;
+    appName: string;
     invoiceNumber: string;
     sumGrossCent: number;
     dueDate: string;
@@ -272,7 +291,7 @@ export class InvoiceSendService {
   }): string {
     return (
       `Guten Tag,\n\n` +
-      `anbei die Rechnung ${r.invoiceNumber} über ` +
+      `anbei die Rechnung ${r.invoiceNumber} zu ${r.appName} über ` +
       `${this.amountReadable(r.sumGrossCent)} für ${r.recipientName}.\n\n` +
       `Zahlbar ohne Abzug bis zum ${dayReadable(r.dueDate)}.\n\n` +
       `Die Rechnung liegt als PDF bei. Sie enthält zusätzlich eine ` +
@@ -292,6 +311,7 @@ export class InvoiceSendService {
    */
   reminderText(r: {
     recipientName: string;
+    appName: string;
     invoiceNumber: string;
     sumGrossCent: number;
     paidCent: number;
@@ -307,7 +327,7 @@ export class InvoiceSendService {
         : `Offener Betrag: ${this.amountReadable(open)}\n\n`;
     return (
       `Guten Tag,\n\n` +
-      `die Rechnung ${r.invoiceNumber} war am ` +
+      `die Rechnung ${r.invoiceNumber} zu ${r.appName} war am ` +
       `${dayReadable(r.dueDate)} fällig und ist bei uns noch nicht ` +
       `vollständig als bezahlt vermerkt.\n\n` +
       amounts +

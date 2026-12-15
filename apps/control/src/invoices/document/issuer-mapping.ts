@@ -7,6 +7,7 @@ import {
 } from '@saas-instant/shared';
 import type { IssuerLegalForm } from '../../manifest/sections/billing';
 import type { Issuer } from './issuer.config';
+import { InvoiceAppNameMissingError } from '../invoice.errors';
 
 /**
  * Abbildung zwischen dem Firmenprofil (`IssuerProfile`, Einstellungen →
@@ -195,10 +196,12 @@ export interface IssuerLayoutSnapshot {
   accentColor: string | null;
   taxNumber: string;
   legalAddition: string;
+  /** Name der App beim Festschreiben (GoBD: eine spätere Umbenennung ändert den Beleg nicht); fehlt bei Altzeilen. */
+  appName?: string;
 }
 
 /** Schnappschuss der Darstellung aus dem aktuellen Profil (beim Festschreiben). */
-export function issuerLayoutSnapshot(c: CurrentIssuer): IssuerLayoutSnapshot {
+export function issuerLayoutSnapshot(c: CurrentIssuer, appName: string): IssuerLayoutSnapshot {
   const issuer = documentIssuerFromCurrent(c);
   return {
     legalForm: issuer.legalForm,
@@ -207,7 +210,15 @@ export function issuerLayoutSnapshot(c: CurrentIssuer): IssuerLayoutSnapshot {
     accentColor: issuer.accentColor,
     taxNumber: issuer.taxNumber ?? '',
     legalAddition: issuer.legalAddition,
+    appName,
   };
+}
+
+/** Der App-Name aus dem Beleg-Schnappschuss; fehlt er, ist der Beleg unvollständig und es geht nichts hinaus (kein Rückgriff auf die Relation). */
+export function appNameFrom(layout: unknown): string {
+  const name = parseIssuerLayout(layout)?.appName;
+  if (name === undefined) throw new InvoiceAppNameMissingError();
+  return name;
 }
 
 /** Liest den gespeicherten Schnappschuss; `null`, wenn fehlend oder unbrauchbar (Altdaten). */
@@ -236,5 +247,6 @@ export function parseIssuerLayout(value: unknown): IssuerLayoutSnapshot | null {
     accentColor: typeof v.accentColor === 'string' ? v.accentColor : null,
     taxNumber: typeof v.taxNumber === 'string' ? v.taxNumber : '',
     legalAddition: v.legalAddition,
+    ...(typeof v.appName === 'string' ? { appName: v.appName } : {}),
   };
 }

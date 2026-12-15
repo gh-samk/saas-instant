@@ -12,7 +12,7 @@ import { createSuite, assert, waitFor, sleep, suiteDir } from '../lib/util.mjs';
 import { startControl, ROOT, CONTROL_DIR, SEED } from '../lib/control.mjs';
 import { docker, compose, composeDown, run, logs } from '../lib/docker.mjs';
 import { startMockCoolify } from './mock-coolify.mjs';
-import { FORMS } from '../invoice/fixtures.mjs';
+import { createInvoiceDraft, FORMS } from '../invoice/fixtures.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGENT_DIR = join(ROOT, 'apps', 'backup-agent');
@@ -401,7 +401,7 @@ try {
     const issuer = await c.api('PUT', '/api/settings/issuer', { profile: FORMS.find((f) => f.key === 'gmbh').profile, accentColor: null });
     assert(issuer.status === 200, `Firmendaten: HTTP ${issuer.status} ${JSON.stringify(issuer.body).slice(0, 300)}`);
     const day = isoDay(BACKUP_YEAR_DATE);
-    const draft = await c.api('POST', `/api/companies/${ctx.companyId}/invoices`, {
+    const draft = await createInvoiceDraft(c.api, ctx.companyId, {
       invoiceDate: day, servicePeriodFrom: day, servicePeriodUntil: day,
       lines: [{ label: 'E2E Leistung', quantity: 1, unitPriceNetCent: 4900, taxRate: 19 }],
     });

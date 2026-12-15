@@ -10,6 +10,7 @@ import { ManifestService } from '../manifest/manifest.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { KEY_HEADER } from '../public/key';
 import { AppNotFoundError } from '../subscriptions/subscription.errors';
+import { InvoicePrefixLockedError, InvoicePrefixTakenError } from '../invoices/invoice.errors';
 import type { AppSettingsUpdateDto } from './dto/app-settings.dto';
 import type { ContractCheckItem } from '../organisation/contract-check.service';
 
@@ -27,6 +28,10 @@ export interface AppSettingsResponse {
   latestVersionCheckedAt: string | null;
   /** Aktive Instanzen dieser App, die nicht auf `latestVersion` laufen. */
   outdatedInstances: number;
+  /** Kürzel des Rechnungsnummernkreises (`TER-2026-0001`); `null`: für diese App entsteht keine Rechnung. */
+  invoicePrefix: string | null;
+  /** Es gibt schon eine Rechnung mit dem Kürzel: Es lässt sich nicht mehr ändern. */
+  invoicePrefixLocked: boolean;
   /** Adresse des App-Icons (`GET`, mit Sitzung); `null`, solange die App kein Icon im Manifest hat. */
   iconUrl: string | null;
   /** Abos dieser App ohne `ended`, insgesamt und je Phase (nur Phasen mit mindestens einem Abo). */
@@ -68,12 +73,13 @@ const SELECT = {
   autoUpdate: true,
   latestVersion: true,
   latestVersionCheckedAt: true,
+  invoicePrefix: true,
   inquiryKeyHash: true,
   inquiryKeyRotatedAt: true,
   contractCheckPassed: true,
   contractCheckedAt: true,
   contractCheckResult: true,
-  _count: { select: { priceTiers: { where: { archivedAt: null } } } },
+  _count: { select: { priceTiers: { where: { archivedAt: null } }, invoiceCounters: true } },
 } as const;
 
 /**
@@ -113,12 +119,13 @@ export class AppSettingsService {
     autoUpdate: boolean;
     latestVersion: string | null;
     latestVersionCheckedAt: Date | null;
+    invoicePrefix: string | null;
     inquiryKeyHash: string | null;
     inquiryKeyRotatedAt: Date | null;
     contractCheckPassed: boolean | null;
     contractCheckedAt: Date | null;
     contractCheckResult: unknown;
-    _count: { priceTiers: number };
+    _count: { priceTiers: number; invoiceCounters: number };
   },
     byPhase: Partial<Record<SubscriptionPhase, number>> = {},
     outdatedInstances = 0,
@@ -134,6 +141,8 @@ export class AppSettingsService {
       latestVersion: row.latestVersion,
       latestVersionCheckedAt: row.latestVersionCheckedAt?.toISOString() ?? null,
       outdatedInstances,
+      invoicePrefix: row.invoicePrefix,
+      invoicePrefixLocked: row._count.invoiceCounters > 0,
       iconUrl: this.manifest?.iconUrl(row.slug) ?? null,
       priceTierCount: row._count.priceTiers,
       subscriptionCount: Object.values(byPhase).reduce((sum, n) => sum + (n ?? 0), 0),
@@ -195,7 +204,18 @@ export class AppSettingsService {
     return this.prisma.$transaction(async (tx) => {
       const before = await tx.app.findFirst({ where: { slug, active: true }, select: SELECT });
       if (before === null) throw new AppNotFoundError(slug);
+      if (dto.invoicePrefix !== undefined && dto.invoicePrefix !== before.invoicePrefix) {
+        // Sperre auf der App-Zeile, dann prüfen: Eine Festschreibung liest das Kürzel mit FOR SHARE und wartet hier.
+        await tx.$queryRaw`SELECT "id" FROM "App" WHERE "id" = ${before.id} FOR UPDATE`;
+        if ((await tx.invoiceCounter.count({ where: { appId: before.id } })) > 0) throw new InvoicePrefixLockedError();
+        if ((await tx.app.count({ where: { invoicePrefix: dto.invoicePrefix, NOT: { id: before.id } } })) > 0) {
+          throw new InvoicePrefixTakenError();
+        }
+      }
       const data = {
+        ...(dto.invoicePrefix !== undefined && dto.invoicePrefix !== before.invoicePrefix
+          ? { invoicePrefix: dto.invoicePrefix }
+          : {}),
         ...(dto.demoEnabled !== undefined && dto.demoEnabled !== before.demoEnabled
           ? { demoEnabled: dto.demoEnabled }
           : {}),

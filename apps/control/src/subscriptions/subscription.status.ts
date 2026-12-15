@@ -11,6 +11,11 @@ export const SUBSCRIPTION_PHASES: readonly SubscriptionPhase[] = [
   'ended',
 ];
 
+/** Phasen, in denen ein Abo Rechnungen bekommen darf; bei `ended` ist die Schlussrechnung nach dem Ende zulässig. */
+export const BILLABLE_PHASES: readonly SubscriptionPhase[] = SUBSCRIPTION_PHASES.filter((p) =>
+  ['paying', 'paused', 'ended'].includes(p),
+);
+
 /** Die einzigen Phasen, in die ein Mensch ein pausiertes Abo setzen darf; alles andere hebt die Zahlung automatisch auf. */
 export const MANUAL_EXITS_FROM_PAUSE: readonly SubscriptionPhase[] = ['ended', 'exempt'];
 

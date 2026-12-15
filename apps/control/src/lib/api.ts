@@ -779,7 +779,10 @@ export type TaskKind =
   // Zahlende Buchung wartet auf Freigabe / Bestätigungslink abgelaufen.
   | 'registration_review'
   | 'confirmation_pending'
-  | 'registration_no_instance';
+  | 'registration_no_instance'
+  // Stufe 6: Rechnungskürzel der App / Aussteller-Profil fehlt.
+  | 'invoice_prefix_missing'
+  | 'issuer_missing';
 
 export type Urgency = 'high' | 'medium' | 'low';
 
@@ -796,6 +799,8 @@ export type ActionKind =
   // Führt zur Rechnungsliste der Organisation. Sie LEGT NICHTS AN (R5): Die
   // Rechnung schreibt die Betreiberin, mit Zeitraum und Beträgen vor Augen.
   | 'invoice_create'
+  // Führt in die Einstellungen (Firmendaten).
+  | 'settings_open'
   // Der einzige KNOPF: löst eine Probe des Postausgangs aus (anmelden, keine
   // Mail). `ziel` ist leer.
   | 'outbox_check';
@@ -1145,6 +1150,10 @@ export interface AppSettings {
   latestVersionCheckedAt: string | null;
   /** Aktive Instanzen, die nicht auf `latestVersion` laufen. */
   outdatedInstances: number;
+  /** Kürzel des Rechnungsnummernkreises (`TER-2026-0001`); `null`: für die App entsteht keine Rechnung. */
+  invoicePrefix?: string | null;
+  /** Es gibt schon eine Rechnung mit dem Kürzel: Es lässt sich nicht mehr ändern. */
+  invoicePrefixLocked?: boolean;
   /** Instanz-Vertrag (Manifest `provisioning.contract`) und das Ergebnis der letzten Vertragsprüfung. */
   contract: { version: 1 | 2; passed: boolean | null; checkedAt: string | null; checks: ContractCheckItem[] };
   inquiry: {
@@ -1163,7 +1172,7 @@ export function fetchAppSettings(): Promise<AppSettings[]> {
 
 export function saveAppSettings(
   slug: string,
-  change: { demoEnabled?: boolean; trialDays?: number; autoUpdate?: boolean },
+  change: { demoEnabled?: boolean; trialDays?: number; autoUpdate?: boolean; invoicePrefix?: string },
   evidence?: SecondFactorEvidence,
 ): Promise<AppSettings> {
   return apiFetch<AppSettings>(`/api/settings/apps/${encodeURIComponent(slug)}`, {
@@ -2061,6 +2070,9 @@ export interface InvoiceLine {
 export interface Invoice {
   id: string;
   companyId: string;
+  /** Das Abo, zu dem die Rechnung gehört (genau eines), und dessen App. */
+  subscriptionId: string;
+  app: { id: string; slug: string; name: string } | null;
   /**
    * Der HEUTIGE Name der Organisation — für Listen, nicht für den Beleg.
    *
@@ -2132,8 +2144,6 @@ export interface InvoiceLineInput {
   unit?: string;
   /** Preisstufe des Postens (aus dem Vorschlag); das Etikett setzt der Server. */
   priceTierKey?: string;
-  /** App des Abos, dessen Preisliste die Stufe gehört; ohne Angabe gilt das einzige Abo. */
-  appId?: string;
 }
 
 export interface InvoiceDraft {
@@ -2290,14 +2300,15 @@ export function fetchPriceSuggestion(
   );
 }
 
+/** Legt einen Entwurf zu einem Abo an (Organisation und App ergeben sich aus dem Abo). */
 export function createInvoiceDraft(
-  companyId: string,
+  subscriptionId: string,
   draft: InvoiceDraft,
 ): Promise<Invoice> {
-  return apiFetch<Invoice>(
-    `/api/companies/${encodeURIComponent(companyId)}/invoices`,
-    { method: 'POST', body: JSON.stringify(draft) },
-  );
+  return apiFetch<Invoice>('/api/invoices', {
+    method: 'POST',
+    body: JSON.stringify({ subscriptionId, ...draft }),
+  });
 }
 
 /**

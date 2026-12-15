@@ -111,6 +111,7 @@ describe('Jede Transaktionsmail geht mit beiden Teilen hinaus', () => {
       'Rechnung 2026-0001',
       'Hallo,\n\nanbei die Rechnung.',
       { filename: 'r.pdf', content: Buffer.from('%PDF-1.7') },
+      { senderName: 'Aussteller GmbH', brand: { name: 'Aussteller GmbH', details: ['Weg 1 · 12345 Ort'], url: null, links: [] } },
     );
     const mail = mailbox[0]!;
     expect(String(mail['html'])).toContain('<!doctype html>');
