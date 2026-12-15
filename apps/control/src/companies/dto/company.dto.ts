@@ -16,7 +16,6 @@ import { IsBoolean,
 import { IsHttpUrl } from '../../common/validators/is-http-url';
 import type {
   BuyerType,
-  ConsentStatus,
   Source,
   PaymentMethod,
   PaymentInterval,
@@ -63,14 +62,6 @@ export const BuyerTypes: readonly BuyerType[] = [
  * `EM` = E-Mail, `0204` = Leitweg-ID, `9930` = deutsche USt-IdNr.
  */
 export const ElectronicAddressSchemes = ['EM', '0204', '9930', '0088', '0060'];
-
-export const CONSENT_STATUS: readonly ConsentStatus[] = [
-  'unconfirmed',
-  'confirmed',
-  'unsubscribed',
-  'hard_bounced',
-  'spam_reported',
-];
 
 /**
  * Stammdaten einer Organisation.
@@ -153,9 +144,6 @@ export class CompanyMasterDataDto {
   // eine Bankverbindung nicht: Mit einem 25 Stunden alten Cookie war sie
   // lesbar UND änderbar.
 
-  @IsOptional()
-  @IsIn(CONSENT_STATUS as string[])
-  newsletterConsentStatus?: ConsentStatus;
   @IsOptional() @IsIn(Sources as string[]) source?: Source;
   @IsOptional() @IsString() @MaxLength(4000) notes?: string;
 }

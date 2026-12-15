@@ -280,6 +280,29 @@ describe('Abgleich auf Feldebene', () => {
   });
 });
 
+describe('Änderungszeitpunkt der Organisation', () => {
+  it('läuft nie rückwärts: eine ältere App-Änderung entwertet den jüngeren Stand der Verwaltung nicht', async () => {
+    const c = await company({ contactPhone: '000', city: 'Alt' });
+    const a = await instanceFor(c.id, TEST_APP);
+    expect(await sync.syncOne(a.instanceId)).toBe('ok');
+
+    // T3: die Verwaltung ändert F (Telefon), noch nicht abgeglichen.
+    await prisma.company.update({ where: { id: c.id }, data: { contactPhone: 'ADMIN' } });
+    await sync.companyChanged(c.id, { actor: { name: 'sam', role: 'admin' } });
+    const t3 = (await row(c.id)).organisationChangedAt as Date;
+    // T2 < T3: die App ändert G (Ort). Zwischen GET und PUT ändert sie außerdem F mit T4, T2 < T4 < T3.
+    a.fake.edit({ 'address.city': 'Neu' }, new Date(t3.getTime() - 120_000));
+    a.fake.beforePut = () => a.fake.edit({ 'contact.phone': 'APP' }, new Date(t3.getTime() - 60_000));
+    expect(await sync.syncOne(a.instanceId)).toBe('ok');
+
+    const after = await row(c.id);
+    expect(after.city).toBe('Neu');
+    expect(after.contactPhone).toBe('ADMIN');
+    expect(after.organisationChangedAt?.getTime()).toBe(t3.getTime());
+    expect(flatFromDocument(a.fake.puts.at(-1) as OrganisationDocument)['contact.phone']).toBe('ADMIN');
+  });
+});
+
 describe('Zahlungsdaten', () => {
   it('schickt die IBAN nie nach außen, nur maskiert', async () => {
     const c = await company({

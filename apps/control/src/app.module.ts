@@ -21,8 +21,6 @@ import { NavigationModule } from './navigation/navigation.module';
 import { AuthModule } from './auth/auth.module';
 import { SsoModule } from './sso/sso.module';
 import { CsrfGuard } from './common/guards/csrf.guard';
-import { IntakeModule } from './intake/intake.module';
-import { ConsentModule } from './consent/consent.module';
 import { CoolifyModule } from './coolify/coolify.module';
 import { InstanceContractModule } from './instances/instance-contract.service';
 import { InstanceModule } from './instances/instance.module';
@@ -121,7 +119,6 @@ import { VaultLockGuard } from './vault/vault-lock.guard';
     NoteModule,
     PublicModule,
     RegistrationModule,
-    IntakeModule,
     TasksModule,
     NavigationModule,
     ScheduleModule,
@@ -131,11 +128,7 @@ import { VaultLockGuard } from './vault/vault-lock.guard';
     InvoiceModule,
     // Mail-Protokoll: lesende Sicht auf die Systemmails.
     MailLogModule,
-    // Etappe 5: Einwilligung (Double-Opt-in, Sperrliste) und der werbliche
-    // Kanal. Die Reihenfolge ist keine Zufälligkeit — RundmailModule
-    // importiert EinwilligungModule und bekommt von dort das Tor, ohne das es
-    // keine werbliche Mail verschicken kann (R3).
-    ConsentModule,
+    // Mitteilungen je App an die Kontaktadressen der Organisationen.
     BroadcastModule,
     // Betriebsschalter für alle Instanzen (Feedback). Die Instanzen lesen ihn
     // über GET /api/schalter.

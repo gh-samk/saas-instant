@@ -171,15 +171,12 @@ services:
       # gesetzt = der Dienst unten; ausdrücklich leer = PDF-Erzeugung aus.
       RECHNUNGSDIENST_URL: ${RECHNUNGSDIENST_URL-http://invoice-renderer:8080}
 
-      # E-Mail: Absender, Zustellbarkeit, Rundmail, Einwilligung.
+      # E-Mail: Absender, Zustellbarkeit, Mitteilungen.
       MAIL_DOMAIN:
       MAIL_SENDER_INVOICE:
-      MAIL_SENDER_BROADCAST:
       MAIL_REPLY_TO:
       MAIL_RETURN_PATH:
-      MAIL_UNSUBSCRIBE_MAILTO:
       CONTROL_MAIL_BASE_URL:
-      CONTROL_CONSENT_CLEANUP:
       CONTROL_BROADCAST_ENABLED:
       CONTROL_BROADCAST_PER_RUN:
       CONTROL_BROADCAST_INTERVAL_MS:

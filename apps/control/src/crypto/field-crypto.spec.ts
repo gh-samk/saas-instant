@@ -118,26 +118,26 @@ describe('field-crypto', () => {
 
   describe('Blind-Index', () => {
     it('ist stabil und normalisiert (Groß-/Kleinschreibung, Leerraum)', () => {
-      const a = blindIndex('Anna@Example.com', 'Consent.email');
+      const a = blindIndex('Anna@Example.com', 'Company.contactEmail');
       expect(a).toMatch(/^[0-9a-f]{64}$/);
-      expect(blindIndex('  anna@example.com ', 'Consent.email')).toBe(a);
-      expect(blindIndex('anna@example.com', 'Consent.email')).toBe(a);
+      expect(blindIndex('  anna@example.com ', 'Company.contactEmail')).toBe(a);
+      expect(blindIndex('anna@example.com', 'Company.contactEmail')).toBe(a);
     });
 
     it('unterscheidet Werte und Felder', () => {
-      const a = blindIndex('anna@example.com', 'Consent.email');
-      expect(blindIndex('bernd@example.com', 'Consent.email')).not.toBe(a);
-      expect(blindIndex('anna@example.com', 'Company.contactEmail')).not.toBe(a);
+      const a = blindIndex('anna@example.com', 'Company.contactEmail');
+      expect(blindIndex('bernd@example.com', 'Company.contactEmail')).not.toBe(a);
+      expect(blindIndex('anna@example.com', 'MailDelivery.recipient')).not.toBe(a);
     });
 
     it('hängt am Schlüssel des Tresors', () => {
       const dek = randomBytes(32);
       keyring.set(dek);
-      const a = blindIndex('anna@example.com', 'Consent.email');
+      const a = blindIndex('anna@example.com', 'Company.contactEmail');
       keyring.set(dek);
-      expect(blindIndex('anna@example.com', 'Consent.email')).toBe(a);
+      expect(blindIndex('anna@example.com', 'Company.contactEmail')).toBe(a);
       keyring.set(randomBytes(32));
-      expect(blindIndex('anna@example.com', 'Consent.email')).not.toBe(a);
+      expect(blindIndex('anna@example.com', 'Company.contactEmail')).not.toBe(a);
     });
 
     it('enthält den Klartext nicht und verlangt entsperrten Tresor', () => {

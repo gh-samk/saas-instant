@@ -47,7 +47,7 @@ export const SETUP_SNAPSHOT =
  * Mail hinaus — `kein_link` statt einer Mail, deren Link die Instanz mit 410
  * beantwortet.
  *
- * MELDET STATT ZU WERFEN, wie der Aufnahmelink: Die Oberfläche sagt, was
+ * MELDET STATT ZU WERFEN: Die Oberfläche sagt, was
  * passiert ist, statt einen Fehlerdialog zu zeigen.
  */
 @Injectable()

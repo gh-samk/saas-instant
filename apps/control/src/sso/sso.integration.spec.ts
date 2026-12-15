@@ -279,9 +279,9 @@ describe('Anmeldung über das Portal (Modus portal)', () => {
       // Ohne gesetzten Schlüssel gibt es die Sicherungswege nicht (404): die Sperre ließ sie also durch.
       expect((await call('GET', '/api/internal/backup-plan', jar)).status).toBe(404);
       expect((await call('POST', '/api/backups', jar, {})).status).not.toBe(423);
-      // Ein unbekannter Abmeldelink erreicht den Handler (404-Seite), die Bestätigung bleibt gesperrt.
+      // Newsletter und Abmeldelinks gibt es nicht mehr; die Bestätigung einer Anfrage schreibt und bleibt gesperrt.
       expect((await call('GET', '/api/consent/unsubscribe/gibt-es-nicht', jar)).status).toBe(404);
-      expect((await call('POST', '/api/consent/confirmation/gibt-es-nicht', jar)).status).toBe(423);
+      expect((await call('POST', '/api/registration/confirm/gibt-es-nicht', jar)).status).toBe(423);
       expect((await call('POST', '/api/public/apps/demo-software/inquiry', jar, {})).status).toBe(423);
     } finally {
       await vault.unlock(TEST_VAULT_PASSPHRASE, { userId: null, actor: 'test' }, 'test');

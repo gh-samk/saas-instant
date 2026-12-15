@@ -5,12 +5,10 @@ import { AuditService } from '../audit/audit.service';
 import {
   FieldDecryptError,
   blindIndex,
-  consentEmailIndex,
   plaintextPolicy,
 } from '../crypto/field-crypto';
 import {
   cleanUp,
-  cleanUpConsents,
   disconnect,
   newPrefix,
   prisma,
@@ -59,7 +57,6 @@ const lineData = (description: string | null) => ({
 
 afterAll(async () => {
   await cleanUp(PREFIX);
-  await cleanUpConsents(MAIL_PREFIX);
   await disconnect();
 });
 
@@ -103,34 +100,22 @@ describe('Feldverschlüsselung: Schreiben und Lesen', () => {
     expect(isEnc(stored.city)).toBe(true);
     expect(stored.contactEmailIdx).toBe(blindIndex(`b.${PREFIX}@example.com`, 'Company.contactEmail'));
     expect((await prisma.company.findUniqueOrThrow({ where: { id: c.id } })).city).toBe('Neustadt');
-
-    const address = `${MAIL_PREFIX}upd@example.com`;
-    const consent = await prisma.consent.create({
-      data: { email: address, emailIdx: undefined, formText: 'Ja, bitte.', ipAtSubscription: '203.0.113.4' },
-    });
-    await prisma.consent.update({ where: { emailIdx: consentEmailIndex(address) }, data: { formText: 'Geändert', blockReason: 'telefonisch' } });
-    const back = await prisma.consent.findUniqueOrThrow({ where: { id: consent.id } });
-    expect(back).toMatchObject({ email: address, formText: 'Geändert', blockReason: 'telefonisch', ipAtSubscription: '203.0.113.4' });
-    const rawConsent = await (raw as any).consent.findUniqueOrThrow({ where: { id: consent.id } });
-    expect(isEnc(rawConsent.email)).toBe(true);
-    expect(isEnc(rawConsent.formText)).toBe(true);
-    expect(rawConsent.emailIdx).toBe(consentEmailIndex(address));
   });
 
   it('upsert: Anlegen und Ändern', async () => {
-    const address = `${MAIL_PREFIX}ups@example.com`;
-    const where = { emailIdx: consentEmailIndex(address) };
-    await prisma.consent.upsert({ where, create: { email: address, formText: 'A' }, update: { formText: 'B' } });
-    await prisma.consent.upsert({ where, create: { email: address, formText: 'A' }, update: { formText: 'B' } });
-    const row = await prisma.consent.findUniqueOrThrow({ where });
-    expect(row).toMatchObject({ email: address, formText: 'B' });
+    const address = `ups.${PREFIX}@example.com`;
+    const where = { contactEmailIdx: blindIndex(address, 'Company.contactEmail') };
+    await prisma.company.upsert({ where, create: { name: `${PREFIX} Ups`, contactEmail: address, city: 'A' }, update: { city: 'B' } });
+    await prisma.company.upsert({ where, create: { name: `${PREFIX} Ups`, contactEmail: address, city: 'A' }, update: { city: 'B' } });
+    const row = await prisma.company.findUniqueOrThrow({ where });
+    expect(row).toMatchObject({ contactEmail: address, city: 'B' });
   });
 
   it('Eindeutigkeit je Adresse hängt am Blind-Index (zweite Zeile derselben Adresse scheitert, auch bei anderer Schreibweise)', async () => {
-    const address = `${MAIL_PREFIX}eind@example.com`;
-    await prisma.consent.create({ data: { email: address, formText: 'x' } });
+    const address = `eind.${PREFIX}@example.com`;
+    await prisma.company.create({ data: { name: `${PREFIX} Eind1`, contactEmail: address } });
     await expect(
-      prisma.consent.create({ data: { email: address.toUpperCase(), formText: 'y' } }),
+      prisma.company.create({ data: { name: `${PREFIX} Eind2`, contactEmail: address.toUpperCase() } }),
     ).rejects.toMatchObject({ code: 'P2002' });
   });
 
@@ -268,7 +253,7 @@ describe('Feldverschlüsselung: Filter und Sortierung auf verschlüsselten Felde
     ['verschachteltes where im include', () => prisma.company.findMany({ include: { noteEntries: { where: { text: 'x' } } } })],
     ['verschachteltes orderBy im select', () => prisma.company.findMany({ select: { noteEntries: { orderBy: { text: 'asc' } } } })],
     ['Relation orderBy', () => prisma.invoice.findMany({ orderBy: { company: { name: 'asc' } } })],
-    ['Consent.email', () => prisma.consent.findMany({ where: { email: 'a@example.com' } })],
+    ['Company.contactEmail', () => prisma.company.findMany({ where: { contactEmail: 'a@example.com' } })],
     ['updateMany where', () => prisma.company.updateMany({ where: { name: 'x' }, data: { source: 'form' } })],
     ['deleteMany where', () => prisma.company.deleteMany({ where: { name: 'nicht-vorhanden-xyz' } })],
     ['groupBy', () => (prisma.company as any).groupBy({ by: ['city'], _count: true })],
@@ -278,7 +263,7 @@ describe('Feldverschlüsselung: Filter und Sortierung auf verschlüsselten Felde
   });
 
   it('Fehlermeldung nennt Feld und – wo vorhanden – die Blind-Index-Spalte', async () => {
-    await expect(prisma.consent.findMany({ where: { email: 'a@example.com' } })).rejects.toThrow(/Consent\.email.*emailIdx/);
+    await expect(prisma.company.findMany({ where: { contactEmail: 'a@example.com' } })).rejects.toThrow(/Company\.contactEmail.*contactEmailIdx/);
     await expect(prisma.company.findMany({ where: { name: 'x' } })).rejects.toThrow(/Company\.name.*Speicher/);
   });
 
@@ -308,9 +293,6 @@ describe('encrypt-existing', () => {
     const before = await (raw as any).company.findUniqueOrThrow({ where: { id: companyId } });
     const noteId = randomUUID();
     await (raw as any).note.create({ data: { id: noteId, companyId, date: new Date('2026-01-01'), text: 'Alt-Notiz' } });
-    const consentId = randomUUID();
-    const address = `${MAIL_PREFIX}bestand@example.com`;
-    await (raw as any).consent.create({ data: { id: consentId, email: address, formText: 'Alt-Text', ipAtSubscription: '203.0.113.7' } });
     const draftId = randomUUID();
     await (raw as any).invoice.create({ data: { id: draftId, ...invoiceData(companyId), lines: { create: [{ id: randomUUID(), ...lineData('Alt-Posten') }] } } });
     const finalId = randomUUID();
@@ -326,7 +308,6 @@ describe('encrypt-existing', () => {
     const counts = await service.run();
     expect(counts.Company).toBeGreaterThanOrEqual(1);
     expect(counts.Note).toBeGreaterThanOrEqual(1);
-    expect(counts.Consent).toBeGreaterThanOrEqual(1);
     expect(counts.Invoice).toBeGreaterThanOrEqual(1);
     expect(counts.InvoiceLine).toBeGreaterThanOrEqual(1);
 
@@ -336,9 +317,6 @@ describe('encrypt-existing', () => {
     expect(company.contactEmailIdx).toBe(blindIndex(`alt.${PREFIX}@example.com`, 'Company.contactEmail'));
     expect(company.updatedAt.getTime()).toBe(before.updatedAt.getTime());
     expect(isEnc((await (raw as any).note.findUniqueOrThrow({ where: { id: noteId } })).text)).toBe(true);
-    const consent = await (raw as any).consent.findUniqueOrThrow({ where: { id: consentId } });
-    expect(isEnc(consent.email)).toBe(true);
-    expect(consent.emailIdx).toBe(consentEmailIndex(address));
     expect(isEnc((await (raw as any).invoice.findUniqueOrThrow({ where: { id: draftId } })).recipientName)).toBe(true);
 
     // Festgeschrieben bleibt, wie es war.
@@ -355,7 +333,6 @@ describe('encrypt-existing', () => {
     // Idempotent: nichts mehr zu tun an unseren Zeilen.
     const second = await service.run();
     expect(second.Company).toBe(0);
-    expect(second.Consent).toBe(0);
     expect(second.Invoice).toBe(0);
   });
 });

@@ -17,7 +17,6 @@ import { SessionGuard } from '../common/guards/session.guard';
 import { SecondFactorGuard } from '../common/guards/second-factor.guard';
 import { Throttle } from '@nestjs/throttler';
 import { EvidenceDto } from '../companies/dto/company.dto';
-import type { IntakeLinkSend } from '../intake/intake-send.service';
 import {
   SubscriptionAmountDto,
   SubscriptionCreateDto,
@@ -58,17 +57,14 @@ export class SubscriptionController {
     return this.subscriptions.create(id, dto, actorOf(user), sourceFrom(req));
   }
 
-  /**
-   * Phasenwechsel und Vertragsfelder eines Abos. Die Antwort trägt das
-   * Versandergebnis des Aufnahmelinks mit (beim Wechsel auf `trial`).
-   */
+  /** Phasenwechsel und Vertragsfelder eines Abos. */
   @Patch('subscriptions/:id')
   async update(
     @LoggedInUser() user: SessionUser,
     @Param('id') id: string,
     @Body() dto: SubscriptionUpdateDto,
     @Req() req: Request,
-  ): Promise<SubscriptionResponse & { intakeLink: IntakeLinkSend | null }> {
+  ): Promise<SubscriptionResponse> {
     return this.subscriptions.update(id, dto, actorOf(user), sourceFrom(req));
   }
 

@@ -38,8 +38,8 @@ describe('Vorlagen der Kundenmails: Prüfung beim Speichern', () => {
   });
 
   it('verlangt die Pflicht-Platzhalter in einer Vorlage mit Link', () => {
-    expect(checkAppMail('intake', 'Hallo', 'Hier ist nichts.')).toContain('{{link}}');
-    expect(checkAppMail('intake', 'Hallo', 'Hier: {{link}}')).toBeNull();
+    expect(checkAppMail('setup', 'Hallo', 'Hier ist nichts.')).toContain('{{link}}');
+    expect(checkAppMail('setup', 'Hallo', 'Hier: {{link}}')).toBeNull();
     expect(checkAppMail('trial_extended', 'Verlängert', 'Mehr Zeit.')).toContain('{{ende}}');
     expect(checkAppMail('demo', 'Demo', '{{adresse}} {{nutzername}}')).toContain('{{passwort}}');
   });
@@ -53,8 +53,8 @@ describe('Vorlagen der Kundenmails: Prüfung beim Speichern', () => {
   });
 
   it('erlaubt Knopfzeilen nur mit {{link}} oder {{adresse}} (wo die Art ihn kennt) als Ziel', () => {
-    expect(checkAppMail('intake', 'Hallo', '[[Angaben ergänzen|{{link}}]]')).toBeNull();
-    expect(checkAppMail('intake', 'Hallo', '{{link}}\n[[{{app}} öffnen|{{link}}]]')).toBeNull();
+    expect(checkAppMail('setup', 'Hallo', '[[Angaben ergänzen|{{link}}]]')).toBeNull();
+    expect(checkAppMail('setup', 'Hallo', '{{link}}\n[[{{app}} öffnen|{{link}}]]')).toBeNull();
     expect(checkAppMail('setup', 'Hallo', '{{link}}\n[[Zur Instanz|{{adresse}}]]')).toBeNull();
   });
 
@@ -64,7 +64,6 @@ describe('Vorlagen der Kundenmails: Prüfung beim Speichern', () => {
       '[[Los|data:text/html,x]]',
       '[[Los|http://example.com]]',
       '[[Los|{{organisation}}]]',
-      '[[Los|{{adresse}}]]',
       '[[Los|https://a.example/{{link}}]]',
       '[[Los|{{link}}',
       'Bitte [[Los|{{link}}]] klicken',
@@ -82,17 +81,17 @@ describe('Vorlagen der Kundenmails: Prüfung beim Speichern', () => {
       `[[${'a'.repeat(81)}|{{link}}]]`,
     ];
     for (const row of bad) {
-      expect(checkAppMail('intake', 'Hallo', `{{link}}\n${row}`)).toContain('Knopfzeile');
+      expect(checkAppMail('setup', 'Hallo', `{{link}}\n${row}`)).toContain('Knopfzeile');
     }
   });
 
   it('erlaubt {{app}} in der Beschriftung und eine Beschriftung von genau 80 Zeichen', () => {
-    expect(checkAppMail('intake', 'Hallo', `{{link}}\n[[${'a'.repeat(80)}|{{link}}]]`)).toBeNull();
+    expect(checkAppMail('setup', 'Hallo', `{{link}}\n[[${'a'.repeat(80)}|{{link}}]]`)).toBeNull();
   });
 
   it('lässt Link und Passwort nicht im Betreff zu', () => {
-    expect(checkAppMail('intake', 'Euer Link {{link}}', '{{link}}')).toContain('Im Betreff');
-    expect(checkAppMail('intake', 'Für {{organisation}}', '{{link}}')).toBeNull();
+    expect(checkAppMail('setup', 'Euer Link {{link}}', '{{link}}')).toContain('Im Betreff');
+    expect(checkAppMail('setup', 'Für {{organisation}}', '{{link}}')).toBeNull();
   });
 
   it('lehnt Zeilenumbrüche im Betreff und zu lange Texte ab', () => {
@@ -245,9 +244,9 @@ describe('MailService: angepasste Vorlage oder Standard', () => {
   });
 
   it('mit Anpassung gilt sie, mit eingesetzten Werten, in Betreff und Text der verschickten Mail', async () => {
-    const mail = mailWith({ subject: 'Hallo {{organisation}}', text: 'Euer Link: {{link}} ({{app}}, {{tage}} Tage)' });
-    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, 'alpha');
-    expect(mailbox[0]!['subject']).toBe('Hallo Verein');
+    const mail = mailWith({ subject: 'Hallo {{app}}', text: 'Euer Link: {{link}} ({{app}}, {{tage}} Tage)' });
+    await mail.sendRegistrationConfirmation('a@example.com', 'https://x/l', 14, 'trial', 'alpha');
+    expect(mailbox[0]!['subject']).toBe('Hallo Alpha');
     expect(String(mailbox[0]!['text'])).toContain('Euer Link: https://x/l (Alpha, 14 Tage)');
   });
 
@@ -268,9 +267,9 @@ describe('MailService: gespeicherte Vorlagen werden beim Versand erneut geprüft
   it('eine ungültige gespeicherte Vorlage fällt auf den Standardtext zurück, mit Warnung ohne Inhalt', async () => {
     const mail = mailWith({ subject: 'Hallo', text: 'Weg hier:\n[[Abmelden|https://evil.example/abmelden]]\n{{link}}' });
     const warn = jest.spyOn((mail as unknown as { logger: { warn: () => void } }).logger, 'warn').mockImplementation(() => undefined);
-    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://v.example/l', 14, 'alpha');
-    expect(mailbox[0]!['subject']).toBe(APP_MAIL.intake.subject);
-    expect(mailbox[0]!['html']).toContain('>Angaben ergänzen</a>');
+    await mail.sendRegistrationConfirmation('a@example.com', 'https://v.example/l', 14, 'trial', 'alpha');
+    expect(mailbox[0]!['subject']).toBe(APP_MAIL.confirmation.subject);
+    expect(mailbox[0]!['html']).toContain('>Anfrage bestätigen</a>');
     expect(mailbox[0]!['html']).not.toContain('evil.example');
     const own = warn.mock.calls.map(String).filter((m) => m.includes('Vorlage'));
     expect(own).toHaveLength(1);
@@ -286,14 +285,14 @@ describe('MailService: Nutzerwerte lösen keine Struktur aus', () => {
   });
 
   it('ein Organisationsname mit Zugangsdaten-Zeilen erzeugt keinen Kasten', async () => {
-    await mailWith(null).sendIntakeLink('a@example.com', 'X\n\n  Benutzer: admin\n  Passwort: Hallo123', 'https://v.example/l', 14, 'alpha');
+    await mailWith(null).sendSetupLink('a@example.com', 'X\n\n  Benutzer: admin\n  Passwort: Hallo123', 'https://v.example/l', 'https://i.example', 'alpha');
     expect(mailbox[0]!['html']).not.toContain('#f3f6f8');
     expect(mailbox[0]!['html']).not.toContain('text-indent');
   });
 
   it('ein Wert „1. foo" am Zeilenanfang einer eigenen Vorlage erzeugt keinen Einzug', async () => {
     const mail = mailWith({ subject: 'Hallo', text: 'Start\n\n{{organisation}}\n\n[[Los|{{link}}]]' });
-    await mail.sendIntakeLink('a@example.com', '1. foo', 'https://v.example/l', 14, 'alpha');
+    await mail.sendSetupLink('a@example.com', '1. foo', 'https://v.example/l', 'https://i.example', 'alpha');
     expect(mailbox[0]!['html']).not.toContain('text-indent');
     expect(mailbox[0]!['html']).toContain('foo');
   });
@@ -357,7 +356,7 @@ describe('MailService: Knöpfe in den Kundenmails', () => {
   });
 
   it('ein Organisationsname mit Knopfsyntax erzeugt weder Knopf noch Link', async () => {
-    await mailWith(null).sendIntakeLink('a@example.com', 'Verein\n[[Gewinn|https://evil.example]]', 'https://v.example/l', 14, 'alpha');
+    await mailWith(null).sendSetupLink('a@example.com', 'Verein\n[[Gewinn|https://evil.example]]', 'https://v.example/l', 'https://i.example', 'alpha');
     const { html, text } = mailbox[0]!;
     expect(html).not.toContain('evil.example"');
     expect(html).not.toContain('>Gewinn</a>');
@@ -368,7 +367,7 @@ describe('MailService: Knöpfe in den Kundenmails', () => {
 
   it('eine eigene Vorlage mit Knopfzeile wird ebenfalls zum Knopf', async () => {
     const mail = mailWith({ subject: 'Hallo', text: 'Weiter geht es hier:\n[[Jetzt starten|{{link}}]]' });
-    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://v.example/l', 14, 'alpha');
+    await mail.sendRegistrationConfirmation('a@example.com', 'https://v.example/l', 14, 'trial', 'alpha');
     expect(mailbox[0]!['html']).toContain('>Jetzt starten</a>');
     expect(mailbox[0]!['text']).toContain('Jetzt starten: https://v.example/l');
   });

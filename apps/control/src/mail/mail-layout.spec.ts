@@ -9,7 +9,6 @@ function addressesFrom(html: string): string[] {
   return [...new Set(html.match(/https?:\/\/[^"'\s<]+/g) ?? [])];
 }
 import {
-  MailAppUnknownError,
   MailService,
   PREHEADER_LOGIN_CODE,
   PREHEADER_DEMO,
@@ -104,13 +103,6 @@ describe('Jede Transaktionsmail geht mit beiden Teilen hinaus', () => {
     await service().sendLoginCode('anna@example.com', '12345678', 10, false);
     const onlyLayout = addressesFrom(String(mailbox[0]!['html']));
     expect(onlyLayout.sort()).toEqual(houseLinks().map((l) => l.url).sort());
-  });
-
-  it('die Bestätigungsmail des Double-Opt-in geht ohne erkennbare App nicht hinaus (bis Stufe 5)', async () => {
-    await expect(
-      service().sendConsentConfirmation('anna@example.com', 'https://verwaltung.example/api/consent/confirmation/xyz', 72),
-    ).rejects.toBeInstanceOf(MailAppUnknownError);
-    expect(mailbox).toEqual([]);
   });
 
   it('rahmt auch eine Mail mit Anhang und lässt den Anhang unangetastet', async () => {

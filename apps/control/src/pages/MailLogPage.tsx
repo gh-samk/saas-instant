@@ -18,7 +18,6 @@ import { BroadcastTabs } from '../components/BroadcastTabs';
 import { CardList, CardListItem, useWideList } from '../components/CardList';
 import { Field } from '../components/DetailBlock';
 import { CompanyPicker } from '../components/CompanyPicker';
-import { useBroadcastNumbers } from '../lib/broadcast-numbers';
 import { useT } from '../i18n';
 import { errorText } from '../lib/api-client';
 import {
@@ -64,7 +63,6 @@ export function MailLogPage() {
   // Rolle „Mitarbeit" (Modus portal) darf das Protokoll nicht lesen; der Server lehnt es ohnehin ab.
   const staff = state?.accessRole === 'staff';
   const wide = useWideList();
-  const { numbers } = useBroadcastNumbers();
   const [status, setStatus] = useState<StatusFilter>('all');
   const [appId, setAppId] = useState('');
   const [company, setCompany] = useState<{ id: string; name: string } | null>(null);
@@ -137,9 +135,9 @@ export function MailLogPage() {
     return (
       <section aria-labelledby="maillog-title">
         <h1 id="maillog-title" className="mb-1 text-2xl font-semibold tracking-tight text-text">
-          {t('rundmail.title')}
+          {t('mitteilungen.title')}
         </h1>
-        <BroadcastTabs numbers={numbers} />
+        <BroadcastTabs />
         <p role="alert" className="text-sm text-text">
           {t('mailprotokoll.adminOnly')}
         </p>
@@ -150,9 +148,9 @@ export function MailLogPage() {
   return (
     <section aria-labelledby="maillog-title">
       <h1 id="maillog-title" className="mb-1 text-2xl font-semibold tracking-tight text-text">
-        {t('rundmail.title')}
+        {t('mitteilungen.title')}
       </h1>
-      <BroadcastTabs numbers={numbers} />
+      <BroadcastTabs />
       <h2 className="mb-1 text-lg font-semibold text-text">{t('mailprotokoll.title')}</h2>
       <p className="mb-4 text-sm text-leise">{t('mailprotokoll.hint')}</p>
 

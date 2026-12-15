@@ -20,10 +20,9 @@ import { VaultService } from './vault.service';
  * Erreichbar bleiben (jeweils begründet am Handler): Health und Version,
  * public-config und das öffentliche Logo, Anmeldung, Sitzung und Abmeldung (auth,
  * sso; Kontopflege unter access bleibt gesperrt), der Tresor selbst (status, unlock, setup), der Sicherungsplan und die
- * Sicherungsmeldung des Agenten, der Stand der Funktionsschalter und die
- * Ein-Klick-Abmeldung aus dem Newsletter.
+ * Sicherungsmeldung des Agenten und der Stand der Funktionsschalter.
  *
- * Die öffentlichen Formulare (Anfrage, Newsletter-Eintragung, Aufnahme) bleiben
+ * Die öffentlichen Formulare (Anfrage, Registrierung) bleiben
  * gesperrt: sie schreiben Kundendaten, und die gehören nicht unverschlüsselt in
  * die Datenbank.
  */

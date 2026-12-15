@@ -1,3 +1,4 @@
+import type { TermsProof } from '../registration/paid-terms';
 import { HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '.prisma/control-client';
 import type { InquiryKind, SubscriptionPhase } from '.prisma/control-client';
@@ -11,7 +12,6 @@ import { dayReadable } from '../common/calendar';
 import { performStatusChange } from '../companies/status-change';
 import { hashToken } from '../common/one-time-token';
 import { writeSystemNote } from '../notes/system-note';
-import { IntakeSendService, type IntakeLinkSend } from '../intake/intake-send.service';
 import { PriceTierUnknownError } from '../invoices/invoice.errors';
 import { PricingConfigService } from '../invoices/pricing.config';
 import { MailService } from '../mail/mail.service';
@@ -80,7 +80,6 @@ export class SubscriptionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly intakeSend: IntakeSendService,
     private readonly apps: AppsService,
     @Optional() private readonly manifest?: ManifestService,
     /** Prüft die Preisstufe gegen die Preisliste der App; ohne ihn entfällt die Prüfung. */
@@ -180,15 +179,15 @@ export class SubscriptionService {
     dto: SubscriptionUpdateDto,
     actor: Actor,
     source: InquirySource,
-  ): Promise<SubscriptionResponse & { intakeLink: IntakeLinkSend | null }> {
+  ): Promise<SubscriptionResponse> {
     // Felder und Phasenwechsel in EINER Transaktion.
-    const { claimed, current } = await this.prisma.$transaction(async (tx) => {
+    await this.prisma.$transaction(async (tx) => {
       // ERST lesen, DANN sperren: Der Wechsel gilt dem Stand, den der Aufrufer gesehen hat. Der
       // bedingte Schreibvorgang des Wechsels trifft nach einem gleichzeitigen anderen Wechsel nichts
       // mehr (`StatusUnchangedError`), statt still einen zweiten, ungewollten Wechsel zu vollziehen.
       const current = await tx.subscription.findUnique({
         where: { id },
-        include: { app: true, company: { select: { name: true, contactEmail: true, intakeLinkSentAt: true } } },
+        include: { app: true, company: { select: { name: true, contactEmail: true } } },
       });
       if (!current) throw new SubscriptionNotFoundError();
       // Der Stand der Freigabe wird UNTER der Sperre gelesen: Eine Buchung, die auf Freigabe wartet, entscheiden nur
@@ -233,21 +232,12 @@ export class SubscriptionService {
       const hasFields = Object.keys(fields).length > 0;
       if (hasFields) await this.updateFields(tx, current, fields, actor, source);
 
-      let claimed = false;
       if (dto.phase !== undefined && dto.phase !== current.phase) {
-        claimed = await this.changePhase(tx, current, dto.phase, actor, source);
+        await this.changePhase(tx, current, dto.phase, actor, source);
       } else if (dto.phase !== undefined && !hasFields) {
         throw new StatusUnchangedError(current.phase);
       }
-      return { claimed, current };
     });
-
-    // NACH dem Wechsel und AUSSERHALB seiner Transaktion: Ein hängender
-    // SMTP-Server darf den Wechsel nicht offen halten, und ein gescheiterter
-    // Versand darf ihn nicht zurückrollen.
-    const intakeLink = claimed
-      ? await this.intakeSend.send(current.companyId, current.company.name, current.company.contactEmail, actor, true, current.app.slug)
-      : null;
 
     // Pause von Hand oder deren Aufhebung wirkt auch auf die Instanz (nach dem Wechsel, nie im Wechsel).
     if (dto.phase !== undefined) await this.pause?.syncInstance(id, actor);
@@ -256,7 +246,7 @@ export class SubscriptionService {
       where: { id },
       include: SUBSCRIPTION_INCLUDE,
     });
-    return { ...asSubscription(await withTierLabel(this.prisma, row)), intakeLink };
+    return asSubscription(await withTierLabel(this.prisma, row));
   }
 
   /**
@@ -587,6 +577,7 @@ export class SubscriptionService {
     db: Prisma.TransactionClient,
     source: InquirySource,
     now: Date = new Date(),
+    proof?: TermsProof,
   ): Promise<{ id: string; companyId: string; kind: InquiryKind; appSlug: string; companyName: string; email: string } | null> {
     const row = await db.emailConfirmation.findUnique({
       where: { tokenHash: hashToken(token) },
@@ -621,7 +612,7 @@ export class SubscriptionService {
         action: AUDIT_ACTION.registrationAttached,
         objectType: 'Subscription',
         objectId: created.id,
-        afterValue: { companyId: row.companyId, app: app.slug, kind: row.registrationKind },
+        afterValue: { companyId: row.companyId, app: app.slug, kind: row.registrationKind, ...(proof ?? {}) },
         ...source,
       },
       db,
@@ -636,6 +627,18 @@ export class SubscriptionService {
     };
   }
 
+  /** Die App-Kennung, wenn der Bestätigungslink zu einer zahlenden Buchung gehört; sonst `null`. Rein lesend. */
+  async paidRegistrationApp(token: string): Promise<string | null> {
+    const hash = hashToken(token);
+    const [sub, attach] = await Promise.all([
+      this.prisma.subscription.findUnique({ where: { confirmTokenHash: hash }, select: { registrationKind: true, app: { select: { slug: true } } } }),
+      this.prisma.emailConfirmation.findUnique({ where: { tokenHash: hash }, select: { registrationKind: true, appId: true } }),
+    ]);
+    if (sub !== null) return sub.registrationKind === 'paid' ? sub.app.slug : null;
+    if (attach?.registrationKind !== 'paid') return null;
+    return (await this.prisma.app.findUnique({ where: { id: attach.appId }, select: { slug: true } }))?.slug ?? null;
+  }
+
   /**
    * Löst den Bestätigungslink EIN: bedingtes Schreiben auf Hash, Ablauf und „noch unbestätigt" – von zwei
    * gleichzeitigen Klicks trifft genau einer. Unbekannt, abgelaufen und schon benutzt sind nicht zu
@@ -647,6 +650,7 @@ export class SubscriptionService {
     db: Prisma.TransactionClient,
     source: InquirySource,
     now: Date = new Date(),
+    proof?: TermsProof,
   ): Promise<{ id: string; companyId: string; kind: InquiryKind; appSlug: string; companyName: string; email: string } | null> {
     const hash = hashToken(token);
     const row = await db.subscription.findUnique({
@@ -674,7 +678,7 @@ export class SubscriptionService {
         action: AUDIT_ACTION.registrationConfirmed,
         objectType: 'Subscription',
         objectId: row.id,
-        afterValue: { companyId: row.companyId, app: row.app.slug, kind: row.registrationKind },
+        afterValue: { companyId: row.companyId, app: row.app.slug, kind: row.registrationKind, ...(proof ?? {}) },
         ...source,
       },
       db,
@@ -972,15 +976,7 @@ export class SubscriptionService {
     );
   }
 
-  /**
-   * Phasenwechsel von Hand.
-   *
-   * DER AUFNAHMELINK GEHT GENAU EINMAL HINAUS [A.35]: Auslöser ist der Wechsel
-   * eines Abos auf `trial`. Der Riegel ist `Company.intakeLinkSentAt`, nicht die
-   * Phase (es gibt keine Vorwärts-Regel), und er wird in DERSELBEN Transaktion
-   * wie der Wechsel bedingt gesetzt: Zwei gleichzeitige Wechsel lösen nie zwei
-   * Mails aus. Ohne Adresse geht nichts hinaus, und der Riegel bleibt offen.
-   */
+  /** Phasenwechsel von Hand. */
   private async changePhase(
     tx: Prisma.TransactionClient,
     current: {
@@ -988,18 +984,12 @@ export class SubscriptionService {
       companyId: string;
       phase: SubscriptionPhase;
       app: { slug: string; demoEnabled: boolean };
-      company: { name: string; contactEmail: string | null; intakeLinkSentAt: Date | null };
     },
     target: SubscriptionPhase,
     actor: Actor,
     source: InquirySource,
-  ): Promise<boolean> {
+  ): Promise<void> {
     if (target === 'demo' && !current.app.demoEnabled) throw new DemoDisabledError(current.app.slug);
-    const linkDue =
-      target === 'trial' &&
-      current.company.intakeLinkSentAt === null &&
-      (current.company.contactEmail ?? '').trim() !== '';
-    let claimed = false;
     const result = await performStatusChange(tx, this.audit, {
       companyId: current.companyId,
       subscriptionId: current.id,
@@ -1011,19 +1001,9 @@ export class SubscriptionService {
       userId: actor.userId,
       introduction: 'Status gewechselt',
       reason: `App ${current.app.slug}`,
-      inTransaction: linkDue
-        ? async (tx) => {
-            const { count } = await tx.company.updateMany({
-              where: { id: current.companyId, intakeLinkSentAt: null },
-              data: { intakeLinkSentAt: new Date() },
-            });
-            claimed = count === 1;
-          }
-        : undefined,
       source,
     });
     if (result === 'unchanged') throw new StatusUnchangedError(current.phase);
-    return claimed;
   }
 }
 

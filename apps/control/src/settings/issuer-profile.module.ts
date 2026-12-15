@@ -3,7 +3,7 @@ import { ISSUER_PROFILE_SOURCE } from '../invoices/document/issuer.config';
 import { IssuerProfileService } from './issuer-profile.service';
 
 /**
- * Das Firmenprofil (global): Rechnungen, Aufnahmeformular und öffentliche
+ * Das Firmenprofil (global): Rechnungen und öffentliche
  * Konfiguration lesen es über `IssuerConfigService.current()` bzw. direkt.
  */
 @Global()

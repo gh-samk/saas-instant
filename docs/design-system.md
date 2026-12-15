@@ -6,7 +6,7 @@ Neutral, sachlich, nicht gebrandet: für beliebige Zwecke einsetzbar. Einzige Qu
 
 Eine Familie: **Inter** (Variable), selbst gehostet über `@fontsource-variable/inter` (`packages/ui/src/fonts.ts`), keine Verbindung zu Google Fonts. Basis 16 px, Zeilenhöhe 1.5. Tabellarische Ziffern (`font-variant-numeric: tabular-nums`) in Tabellen, `<time>` und mit der Klasse `.ziffern-tabellarisch`. `--font-serif` bleibt als Alias auf die Sans-Familie bestehen, damit alte Verweise nicht brechen. Überschriften werden nur über das Gewicht (600) abgesetzt.
 
-Die öffentlichen Server-Seiten (`consent/pages.ts`) laden Inter über `public/fonts/` (`pnpm --filter @saas-instant/control fonts`).
+Die öffentlichen Server-Seiten (`common/pages.ts`) laden Inter über `public/fonts/` (`pnpm --filter @saas-instant/control fonts`).
 
 ## Palette (Hell)
 

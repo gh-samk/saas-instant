@@ -13,13 +13,11 @@ import { MailService } from '../mail/mail.service';
 import { SubscriptionController } from '../subscriptions/subscription.controller';
 import { SubscriptionService } from '../subscriptions/subscription.service';
 import { truncateAuditLog } from '../test-support/gobd-cleanup';
-import { cleanUp, disconnect, ensureApp, newPrefix, prisma, sendDouble } from '../test-support/company-provisioning';
+import { cleanUp, disconnect, ensureApp, newPrefix, prisma } from '../test-support/company-provisioning';
 import { recordSentMail } from '../mail/delivery-record';
 import { AppMailTemplateService } from './app-mail-template.service';
 import { AppSettingsController } from './app-settings.controller';
 import { AppSettingsService } from './app-settings.service';
-import { IntakeSendService } from '../intake/intake-send.service';
-import type { IntakeAccessService } from '../intake/intake-access.service';
 
 jest.mock('nodemailer', () => ({ createTransport: jest.fn() }));
 const createTransport = nodemailer.createTransport as unknown as jest.Mock;
@@ -40,7 +38,6 @@ const mail = new MailService(config, anyAppManifest, prisma);
 const subscriptions = new SubscriptionService(
   prisma,
   audit,
-  sendDouble(),
   { ready: async () => undefined } as unknown as AppsService,
   undefined,
   undefined,
@@ -77,17 +74,17 @@ describe('Mailvorlagen je App: API', () => {
   it('liefert je Art den Standard, nicht angepasst, mit Platzhaltern', async () => {
     const list = await templates.list(SLUG);
     expect(list.map((t) => t.kind)).toEqual(APP_MAIL_KINDS);
-    const intake = list.find((t) => t.kind === 'intake')!;
-    expect(intake).toMatchObject({
-      label: 'Aufnahmelink',
-      subject: APP_MAIL.intake.subject,
-      text: APP_MAIL.intake.text,
-      standardSubject: APP_MAIL.intake.subject,
-      standardText: APP_MAIL.intake.text,
+    const confirmation = list.find((t) => t.kind === 'confirmation')!;
+    expect(confirmation).toMatchObject({
+      label: 'Anfrage bestätigen',
+      subject: APP_MAIL.confirmation.subject,
+      text: APP_MAIL.confirmation.text,
+      standardSubject: APP_MAIL.confirmation.subject,
+      standardText: APP_MAIL.confirmation.text,
       customized: false,
       requiredPlaceholders: ['link'],
     });
-    expect(intake.placeholders).toContain('{{link}}'.slice(2, -2));
+    expect(confirmation.placeholders).toContain('{{link}}'.slice(2, -2));
     expect(list.every((t) => !t.customized)).toBe(true);
   });
 
@@ -108,7 +105,7 @@ describe('Mailvorlagen je App: API', () => {
 
   it('lehnt fehlenden Pflicht-Platzhalter, unbekannte Platzhalter und Zeilenumbruch im Betreff mit 400 ab', async () => {
     const rejected = { errorCode: 'app_mail_invalid', status: 400 };
-    await expect(templates.save(SLUG, 'intake', { subject: 'x', text: 'ohne Link' }, user, SOURCE)).rejects.toMatchObject(rejected);
+    await expect(templates.save(SLUG, 'confirmation', { subject: 'x', text: 'ohne Link' }, user, SOURCE)).rejects.toMatchObject(rejected);
     await expect(templates.save(SLUG, 'paused', { subject: 'x', text: '{{gibtsnicht}}' }, user, SOURCE)).rejects.toMatchObject(rejected);
     await expect(templates.save(SLUG, 'paused', { subject: 'x\nBcc: a@b.de', text: 'y' }, user, SOURCE)).rejects.toMatchObject(rejected);
     expect(await prisma.appMailTemplate.count({ where: { appId } })).toBe(0);
@@ -282,19 +279,17 @@ describe('Ergänzte Felder', () => {
 });
 
 describe('Nachweis im Mail-Protokoll', () => {
-  it('Aufnahmelink: tatsächlicher Betreff, gerenderter Text, der Link maskiert', async () => {
-    await templates.save(SLUG, 'intake', { subject: 'Angepasst für {{organisation}}', text: 'Euer Link: {{link}} ({{tage}} Tage)' }, user, SOURCE);
-    const company = await prisma.company.create({ data: { name: `${PREFIX} Aufnahme` } });
-    const accesses = { create: async () => ({ token: 'GEHEIMES-TOKEN', accessId: 'a', expiresAt: new Date() }), noteSend: async () => undefined };
-    const send = new IntakeSendService(config, audit, mail, accesses as unknown as IntakeAccessService, prisma);
-    const result = await send.send(company.id, `${PREFIX} Aufnahme`, 'aufnahme@example.com', { name: 'sam', userId: null }, false, SLUG);
-    expect(result.sent).toBe(true);
+  it('Anfrage-Bestätigung: tatsächlicher Betreff, gerenderter Text, der Link maskiert', async () => {
+    await templates.save(SLUG, 'confirmation', { subject: 'Angepasst für {{app}}', text: 'Euer Link: {{link}} ({{tage}} Tage)' }, user, SOURCE);
+    const company = await prisma.company.create({ data: { name: `${PREFIX} Bestätigung` } });
+    const sent = await mail.sendRegistrationConfirmation('bestaetigung@example.com', 'https://verwaltung.example/api/registration/confirm/GEHEIMES-TOKEN', 3, 'trial', SLUG);
+    await recordSentMail(prisma, { companyId: company.id, appSlug: SLUG, email: 'bestaetigung@example.com', mail: sent });
     expect(String(mailbox[0]!['text'])).toContain('GEHEIMES-TOKEN');
     const [row] = await prisma.mailDelivery.findMany({ where: { companyId: company.id } });
-    expect(row).toMatchObject({ subject: `Angepasst für ${PREFIX} Aufnahme`, deliveryStatus: 'sent', appId });
-    expect(row!.contentSnapshot).toBe('Euer Link: [nicht gespeichert] (14 Tage)');
+    expect(row).toMatchObject({ deliveryStatus: 'sent', appId });
+    expect(row!.contentSnapshot).toContain('(3 Tage)');
     expect(row!.contentSnapshot).not.toContain('GEHEIMES-TOKEN');
-    await templates.reset(SLUG, 'intake', user, SOURCE);
+    await templates.reset(SLUG, 'confirmation', user, SOURCE);
   });
 
   it('Absage: Zeile im Protokoll mit dem gerenderten Text', async () => {

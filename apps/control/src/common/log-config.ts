@@ -36,8 +36,8 @@ export const LOG_REDACT: readonly string[] = [
  * Der Anfrage-Serializer.
  *
  * Der Standard-Serializer protokolliert `req.url` samt Pfad — dort stehen die
- * Bestätigungs- und Abmelde-Token der Einwilligung, die einzige Absicherung
- * dieser Routen. Dieser bildet dieselben Felder ab und maskiert nur die URL.
+ * Bestätigungs-Token der Registrierung, die einzige Absicherung
+ * dieser Route. Dieser bildet dieselben Felder ab und maskiert nur die URL.
  *
  * Bewusst selbst geschrieben statt `pino/stdSerializers` zu importieren: pino
  * ist eine transitive Abhängigkeit von nestjs-pino, kein direkter Eintrag in
@@ -75,8 +75,7 @@ export function serializeInquiry(
 }
 
 /**
- * Der Antwort-Serializer: die Weiterleitung (`Location`) nach der Bestätigung führt zum Erfassungsbogen und
- * trägt dessen Token im Pfad. Sonst entspricht er dem Standard (Statuscode, Kopfzeilen — `LOG_REDACT` greift weiter).
+ * Der Antwort-Serializer: eine Weiterleitung (`Location`) könnte ein Token im Pfad tragen. Sonst entspricht er dem Standard (Statuscode, Kopfzeilen — `LOG_REDACT` greift weiter).
  */
 export function serializeResponse(response: {
   statusCode?: number;

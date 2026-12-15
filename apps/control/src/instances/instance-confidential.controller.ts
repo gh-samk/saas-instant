@@ -89,12 +89,9 @@ export class InstanceConfidentialController {
   /**
    * Schickt den Einrichtungslink an die hinterlegte Ansprechpartnerin.
    *
-   * DERSELBE SCHUTZ WIE BEIM ANZEIGEN, und zwar ausdrücklich — obwohl der
-   * Aufnahmelink ohne zweiten Faktor verschickt werden darf. Der Unterschied:
-   * Die Ansprechpartnerin lässt sich mit der blossen Sitzung ändern. Ohne
+   * DERSELBE SCHUTZ WIE BEIM ANZEIGEN, und zwar ausdrücklich: Die Ansprechpartnerin lässt sich mit der blossen Sitzung ändern. Ohne
    * Nachweis hiesse das: Adresse umstellen, Link an sich selbst schicken,
-   * Administrator einer fremden Installation werden. Der Aufnahmelink führt
-   * zu einem Formular, dieser hier zur ganzen Instanz.
+   * Administrator einer fremden Installation werden. Der Link führt zur ganzen Instanz.
    */
   @Post(':id/instance/invitation-link/send')
   @HttpCode(200)

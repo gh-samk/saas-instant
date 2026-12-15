@@ -139,7 +139,7 @@ export class UserService {
 
   /**
    * Die Adresse, unter der die Oberflaeche erreichbar ist — DIESELBE Quelle
-   * wie bei den Bestaetigungslinks der Einwilligung. Zwei Konfigurationswerte
+   * wie bei den Bestaetigungslinks der Registrierung. Zwei Konfigurationswerte
    * fuer dieselbe Adresse liefen unweigerlich auseinander, und dann zeigte
    * der eine Link ins Leere.
    */

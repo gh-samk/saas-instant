@@ -33,7 +33,6 @@ const TARGETS: Target[] = [
   { model: 'Invoice', delegate: 'invoice', where: { finalizedAt: null } },
   { model: 'InvoiceLine', delegate: 'invoiceLine', where: { invoice: { finalizedAt: null } } },
   { model: 'MailDelivery', delegate: 'mailDelivery' },
-  { model: 'Consent', delegate: 'consent' },
 ];
 
 const BATCH = 100;

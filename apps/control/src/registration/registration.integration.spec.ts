@@ -10,14 +10,8 @@ import { InstanceService } from '../instances/instance.service';
 import { InvitationSendService } from '../instances/invitation-send.service';
 import { CryptoService } from '../crypto/crypto.service';
 import { companyContactEmailIndex } from '../crypto/field-crypto';
-import { IssuerConfigService } from '../invoices/document/issuer.config';
-import { IntakeAccessService } from '../intake/intake-access.service';
-import { IntakeCompletionHook } from '../intake/intake-completion.hook';
-import type { IntakeSendService } from '../intake/intake-send.service';
-import { IntakeService } from '../intake/intake.service';
 import { MailSendError } from '../mail/mail.service';
 import type { MailService } from '../mail/mail.service';
-import { ConsentService } from '../consent/consent.service';
 import { AppInquiryKeyGuard } from '../public/app-inquiry-key.guard';
 import { PublicService } from '../public/public.service';
 import { InquiryKeyError } from '../public/public.errors';
@@ -32,11 +26,12 @@ import { domainQuotaKey } from '../public/quota-key';
 import { RegistrationPublicController } from './registration-public.controller';
 import { registrationNoInstance } from '../tasks/sources/registration-no-instance.source';
 import { AwaitingApprovalError, ConfirmationThrottledError } from '../subscriptions/subscription.errors';
+import { PAID_TERMS, acceptedTerms, termsProof } from './paid-terms';
 import { AUTOMATIC_INSTANCES_PER_APP_PER_DAY, RegistrationService } from './registration.service';
 
 /**
  * Die Registrierung über den öffentlichen Anfrageweg gegen eine ECHTE Datenbank — von der Anfrage je App über
- * Bestätigung und Erfassungsbogen bis zu Instanz, Einladung und Freigabe. Anbieter (Coolify) und Postausgang
+ * Bestätigung bis zu Instanz, Einladung und Freigabe. Anbieter (Coolify) und Postausgang
  * sind Attrappen; alles andere ist echt, damit die Rennen (Einlösen, Freigabe) wirklich laufen.
  */
 
@@ -78,8 +73,8 @@ interface Mailbox {
 function build() {
   const box: Mailbox = { confirmations: [], demos: [], setupLinks: [], rejections: [] };
   const mail = {
+    legalLinksOf: () => [],
     async sendInquiryNotification() {},
-    async sendConsentConfirmation() {},
     async sendRegistrationConfirmation(email: string, link: string, _days: number, kind: string, appSlug?: string) {
       box.confirmations.push({ email, link, kind, appSlug });
     },
@@ -109,41 +104,13 @@ function build() {
     invitation,
   );
   const instances = new InstanceService(prisma, audit, crypto, contract, provisioning, registryOf(mockProvisioner(mock)), undefined, unreachableReleases as never);
-  const subscriptions = new SubscriptionService(prisma, audit, {} as IntakeSendService, apps);
-  const accesses = new IntakeAccessService(prisma, audit);
-  const hook = new IntakeCompletionHook();
-  const reported: string[] = [];
-  const intake = new IntakeService(
-    prisma,
-    audit,
-    accesses,
-    new IssuerConfigService(config),
-    { reportReceipt: async (id: string) => void reported.push(id) } as unknown as IntakeSendService,
-    hook,
-  );
-  const registration = new RegistrationService(prisma, config, subscriptions, accesses, instances, mail, hook);
-  registration.onModuleInit();
-  const pub = new PublicService(prisma, audit, mail, config, new ConsentService(prisma, audit, mail, config));
-  return { box, pub, registration, intake, subscriptions, instances, provisioning, accesses, mock };
+  const subscriptions = new SubscriptionService(prisma, audit, apps);
+  const registration = new RegistrationService(prisma, config, subscriptions, instances, mail);
+  const pub = new PublicService(prisma, audit, mail, config);
+  return { box, pub, registration, subscriptions, instances, provisioning, mock };
 }
 
 const keys = new AppKeyService(prisma, audit, apps);
-
-/** Ein vollständig ausgefüllter Erfassungsbogen (Überweisung). */
-const form = (email: string, extra: Record<string, string> = {}) => ({
-  name: `${PREFIX} Solawi`,
-  legalForm: 'eingetragene Genossenschaft',
-  street: 'Hauptstraße',
-  houseNumber: '4',
-  postalCode: '79576',
-  city: 'Weil am Rhein',
-  contactName: 'Lena Brandt',
-  contactEmail: email,
-  contactPhone: '+49 7621 123456',
-  paymentInterval: 'yearly',
-  paymentMethod: 'bank_transfer',
-  ...extra,
-});
 
 // Eigene Domäne je Adresse: das Kontingent je App und Domäne soll die übrigen Tests nicht berühren.
 const newAddress = () => `${PREFIX}-${randomUUID().slice(0, 8)}@${randomUUID().slice(0, 8)}.example`;
@@ -153,19 +120,21 @@ const companyOf = async (email: string) =>
 const subscriptionOf = async (companyId: string, slug: string) =>
   prisma.subscription.findFirstOrThrow({ where: { companyId, app: { slug } }, include: { instance: true } });
 
+const ACCEPTED = acceptedTerms({ terms: 'ja', dpa: 'ja' });
+
 async function through(
   kind: 'trial' | 'paid',
   email: string,
   slug = SLUG_A,
   env = build(),
-): Promise<{ env: ReturnType<typeof build>; companyId: string; subscriptionId: string; intakeToken: string }> {
+): Promise<{ env: ReturnType<typeof build>; companyId: string; subscriptionId: string }> {
   await env.pub.inquiry(slug, { inquiryKind: kind, email, name: 'Lena', company: `${PREFIX} Solawi`, ...TERMS }, SOURCE);
   const company = await companyOf(email);
   const sent = env.box.confirmations.at(-1)!;
-  const confirmed = await env.registration.confirm(tokenOf(sent.link), SOURCE);
-  if (confirmed.kind !== 'form') throw new Error('Bestätigung führte nicht zum Erfassungsbogen');
+  const confirmed = await env.registration.confirm(tokenOf(sent.link), SOURCE, kind === 'paid' ? ACCEPTED : null);
+  if (confirmed.kind !== 'confirmed') throw new Error('Bestätigung führte nicht zu einer bestätigten Registrierung');
   const sub = await subscriptionOf(company.id, slug);
-  return { env, companyId: company.id, subscriptionId: sub.id, intakeToken: confirmed.intakeToken };
+  return { env, companyId: company.id, subscriptionId: sub.id };
 }
 
 const context = (): TasksContext => ({
@@ -309,8 +278,7 @@ describe('Bestätigung (Double-Opt-in)', () => {
     expect(sub.confirmTokenHash).not.toBeNull();
     expect(sub.confirmedAt).toBeNull();
     expect(sub.instance).toBeNull();
-    expect(await prisma.intakeAccess.count({ where: { companyId: company.id } })).toBe(0);
-  });
+      });
 
   it('der Link gilt genau einmal, gehasht gespeichert', async () => {
     const { env, subscriptionId } = await through('trial', newAddress());
@@ -327,7 +295,7 @@ describe('Bestätigung (Double-Opt-in)', () => {
     await pub.inquiry(SLUG_A, { inquiryKind: 'trial', email, name: 'Lena', company: `${PREFIX} Klick`, ...TERMS }, SOURCE);
     const token = tokenOf(box.confirmations[0]!.link);
     const results = await Promise.all([registration.confirm(token, SOURCE), registration.confirm(token, SOURCE)]);
-    expect(results.filter((r) => r.kind === 'form')).toHaveLength(1);
+    expect(results.filter((r) => r.kind === 'confirmed')).toHaveLength(1);
     expect(results.filter((r) => r.kind === 'invalid')).toHaveLength(1);
   });
 
@@ -339,7 +307,7 @@ describe('Bestätigung (Double-Opt-in)', () => {
 
     expect(box.confirmations).toHaveLength(2);
     expect(await registration.confirm(tokenOf(box.confirmations[0]!.link), SOURCE)).toEqual({ kind: 'invalid' });
-    expect((await registration.confirm(tokenOf(box.confirmations[1]!.link), SOURCE)).kind).toBe('form');
+    expect((await registration.confirm(tokenOf(box.confirmations[1]!.link), SOURCE)).kind).toBe('confirmed');
   });
 
   it('ein abgelaufener Link gilt nicht', async () => {
@@ -364,12 +332,12 @@ describe('Bestätigung (Double-Opt-in)', () => {
     const token = tokenOf(box.confirmations[0]!.link);
     let status = 0;
     const res = { status: (n: number) => ((status = n), res), type: () => res, setHeader: () => res, send: () => res };
-    new RegistrationPublicController(registration).confirmationPage(token, res as never);
+    await new RegistrationPublicController(registration).confirmationPage(token, res as never);
     expect(status).toBe(200);
     const sub = await subscriptionOf((await companyOf(email)).id, SLUG_A);
     expect(sub.confirmedAt).toBeNull();
     expect(sub.confirmTokenHash).not.toBeNull();
-    expect((await registration.confirm(token, SOURCE)).kind).toBe('form');
+    expect((await registration.confirm(token, SOURCE)).kind).toBe('confirmed');
   });
 
   it('Weg 2 ist begrenzt: nicht zweimal binnen zehn Minuten und höchstens fünfmal am Tag', async () => {
@@ -450,29 +418,10 @@ describe('Kontingent bei gleichzeitigen Anfragen', () => {
   });
 });
 
-describe('Zugänge und Einladung je Abo', () => {
-  it('ein neuer Erfassungslink für App B zieht den offenen Link für App A nicht zurück', async () => {
-    const { accesses } = build();
-    const company = await prisma.company.create({ data: { name: `${PREFIX} ZweiApps`, contactEmail: newAddress() } });
-    const [a, b] = await Promise.all(
-      [SLUG_A, SLUG_B].map(async (slug) => {
-        const app = await prisma.app.findUniqueOrThrow({ where: { slug } });
-        return prisma.subscription.create({ data: { companyId: company.id, appId: app.id, phase: 'inquiry' } });
-      }),
-    );
-    await accesses.create(company.id, 'sam', null, new Date(), undefined, a!.id);
-    await accesses.create(company.id, 'sam', null, new Date(), undefined, b!.id);
-    const open = await prisma.intakeAccess.findMany({ where: { companyId: company.id, revokedAt: null } });
-    expect(open.map((x) => x.subscriptionId).sort()).toEqual([a!.id, b!.id].sort());
-    // Ein zweiter Link für dieselbe App ersetzt den ersten.
-    await accesses.create(company.id, 'sam', null, new Date(), undefined, a!.id);
-    expect(await prisma.intakeAccess.count({ where: { companyId: company.id, revokedAt: null } })).toBe(2);
-  });
-
+describe('Einladung je Abo', () => {
   it('die automatische Einladung geht nur an eine bestätigte Adresse', async () => {
     const email = newAddress();
-    const { env, subscriptionId, intakeToken } = await through('trial', email);
-    await env.intake.save(intakeToken, form(email), SOURCE);
+    const { env, subscriptionId } = await through('trial', email);
     await waitUntil(async () => {
       const row = await prisma.instance.findUnique({ where: { subscriptionId } });
       return row?.status === 'active' && env.box.setupLinks.length === 1;
@@ -517,7 +466,7 @@ describe('Obergrenzen gegen Missbrauch', () => {
     await ask(3);
     expect(box.confirmations).toHaveLength(3);
 
-    expect((await registration.confirm(tokenOf(box.confirmations[0]!.link), SOURCE)).kind).toBe('form');
+    expect((await registration.confirm(tokenOf(box.confirmations[0]!.link), SOURCE)).kind).toBe('confirmed');
     await ask(4);
     expect(box.confirmations).toHaveLength(4);
   });
@@ -563,7 +512,7 @@ describe('Obergrenzen gegen Missbrauch', () => {
       })),
     });
 
-    expect((await registration.confirm(tokenOf(box.confirmations[0]!.link), SOURCE)).kind).toBe('form');
+    expect((await registration.confirm(tokenOf(box.confirmations[0]!.link), SOURCE)).kind).toBe('confirmed');
 
     const ownDomain = domainQuotaKey(app.id, own.split('@')[1]!)!;
     expect(await prisma.mailDelivery.count({ where: { quotaDomainHash: `ok:${ownDomain}` } })).toBe(1);
@@ -631,13 +580,11 @@ describe('Obergrenzen gegen Missbrauch', () => {
     const email = newAddress();
     const env = build();
     await env.pub.inquiry(app.slug, { inquiryKind: 'trial', email, name: 'Lena', company: `${PREFIX} Zuviel`, ...TERMS }, SOURCE);
-    const { companyId, subscriptionId, intakeToken } = await (async () => {
-      const company = await companyOf(email);
-      const confirmed = await env.registration.confirm(tokenOf(env.box.confirmations.at(-1)!.link), SOURCE);
-      if (confirmed.kind !== 'form') throw new Error('keine Bestätigung');
-      return { companyId: company.id, subscriptionId: (await subscriptionOf(company.id, app.slug)).id, intakeToken: confirmed.intakeToken };
-    })();
-    expect(await env.intake.save(intakeToken, form(email), SOURCE)).toEqual({ kind: 'saved' });
+    const company = await companyOf(email);
+    const companyId = company.id;
+    const confirmed = await env.registration.confirm(tokenOf(env.box.confirmations.at(-1)!.link), SOURCE);
+    expect(confirmed.kind).toBe('confirmed');
+    const subscriptionId = (await subscriptionOf(company.id, app.slug)).id;
 
     const sub = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId }, include: { instance: true } });
     expect(sub.phase).toBe('trial');
@@ -650,10 +597,9 @@ describe('Obergrenzen gegen Missbrauch', () => {
 });
 
 describe('Testphase Ende-zu-Ende', () => {
-  it('bestätigt, Bogen abgeschickt: Testphase mit trialEndsAt, Instanz und Einladung', async () => {
+  it('bestätigt: Testphase mit trialEndsAt, Instanz und Einladung', async () => {
     const email = newAddress();
-    const { env, subscriptionId, intakeToken } = await through('trial', email);
-    expect(await env.intake.save(intakeToken, form(email), SOURCE)).toEqual({ kind: 'saved' });
+    const { env, subscriptionId } = await through('trial', email);
 
     const sub = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId }, include: { instance: true } });
     expect(sub.phase).toBe('trial');
@@ -670,7 +616,7 @@ describe('Testphase Ende-zu-Ende', () => {
     expect(env.box.setupLinks).toEqual([email]);
   });
 
-  it('ohne Bestätigung gibt es keinen Zugang zum Bogen: nichts löst die Testphase aus', async () => {
+  it('ohne Bestätigung startet die Testphase nicht', async () => {
     const env = build();
     const email = newAddress();
     await env.pub.inquiry(SLUG_A, { inquiryKind: 'trial', email, name: 'Lena', company: `${PREFIX} Unbestätigt`, ...TERMS }, SOURCE);
@@ -690,8 +636,7 @@ describe('Folgearbeit scheitert', () => {
     run.instances.suggestion = async () => {
       throw new Error('Anbieter nicht erreichbar');
     };
-    const { companyId, subscriptionId, intakeToken } = await through('trial', email, SLUG_A, run);
-    expect(await run.intake.save(intakeToken, form(email), SOURCE)).toEqual({ kind: 'saved' });
+    const { companyId, subscriptionId } = await through('trial', email, SLUG_A, run);
 
     const sub = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId }, include: { instance: true } });
     expect(sub.phase).toBe('trial');
@@ -702,30 +647,24 @@ describe('Folgearbeit scheitert', () => {
     expect(tasks.some((t) => t.company?.id === companyId && t.kind === 'registration_no_instance')).toBe(true);
   });
 
-  it('Folgearbeit nach dem Bogen reißt ab: der Bogen steht, die Organisation trägt eine Notiz', async () => {
+  it('Folgearbeit nach der Bestätigung reißt ab: die Bestätigung steht, die Organisation trägt eine Notiz', async () => {
     const email = newAddress();
     const run = build();
     run.subscriptions.startTrialFromRegistration = async () => {
       throw new Error('Datenbank kurz weg');
     };
-    const { companyId, intakeToken } = await through('trial', email, SLUG_A, run);
-    expect(await run.intake.save(intakeToken, form(email), SOURCE)).toEqual({ kind: 'saved' });
+    const { companyId, subscriptionId } = await through('trial', email, SLUG_A, run);
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } })).confirmedAt).not.toBeNull();
     const notes = await prisma.note.findMany({ where: { companyId, bySystem: true } });
     expect(notes.some((n) => n.text.includes('Folgearbeit'))).toBe(true);
   });
 });
 
 describe('Zahlende Buchung', () => {
-  it('verlangt AGB und AVV; danach wartet sie auf die Freigabe, ohne Instanz, mit Aufgabe „Registrierung prüfen"', async () => {
+  it('nach der Bestätigung wartet sie auf die Freigabe, ohne Instanz, mit Aufgabe „Registrierung prüfen"', async () => {
     const email = newAddress();
-    const { env, companyId, subscriptionId, intakeToken } = await through('paid', email);
+    const { companyId, subscriptionId } = await through('paid', email);
 
-    const incomplete = await env.intake.save(intakeToken, form(email), SOURCE);
-    expect(incomplete).toMatchObject({ kind: 'incomplete' });
-    expect((incomplete as { error: { field: string }[] }).error.map((e) => e.field)).toEqual(['terms', 'dpa']);
-    expect(await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } })).toMatchObject({ awaitingApproval: false });
-
-    expect(await env.intake.save(intakeToken, form(email, { terms: 'ja', dpa: 'ja' }), SOURCE)).toEqual({ kind: 'saved' });
     const sub = await subscriptionOf(companyId, SLUG_A);
     expect(sub.phase).toBe('inquiry');
     expect(sub.awaitingApproval).toBe(true);
@@ -741,7 +680,6 @@ describe('Zahlende Buchung', () => {
   async function awaiting() {
     const email = newAddress();
     const run = await through('paid', email);
-    await run.env.intake.save(run.intakeToken, form(email, { terms: 'ja', dpa: 'ja' }), SOURCE);
     return { ...run, email };
   }
 
@@ -812,11 +750,10 @@ describe('Zahlende Buchung', () => {
 
   it('Absage: Phase beendet, Absage-Mail, keine Instanz; eine spätere Freigabe geht nicht mehr', async () => {
     const { env, subscriptionId, email } = await awaiting();
-    // Vor der Entscheidung: der Zustimmungsnachweis zur Anfrage und die im Bogen angenommenen Bedingungen.
+    // Vor der Entscheidung: der Zustimmungsnachweis zur Anfrage.
     const info = await env.registration.detail(subscriptionId);
     expect(info).toMatchObject({ subscriptionId, appSlug: SLUG_A });
     expect(info.terms).not.toBeNull();
-    expect(info.paidTerms?.accepted).toHaveLength(2);
     await env.registration.reject(subscriptionId, ADMIN, SOURCE, 'Kein passender Zuschnitt');
     // Die Begründung steht nur im Audit-Eintrag, nicht in der Mail oder Notiz.
     const entry = await prisma.auditLog.findFirstOrThrow({ where: { action: AUDIT_ACTION.registrationRejected, objectId: subscriptionId } });
@@ -850,7 +787,6 @@ describe('Zahlende Buchung', () => {
       appSlug: SLUG_A,
       message: 'Bitte ein Angebot',
       terms: { version: TERMS.termsVersion, wording: TERMS.termsWording },
-      paidTerms: null,
     });
     expect(info.terms?.acceptedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     await expect(env.registration.detail('00000000-0000-4000-8000-000000000000')).rejects.toBeDefined();
@@ -865,6 +801,61 @@ describe('Zahlende Buchung', () => {
   });
 });
 
+describe('AGB und AVV bei zahlender Buchung', () => {
+  async function paidRequest() {
+    const env = build();
+    const email = newAddress();
+    await env.pub.inquiry(SLUG_A, { inquiryKind: 'paid', email, name: 'Lena', company: `${PREFIX} Bedingungen`, ...TERMS }, SOURCE);
+    const company = await companyOf(email);
+    return { env, company, token: tokenOf(env.box.confirmations.at(-1)!.link) };
+  }
+
+  it('erkennt am Link, dass es eine zahlende Buchung ist (die Seite zeigt dann die Häkchen)', async () => {
+    const { env, token } = await paidRequest();
+    expect(await env.registration.paidTerms(token)).toEqual({ links: [] });
+    expect(await env.registration.paidTerms('gibt-es-nicht')).toBeNull();
+  });
+
+  it('bestätigt ohne angenommene Bedingungen NICHTS und lässt den Link gelten', async () => {
+    const { env, company, token } = await paidRequest();
+    expect(await env.registration.confirm(token, SOURCE)).toEqual({ kind: 'terms_missing' });
+    expect(acceptedTerms({ terms: 'ja' })).toBeNull();
+    expect(acceptedTerms({ terms: 'ja', dpa: 'nein' })).toBeNull();
+
+    const sub = await subscriptionOf(company.id, SLUG_A);
+    expect(sub.confirmedAt).toBeNull();
+    expect(sub.awaitingApproval).toBe(false);
+    // Der Link ist nicht verbraucht: mit beiden Häkchen geht es jetzt.
+    expect((await env.registration.confirm(token, SOURCE, acceptedTerms({ terms: 'ja', dpa: 'ja' }))).kind).toBe('confirmed');
+    expect((await subscriptionOf(company.id, SLUG_A)).awaitingApproval).toBe(true);
+  });
+
+  it('hält den Wortlaut als Nachweis im Audit-Log fest und zeigt ihn im Detail', async () => {
+    const { env, company, token } = await paidRequest();
+    await env.registration.confirm(token, SOURCE, ACCEPTED);
+    const sub = await subscriptionOf(company.id, SLUG_A);
+
+    const entry = await prisma.auditLog.findFirstOrThrow({ where: { action: 'registration.confirmed', objectId: sub.id } });
+    const proof = entry.afterValue as { accepted: string[]; termsEdition: string };
+    expect(proof.accepted).toEqual(PAID_TERMS.map((term) => term.label));
+    expect(proof.termsEdition).toBe(termsProof([]).termsEdition);
+    const info = await env.registration.detail(sub.id);
+    expect(info.paidTerms?.accepted).toEqual(PAID_TERMS.map((term) => term.label));
+    expect(info.paidTerms?.acceptedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('verlangt sie bei einer Testphase NICHT und schreibt dort keinen Nachweis', async () => {
+    const env = build();
+    const email = newAddress();
+    await env.pub.inquiry(SLUG_A, { inquiryKind: 'trial', email, name: 'Lena', company: `${PREFIX} Test`, ...TERMS }, SOURCE);
+    const token = tokenOf(env.box.confirmations.at(-1)!.link);
+    expect(await env.registration.paidTerms(token)).toBeNull();
+    expect((await env.registration.confirm(token, SOURCE)).kind).toBe('confirmed');
+    const sub = await subscriptionOf((await companyOf(email)).id, SLUG_A);
+    expect((await env.registration.detail(sub.id)).paidTerms).toBeNull();
+  });
+});
+
 describe('Nie befreit', () => {
   it('keiner der Wege setzt exempt', async () => {
     expect(await prisma.subscription.count({ where: { phase: 'exempt', app: { slug: { in: [SLUG_A, SLUG_B] } } } })).toBe(0);
@@ -873,7 +864,6 @@ describe('Nie befreit', () => {
   it('der Absage geht eine Mail-Panne nicht voraus: scheitert die Absage-Mail, steht die Absage trotzdem', async () => {
     const email = newAddress();
     const run = await through('paid', email);
-    await run.env.intake.save(run.intakeToken, form(email, { terms: 'ja', dpa: 'ja' }), SOURCE);
     // Eine Registrierung, deren Absage-Mail scheitert (eigener Dienst mit kaputter Post).
     const broken = build();
     (broken.registration as unknown as { mail: { sendRegistrationRejected: () => Promise<void> } }).mail.sendRegistrationRejected =

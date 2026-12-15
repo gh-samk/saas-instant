@@ -20,19 +20,16 @@ import { StepUpDonePage } from './pages/StepUpDonePage';
 import { DashboardPage } from './pages/DashboardPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AppDetailPage } from './pages/AppDetailPage';
-import { ConsentsPage } from './pages/ConsentsPage';
 import { InstancesPage } from './pages/InstancesPage';
 import { MailLogPage } from './pages/MailLogPage';
 import { RegistrationReviewPage } from './pages/RegistrationReviewPage';
 import { FirstSetupPage } from './pages/FirstSetupPage';
 import { NewPasswordPage } from './pages/NewPasswordPage';
-import { NewsletterBlockPage } from './pages/NewsletterBlockPage';
 import { CompanyDetailPage } from './pages/CompanyDetailPage';
 import { CompaniesPage } from './pages/CompaniesPage';
 import { InvoiceDetailPage } from './pages/InvoiceDetailPage';
 import { InvoicesPage } from './pages/InvoicesPage';
 import { BroadcastPage } from './pages/BroadcastPage';
-import { BroadcastTemplatePage } from './pages/BroadcastTemplatePage';
 import { UnsavedChangesProvider } from './lib/unsaved-changes';
 import { useT } from './i18n';
 
@@ -178,10 +175,6 @@ export default function App() {
                 path="/companies/:id/invoices/:invoiceId"
                 element={<InvoiceRedirect />}
               />
-              {/* Der Redaktionsbereich. `:id` ist die Kennung der Vorlage;
-                  ein Wortzeichen wie `new` gibt es hier bewusst nicht — eine
-                  Vorlage entsteht im Dialog der Liste, weil der KANAL beim
-                  Anlegen fällt und danach nie wieder änderbar ist. */}
               {/* Die globale Rechnungsliste. Sie steht VOR den
                   organisationsgebundenen Rechnungswegen — inhaltlich, nicht
                   technisch: Die Wege bleiben, weil eine Rechnung immer zu
@@ -194,32 +187,7 @@ export default function App() {
                 element={<InvoiceDetailPage />}
               />
               <Route path="/broadcast" element={<BroadcastPage />} />
-              {/* DIE BEIDEN FESTEN PFADE VOR DEM PLATZHALTER — der Reihenfolge
-                  nach, auch wenn React Router statische Segmente ohnehin
-                  höher gewichtet als dynamische. Wer die Liste liest, soll
-                  nicht erst die Rangregeln nachschlagen müssen. */}
-              <Route
-                path="/broadcast/consents"
-                element={<ConsentsPage />}
-              />
-              <Route
-                path="/broadcast/blocklist"
-                element={<NewsletterBlockPage />}
-              />
               <Route path="/broadcast/mail-log" element={<MailLogPage />} />
-              <Route path="/broadcast/:id" element={<BroadcastTemplatePage />} />
-              {/* DIE ALTEN ADRESSEN — sie leiten weiter statt zu verschwinden.
-                  Beide standen in Lesezeichen und in der Fusszeile eigener
-                  Mails; ohne Weiterleitung fielen sie auf die Auffangroute,
-                  und die schickt STILL auf die Startseite. */}
-              <Route
-                path="/consents"
-                element={<Navigate to="/broadcast/consents" replace />}
-              />
-              <Route
-                path="/newsletter-block"
-                element={<Navigate to="/broadcast/blocklist" replace />}
-              />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/settings/apps/:slug" element={<AppDetailPage />} />
             </Route>

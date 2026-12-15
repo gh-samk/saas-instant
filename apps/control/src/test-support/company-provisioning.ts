@@ -247,81 +247,9 @@ export async function cleanUp(prefix: string): Promise<void> {
   });
   await prisma.subscription.deleteMany({ where: { companyId: { in: identifiers } } });
   await prisma.note.deleteMany({ where: { companyId: { in: identifiers } } });
-  // Etappe 5: MailVersand haengt mit `onDelete: Restrict` an der Organisation
-  // UND an der Einwilligung. Erst die Versandzeilen, dann die Einwilligungen,
-  // dann die Organisation.
-  const consents = await prisma.consent.findMany({
-    where: { companyId: { in: identifiers } },
-    select: { id: true },
-  });
-  const consentIdentifiers = consents.map((e) => e.id);
-  await prisma.mailDelivery.deleteMany({
-    where:
-      consentIdentifiers.length > 0
-        ? {
-            OR: [
-              { companyId: { in: identifiers } },
-              { consentId: { in: consentIdentifiers } },
-            ],
-          }
-        : { companyId: { in: identifiers } },
-  });
-  if (consentIdentifiers.length > 0) {
-    await truncateAuditLog();
-    await prisma.consent.deleteMany({
-      where: { id: { in: consentIdentifiers } },
-    });
-  }
+  // Versandzeilen haengen mit `onDelete: Restrict` an der Organisation: erst sie, dann die Organisation.
+  await prisma.mailDelivery.deleteMany({ where: { companyId: { in: identifiers } } });
   await prisma.company.deleteMany({ where: { id: { in: identifiers } } });
-}
-
-/**
- * Raeumt Einwilligungen und ihre Versandzeilen weg, die an KEINER Organisation
- * haengen — die Suiten von Etappe 5 legen solche an.
- *
- * IMMER MIT PRAEFIX. Ein leerer Praefix traefe die ganze Tabelle; die
- * Adressen der Testeintraege beginnen deshalb mit einer suitenspezifischen
- * Zeichenkette.
- */
-export async function cleanUpConsents(
-  addressPrefix: string,
-): Promise<void> {
-  if (addressPrefix.trim() === '') {
-    throw new Error('raeumeEinwilligungenAuf verlangt einen Praefix.');
-  }
-  // `email` ist verschlüsselt und nicht filterbar: im Speicher filtern.
-  const rows = (
-    await prisma.consent.findMany({ select: { id: true, email: true } })
-  ).filter((row) => row.email.startsWith(addressPrefix));
-  const identifiers = rows.map((row) => row.id);
-  if (identifiers.length === 0) return;
-  const deliveries = await prisma.mailDelivery.findMany({
-    where: { consentId: { in: identifiers } },
-    select: { id: true },
-  });
-  await truncateAuditLog();
-  await prisma.mailDelivery.deleteMany({
-    where: { consentId: { in: identifiers } },
-  });
-  await prisma.consent.deleteMany({ where: { id: { in: identifiers } } });
-}
-
-/** Raeumt Vorlagen weg, deren Name mit dem Praefix beginnt. */
-export async function cleanUpTemplates(prefix: string): Promise<void> {
-  if (prefix.trim() === '') {
-    throw new Error('raeumeVorlagenAuf verlangt einen Praefix.');
-  }
-  const templates = await prisma.mailTemplate.findMany({
-    where: { name: { startsWith: prefix } },
-    select: { id: true },
-  });
-  const identifiers = templates.map((row) => row.id);
-  if (identifiers.length === 0) return;
-  await prisma.mailDelivery.deleteMany({
-    where: { templateId: { in: identifiers } },
-  });
-  await truncateAuditLog();
-  await prisma.mailTemplate.deleteMany({ where: { id: { in: identifiers } } });
 }
 
 /**
@@ -371,32 +299,4 @@ export async function waitUntil(
 /** Trennt die Verbindung am Ende einer Suite. */
 export async function disconnect(): Promise<void> {
   await (prisma as unknown as PrismaClient).$disconnect();
-}
-
-import type { IntakeSendService } from '../intake/intake-send.service';
-
-/**
- * Ein Versanddoppel fuer Suiten, die mit dem Aufnahmeformular nichts zu tun
- * haben. Es zeichnet auf, statt zu verschicken — und macht damit sichtbar,
- * wenn ein Statuswechsel unerwartet eine Mail ausloest.
- */
-export function sendDouble(): IntakeSendService & {
-  sent: { companyId: string; automatic: boolean }[];
-} {
-  const sent: { companyId: string; automatic: boolean }[] = [];
-  return {
-    sent,
-    async send(
-      companyId: string,
-      _name: string,
-      email: string | null,
-      _actor: { name: string; userId: string | null },
-      automatic: boolean,
-    ) {
-      sent.push({ companyId, automatic });
-      return { sent: true, email: email ?? '' };
-    },
-  } as unknown as IntakeSendService & {
-    sent: { companyId: string; automatic: boolean }[];
-  };
 }

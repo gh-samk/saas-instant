@@ -26,7 +26,7 @@ export interface StatusChange {
   /**
    * Wer den Wechsel auslöst. NUR `manual` (angemeldetes Personal über den Abo-Endpunkt)
    * darf auf `exempt` wechseln; Zeitplan und alle anderen Dienste nie. `registration`: der Kunde hat
-   * über den öffentlichen Weg seine Adresse bestätigt und den Erfassungsbogen abgeschickt (Testphase).
+   * über den öffentlichen Weg seine Adresse bestätigt (Testphase).
    */
   trigger: 'manual' | 'schedule' | 'registration' | 'payment';
   actor: string;
@@ -37,14 +37,6 @@ export interface StatusChange {
   introduction: string;
   /** Weitere Felder des Abos, die IM SELBEN bedingten Schreibvorgang gesetzt werden. */
   extraData?: Omit<Prisma.SubscriptionUncheckedUpdateManyInput, 'phase'>;
-  /**
-   * Läuft in derselben Transaktion NACH dem Wechsel — nur, wenn er stattfand.
-   *
-   * Gebraucht für den Riegel des Aufnahmelinks (`Company.intakeLinkSentAt`): Er
-   * darf nicht in einem zweiten, unabhängigen UPDATE landen, sonst könnten zwei
-   * gleichzeitige Wechsel zwei Mails auslösen.
-   */
-  inTransaction?: (tx: Prisma.TransactionClient) => Promise<void>;
   /** Läuft in derselben Transaktion VOR dem Wechsel; `false` heißt: Voraussetzung entfallen, nichts wird geschrieben. */
   guard?: (tx: Prisma.TransactionClient) => Promise<boolean>;
   source?: InquirySource;
@@ -96,7 +88,6 @@ export async function performStatusChange(
       },
     });
     if (count === 0) return 'unchanged';
-    await change.inTransaction?.(tx);
 
     await writeSystemNote(
       tx,

@@ -50,7 +50,6 @@ describe('Absenderadressen', () => {
     );
     expect(a.returnPath).toBe('noreply@example.com');
     expect(addressFrom(a.invoice)).toBe('noreply@example.com');
-    expect(addressFrom(a.broadcast)).toBe('noreply@example.com');
   });
 
   it('lässt die getrennten Adressen zu, sobald sie hinterlegt sind', () => {
@@ -58,13 +57,11 @@ describe('Absenderadressen', () => {
       config({
         SMTP_FROM: 'Beispielprodukt Verwaltung <noreply@example.com>',
         MAIL_SENDER_INVOICE: 'Beispielprodukt Rechnungen <rechnung@example.com>',
-        MAIL_SENDER_BROADCAST: 'Beispielprodukt <news@example.com>',
         MAIL_RETURN_PATH: 'bounce@example.com',
         MAIL_REPLY_TO: 'kontakt@example.com',
       }),
     );
     expect(addressFrom(a.invoice)).toBe('rechnung@example.com');
-    expect(addressFrom(a.broadcast)).toBe('news@example.com');
     expect(a.returnPath).toBe('bounce@example.com');
     expect(addressFrom(a.replyTo)).toBe('kontakt@example.com');
   });
@@ -121,7 +118,7 @@ describe('Absenderadressen', () => {
    */
   it('hat einen Rückweg auf DERSELBEN Domäne wie der Absender', () => {
     const a = senderAddresses(config());
-    expect(domainFrom(a.returnPath)).toBe(domainFrom(a.broadcast));
+    expect(domainFrom(a.returnPath)).toBe(domainFrom(a.admin));
     expect(domainFrom(a.returnPath)).toBe(domainFrom(a.invoice));
   });
 
@@ -145,10 +142,10 @@ describe('Absenderadressen', () => {
 
   it('lässt eine falsch ausgerichtete Absenderadresse in Produktion NICHT durch', () => {
     const addresses = senderAddresses(
-      config({ MAIL_SENDER_BROADCAST: 'Beispielprodukt <news@mailer.example.com>' }),
+      config({ MAIL_SENDER_INVOICE: 'Beispielprodukt <rechnung@mailer.example.com>' }),
     );
     expect(() => checkSenderAlignment('production', addresses)).toThrow(
-      /MAIL_SENDER_BROADCAST/,
+      /MAIL_SENDER_INVOICE/,
     );
   });
 
@@ -166,7 +163,6 @@ describe('Absenderadressen', () => {
       domain: 'example.com',
       admin: '',
       invoice: '',
-      broadcast: '',
       returnPath: '',
     } as ReturnType<typeof senderAddresses>;
     expect(() => checkSenderAlignment('production', addresses)).not.toThrow();
@@ -177,7 +173,6 @@ describe('Absenderadressen', () => {
       domain: 'example.com',
       admin: '',
       invoice: 'R <rechnung@anderswo.example.net>',
-      broadcast: '',
       returnPath: '',
     } as ReturnType<typeof senderAddresses>;
     expect(() => checkSenderAlignment('production', addresses)).toThrow(
@@ -191,7 +186,6 @@ describe('Absenderadressen', () => {
         MAIL_DOMAIN: 'example.com',
         SMTP_FROM: 'V <verwaltung@example.com>',
         MAIL_SENDER_INVOICE: 'R <rechnung@example.com>',
-        MAIL_SENDER_BROADCAST: 'N <news@example.com>',
         MAIL_RETURN_PATH: 'bounce@example.com',
       }),
     );

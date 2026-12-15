@@ -133,14 +133,12 @@ verspricht:
 
 1. **Mandat erfassen.** Die Kontodaten (IBAN, BIC, Kontoinhaber, falls abweichend)
    stehen an der Organisation und sind nur hinter dem zweiten Faktor zu sehen,
-   jeder Abruf wird im Audit-Log festgehalten. Über das Aufnahmeformular kann
-   die Organisation das Mandat **elektronisch erteilen**. Gespeichert werden der
-   **Wortlaut, wie er angezeigt wurde**, der Zeitpunkt und die IP-Adresse. Der
-   Wortlaut entsteht auf dem Server und wird nicht aus dem Formular übernommen,
-   sonst diktierte der Absender seinen eigenen Nachweis. Verlangt wird die IBAN nur
-   bei Lastschrift.
-2. **Mandatsreferenz vergeben.** Eindeutig je Gläubiger, fortlaufend je Jahr, mit
-   Sperre gegen Nebenläufigkeit. Sie wird als Schnappschuss an der Rechnung
+   jeder Abruf wird im Audit-Log festgehalten. Die Verwaltung trägt das Mandat nach
+   dem Auftrag der Organisation ein; ein Formular für die Organisation selbst gibt
+   es nicht. Der Mandatswortlaut entsteht auf dem Server
+   (`organisation/mandate-text.ts`). Verlangt wird die IBAN nur bei Lastschrift.
+2. **Mandatsreferenz.** Die Verwaltung trägt sie an der Organisation von Hand ein
+   (eine automatische Vergabe gibt es nicht mehr). Sie wird als Schnappschuss an der Rechnung
    gespeichert, aber nur, **wenn auch eingezogen wird**. Eine Referenz an einer
    Organisation, die inzwischen überweist, darf keinen Einzug ankündigen, der nicht
    stattfindet.
@@ -193,16 +191,15 @@ Notiz im Verlauf, Audit-Eintrag).
   die Kundendaten nur mit Passphrase oder Wiederherstellungsschlüssel;
   Datenträger- und Backup-Verschlüsselung bleiben trotzdem Pflicht, weil festgeschriebene
   Rechnungen aus der Zeit vor dem Tresor im Klartext liegen können.
-- Ein öffentliches Anfrageformular nimmt **keine** Bankdaten entgegen. Sie kommen
-  erst über den Aufnahmeweg, wenn ein Vertrag besteht und der Link an eine
-  bekannte Adresse ging.
+- Ein öffentliches Anfrageformular nimmt **keine** Bankdaten entgegen. Sie trägt
+  die Verwaltung in den Formularen der Organisation ein, wenn ein Vertrag besteht.
 
 ## 6. Absender und Zustellbarkeit der Rechnungsmail
 
-Eine nicht angekommene Rechnung fällt auf, ein nicht angekommener Newsletter nicht.
+Eine nicht angekommene Rechnung fällt auf, eine nicht angekommene Mitteilung nicht.
 Deshalb gilt für die Absenderadressen:
 
-- `SMTP_FROM`, `MAIL_SENDER_INVOICE`, `MAIL_SENDER_BROADCAST` und
+- `SMTP_FROM`, `MAIL_SENDER_INVOICE` und
   `MAIL_RETURN_PATH` müssen auf der Domäne `MAIL_DOMAIN` liegen (Manifest:
   `mail.domain`; Vorgabe ist die Domäne von `mail.senderAddress`). **Bei
   `NODE_ENV=production` startet die Anwendung sonst nicht.** Hintergrund: Steht
@@ -221,10 +218,9 @@ Deshalb gilt für die Absenderadressen:
   öffentlichen Teil als TXT unter `<selektor>._domainkey.<maildomäne>`
   veröffentlichen, privaten Teil im Postausgang hinterlegen. Erst dann übersteht
   die Ausrichtung auch eine Weiterleitung, bei der SPF immer bricht. Solange DKIM
-  fehlt, ist der Rundmailversand nicht zu empfehlen.
-- Rechnungen und Anmeldecodes gehen als **Transaktionsmails** über einen eigenen
-  Codepfad, getrennt vom werblichen Versand (Regel R3). Eine Abmeldung vom
-  Newsletter verhindert keine Rechnung.
+  fehlt, sind Mitteilungen an viele Adressen nicht zu empfehlen.
+- Rechnungen, Anmeldecodes und Mitteilungen je App gehen als **Transaktionsmails**
+  (Regel R3). Es gibt keinen Newsletter und keine Abmeldung, die eine Rechnung verhindern könnte.
 - Ein gestörter Postausgang meldet sich **nicht** auf der Anmeldeseite, sondern
   als Aufgabe „Der Postausgang … ist gestört“ unter „Heute“, im Log
   („Postausgang (<rolle>) gestört“) und angemeldet unter `GET /api/access/outbox`;
@@ -244,7 +240,7 @@ Deshalb gilt für die Absenderadressen:
 
 ## Phasen, Befreiung und Testphase je App
 
-- **Befreit (`exempt`) gibt es nur von Hand.** Nur angemeldetes Personal setzt die Phase über `PATCH /api/subscriptions/:id`; Zeitplan, öffentliche Anfrage, Aufnahmeformular und Seed setzen sie nie. Befreite Abos erzeugen keinen Rechnungsposten.
+- **Befreit (`exempt`) gibt es nur von Hand.** Nur angemeldetes Personal setzt die Phase über `PATCH /api/subscriptions/:id`; Zeitplan, öffentliche Anfrage und Seed setzen sie nie. Befreite Abos erzeugen keinen Rechnungsposten.
 - **Dauer und Demo je App:** Unter Einstellungen → Apps (`/api/settings/apps`) stehen je App der Demo-Schalter und die Testdauer (1–365 Tage). Eine neue Dauer gilt nur für neue Testphasen; laufende behalten ihr Ende. Ist die Demo einer App abgeschaltet, lehnt die Verwaltung eine Demo für sie mit einer Fehlermeldung ab.
 - **Testphase verlängern:** `POST /api/subscriptions/:id/trial-extension` mit neuem Enddatum und Begründung. Möglich nur in der Phase Testphase; das neue Ende liegt nach dem bisherigen und höchstens 365 Tage in der Zukunft. Die Begründung steht als Notiz im Verlauf der Organisation und im Audit-Log. Der Zeitplan wechselt danach erst zum neuen Ende auf „zahlend“.
-- **Kundenmails je App:** Aufnahmelink und Einrichtungslink gehen mit dem Absendernamen (`mail.senderName`) und dem Produktnamen der App des Abos hinaus; die Absenderadresse bleibt die der Verwaltung (DMARC-Ausrichtung).
+- **Kundenmails je App:** Der Einrichtungslink geht mit dem Absendernamen (`mail.senderName`) und dem Produktnamen der App des Abos hinaus; die Absenderadresse bleibt die der Verwaltung (DMARC-Ausrichtung).

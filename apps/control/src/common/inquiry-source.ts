@@ -29,7 +29,7 @@ export function sourceFrom(req: Request): InquirySource {
 
 /**
  * Herkunft auf den ÖFFENTLICHEN Wegen: Formular der Webseite (Anfrage,
- * AGB-Zustimmung, Newsletter-Häkchen) und Newsletter-Eintragung.
+ * AGB-Zustimmung).
  *
  * Diese Wege laufen über VIER Proxys statt zwei (siehe `anfrage-tracker.ts`),
  * und `req.ip` nennt dort die Adresse eines Proxys. Deshalb gilt hier die

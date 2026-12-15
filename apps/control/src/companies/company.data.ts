@@ -65,9 +65,6 @@ export function masterDataAfterPrisma(
   if (dto.paymentMethod !== undefined) data.paymentMethod = dto.paymentMethod;
   if (dto.buyerType !== undefined) data.buyerType = dto.buyerType;
   if (dto.source !== undefined) data.source = dto.source;
-  if (dto.newsletterConsentStatus !== undefined) {
-    data.newsletterConsentStatus = dto.newsletterConsentStatus;
-  }
 
   return data;
 }

@@ -174,7 +174,7 @@ export class InstanceUpdateService {
       }
 
       const provisioner = this.provisioners.get(run.provider);
-      let equipped: string | null = null;
+      let equipped = false;
       try {
         equipped = await this.equipOrganisation(run);
         await this.report(run, 'Neue Version wird ausgerollt …');
@@ -222,8 +222,10 @@ export class InstanceUpdateService {
           .catch(() => undefined);
         return 'failed';
       }
-      // Die Altinstanz hat jetzt Token und Schlüssel und läuft auf einer Version mit Vertrag 2: Erstübergabe vormerken.
-      if (equipped !== null) await this.organisation?.companyChanged(equipped).catch((e: unknown) => this.logger.error(`Update von ${run.subdomain}: Übergabe nicht vorgemerkt: ${reasonOf(e)}`));
+      // Die Altinstanz hat jetzt Token und Schlüssel und läuft auf einer Version mit Vertrag 2: nur beim ERSTEN Ausstatten
+      // bekommt sie den Startstand, auf demselben Weg wie eine frische Instanz (Abgleich mit Merge und If-Match). Jedes
+      // weitere Update schreibt nichts erneut.
+      if (equipped && (await this.needsInitialState(run.id))) await this.organisation?.deliverInitial(run.id).catch((e: unknown) => this.logger.error(`Update von ${run.subdomain}: Startstand nicht übergeben: ${reasonOf(e)}`));
       // Das Update ist gelungen und festgehalten; ein Fehler im Protokoll macht daraus keinen Fehlschlag.
       await this.audit
         .log({
@@ -256,16 +258,16 @@ export class InstanceUpdateService {
    * Eine Instanz einer App mit Vertrag 2 (Prüfung bestanden) bekommt die `ORGANISATION_*`-Variablen VOR dem Ausrollen beim
    * Anbieter gesetzt: bei jedem Update, auch wenn sie schon in der Datenbank stehen (idempotent; so heilt ein früher
    * gescheitertes Setzen von selbst). Fehlen sie, werden sie erzeugt und zuerst verschlüsselt abgelegt, damit ein Abbruch
-   * danach nichts verliert und der nächste Versuch dieselben Werte nimmt. Gibt die Organisation zurück, wenn die Instanz dazugehört.
+   * danach nichts verliert und der nächste Versuch dieselben Werte nimmt. Gibt zurück, ob die Instanz dazugehört.
    */
-  private async equipOrganisation(run: UpdateRun): Promise<string | null> {
-    if (this.crypto === undefined) return null;
+  private async equipOrganisation(run: UpdateRun): Promise<boolean> {
+    if (this.crypto === undefined) return false;
     const row = await this.prisma.instance.findUnique({
       where: { id: run.id },
-      select: { environmentEncrypted: true, subscription: { select: { companyId: true, app: { select: { slug: true, contractCheckPassed: true } } } } },
+      select: { environmentEncrypted: true, subscription: { select: { app: { select: { slug: true, contractCheckPassed: true } } } } },
     });
-    if (row === null || row.environmentEncrypted === null || row.subscription.app.contractCheckPassed !== true) return null;
-    if (this.instanceContract.organisationPath(row.subscription.app.slug) === null) return null;
+    if (row === null || row.environmentEncrypted === null || row.subscription.app.contractCheckPassed !== true) return false;
+    if (this.instanceContract.organisationPath(row.subscription.app.slug) === null) return false;
     const environment = JSON.parse(this.crypto.decrypt(row.environmentEncrypted)) as Record<string, string>;
     const variables = {
       ORGANISATION_TOKEN: environment['ORGANISATION_TOKEN'] || randomBytes(32).toString('hex'),
@@ -276,7 +278,13 @@ export class InstanceUpdateService {
       await this.prisma.instance.update({ where: { id: run.id }, data: { environmentEncrypted: this.crypto.encrypt(JSON.stringify({ ...environment, ...variables })) } });
     }
     await this.provisioners.get(run.provider).setEnvironment(run.ref, variables);
-    return row.subscription.companyId;
+    return true;
+  }
+
+  /** Hat die Instanz den Startstand noch nicht bekommen (nie abgeglichen und nichts vorgemerkt)? Heilt auch ein früheres Scheitern. */
+  private async needsInitialState(instanceId: string): Promise<boolean> {
+    const sync = await this.prisma.organisationSync.findUnique({ where: { instanceId }, select: { lastSent: true, pushPending: true } });
+    return sync === null || (sync.lastSent === null && !sync.pushPending);
   }
 
   /** Sicherung auslösen und abwarten. Gibt den Verweis darauf zurück (Objektschlüssel, sonst die Auftragskennung). */

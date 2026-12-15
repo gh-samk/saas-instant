@@ -53,7 +53,7 @@ function server(subscriptions: unknown[]) {
         return new Response(JSON.stringify(SUBSCRIPTION), { status: 201 });
       }
       if (path.includes('/api/subscriptions/')) {
-        return new Response(JSON.stringify({ ...SUBSCRIPTION, intakeLink: null }), { status: 200 });
+        return new Response(JSON.stringify({ ...SUBSCRIPTION }), { status: 200 });
       }
       return new Response(JSON.stringify(company()), { status: method === 'POST' ? 201 : 200 });
     }),

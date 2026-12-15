@@ -236,11 +236,6 @@ export interface MailDocumentParts {
   previewHtml: string;
   /** Der fertige Rumpf als HTML. Für seinen Inhalt steht der Aufrufer ein. */
   bodyHtml: string;
-  /**
-   * Ein Block ÜBER den Hausangaben — etwa eine werbliche Fusszeile
-   * (Einwilligung, Abmeldelink). Die Hausangaben stehen immer.
-   */
-  extraFooterHtml?: string;
   /** Die Marke einer App (Kopf und Fusszeile); ohne sie gilt die Marke des Hauses. */
   brand?: MailBrand;
 }
@@ -248,17 +243,13 @@ export interface MailDocumentParts {
 /**
  * Das HTML-Dokument: Kopf mit Wortmarke, Rumpf, Fusszeile auf eigener Fläche.
  *
- * DIE REIHENFOLGE IN DER FUSSZEILE IST PFLICHT: der Zusatz zuerst, die
- * Hausangaben darunter — so wie in `mailText`.
+ * Die Hausangaben stehen immer in der Fusszeile.
  */
 export function mailDocument(parts: MailDocumentParts): string {
   const t = MAIL_TOKENS;
   const brand = parts.brand ?? mailBrand();
   const house = houseFooter(brand);
-  const footerHtml =
-    parts.extraFooterHtml !== undefined
-      ? `${parts.extraFooterHtml}<div style="height:16px;line-height:16px;">&nbsp;</div>${house.html}`
-      : house.html;
+  const footerHtml = house.html;
 
   return [
     '<!doctype html>',
@@ -337,10 +328,8 @@ export function mailDocument(parts: MailDocumentParts): string {
   ].join('\n');
 }
 
-/** Der Textteil: Rumpf, darunter (optional) der Zusatz, dann die Hausangaben. */
-export function mailText(bodyText: string, extraFooterText?: string, brand?: MailBrand): string {
-  const house = houseFooter(brand);
-  const fuss =
-    extraFooterText !== undefined ? `${extraFooterText}\n\n${house.text}` : house.text;
+/** Der Textteil: Rumpf, darunter die Hausangaben. */
+export function mailText(bodyText: string, brand?: MailBrand): string {
+  const fuss = houseFooter(brand).text;
   return fuss.trim() === '' ? bodyText.trimEnd() : `${bodyText.trimEnd()}\n\n${fuss}`;
 }

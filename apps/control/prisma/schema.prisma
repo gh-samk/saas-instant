@@ -170,6 +170,7 @@ enum BackupKind {
   invoices
 }
 
+/// `marketing` steht nur noch an Zeilen der frueheren Rundmail (Nachweis, bleibt lesbar); neue Mails sind immer `transactional`.
 enum MailChannel {
   transactional
   marketing
@@ -190,14 +191,6 @@ enum DeliveryStatus {
   sent
   rejected
   failed
-}
-
-enum ConsentStatus {
-  unconfirmed
-  confirmed
-  unsubscribed
-  hard_bounced
-  spam_reported
 }
 
 // ---------------------------------------------------------------------------
@@ -457,36 +450,19 @@ model Company {
   /// falsch: Es ermaechtigt die, der das Konto gehoert.
   accountHolder String?
 
-  /// DER NACHWEIS DES ELEKTRONISCHEN MANDATS -- dieselbe Bauweise wie bei
-  /// `Consent`: der Wortlaut, wie er dastand, der Zeitpunkt und die
+  /// DER NACHWEIS DES ELEKTRONISCHEN MANDATS: der Wortlaut, wie er dastand, der Zeitpunkt und die
   /// Absender-IP. Ein Verweis auf eine Vorlage genuegt NICHT: Wer sie
   /// spaeter aendert, belegt rueckwirkend etwas anderes, als die
   /// Kontoinhaberin gelesen hat.
   sepaMandateText String?
 
-  /// ZEITPUNKT, nicht Tag -- bewusste Ausnahme von Regel 1 der Projektkonventionen,
-  /// mit derselben Begruendung wie `Consent.subscribedAt`: Ein Nachweis
+  /// ZEITPUNKT, nicht Tag -- bewusste Ausnahme von Regel 1 der Projektkonventionen: Ein Nachweis
   /// ueber eine Willenserklaerung, der nur den Tag kennt, laesst offen,
   /// welche von zwei Erklaerungen desselben Tages gilt.
   sepaMandateGrantedAt DateTime?
 
-  /// Die Absender-IP beim Erteilen. Teil des Nachweises, wie bei der
-  /// Einwilligung.
+  /// Die Absender-IP beim Erteilen. Teil des Nachweises.
   sepaMandateIp String?
-
-  /// QUITTUNG des Aufnahmeformulars: der Tag, an dem die Organisation ihre
-  /// Angaben abgeschickt hat.
-  intakeCompletedAt DateTime? @db.Date
-
-  /// DER RIEGEL FUER DEN EINMALIGEN AUTOMATIKVERSAND. Gesetzt im SELBEN
-  /// bedingten UPDATE wie der Phasenwechsel eines Abos auf `trial`;
-  /// ausgeloest wird der Versand nur, wenn er vorher leer war.
-  ///
-  /// WARUM NICHT AM STATUS: Es gibt keine Vorwaerts-Regel. Jeder Status
-  /// laesst sich auf jeden anderen setzen -- `StatusChangeDialog.tsx`
-  /// begruendet ausdruecklich, warum bewusst keine Zustandsmaschine
-  /// erfunden wurde. Ein Hin und Her wuerde die Mail sonst erneut ausloesen.
-  intakeLinkSentAt DateTime?
 
   /// Seit Version 1.2.0 ungenutzt (Pilot-Beschluss und Ueberpruefung entfallen);
   /// die Spalten bleiben, bis eine spaetere Migration sie entfernt.
@@ -495,7 +471,6 @@ model Company {
   /// Frueher die Quittung der Ueberpruefung; seit 1.2.0 ungenutzt.
   reviewDoneAt      DateTime? @db.Date
 
-  newsletterConsentStatus ConsentStatus?
   source                  Source?
   notes                   String?
 
@@ -516,12 +491,10 @@ model Company {
   updatedAt DateTime @updatedAt
 
   subscriptions  Subscription[]
-  intakeAccesses IntakeAccess[]
   emailConfirmations EmailConfirmation[]
   noteEntries    Note[]
   invoices       Invoice[]
   mailDeliveries MailDelivery[]
-  consents       Consent[]
   inquiries      Inquiry[]
 
 }
@@ -567,7 +540,6 @@ model Subscription {
 
   instance         Instance?
   instancePreviews InstancePreview[]
-  intakeAccesses   IntakeAccess[]
 
   @@unique([companyId, appId])
   @@index([phase])
@@ -805,64 +777,6 @@ model Metric {
 
   @@unique([instanceId, date])
   @@index([date])
-}
-
-/// ===========================================================================
-/// DER EINMAL-ZUGANG ZUM AUFNAHMEFORMULAR
-/// ===========================================================================
-///
-/// WARUM EIN EIGENES MODELL UND KEIN ANBAU AN `EmergencyEnrollment`:
-/// Deren `userId` ist nicht-nullbar mit `onDelete: Cascade`. Sie nullbar
-/// zu machen verwandelte eine Invariante („ein Link gehoert zu genau einem
-/// Konto") in eine Disjunktion, die jeder Leser von `pruefe()` mitdenken
-/// muesste. `GeprueftesNotfallToken` liefert ausserdem `username`, `role`
-/// und `email` -- fuer eine Organisation ist jedes davon bedeutungslos.
-///
-/// Das Argument der Migration `einladungstabelle_entfernt` gilt hier NICHT:
-/// Sie richtete sich gegen ein zweites, KONTO-AEHNLICHES Ding mit eigenem
-/// Zustandsdiagramm neben dem Konto. Hier ist der Gegenstand eine
-/// Organisation, der Token gewaehrt keine Anmeldung, und es gibt keine
-/// Doppeldeutigkeit zwischen zwei Dingen desselben Typs.
-///
-/// GETEILT WIRD DIE MECHANIK, NICHT ABGESCHRIEBEN: Erzeugung und Hashing
-/// stehen in `common/einmal-token.ts`, das auch `NotfallService` benutzt.
-model IntakeAccess {
-  id        String  @id @default(uuid())
-  companyId String
-  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-
-  /// NUR der Hash. Der Klartext verlaesst den Prozess genau einmal -- beim
-  /// Erzeugen -- und steht nirgends in der Datenbank.
-  tokenHash String @unique
-
-  /// Das Abo, für dessen Registrierung der Zugang ausgestellt wurde (öffentlicher Anfrageweg); sonst null.
-  subscriptionId String?
-  subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
-
-  createdAt DateTime @default(now())
-
-  /// 14 Tage. Begruendung wie bei `EINLADUNG_GUELTIG_MS`: Der Link wird
-  /// weitergereicht und intern abgestimmt; eine kurze Frist waere in der
-  /// Praxis fast immer verstrichen.
-  expiresAt DateTime
-
-  /// Gesetzt beim Absenden des Formulars, in derselben Transaktion wie die
-  /// Schreibvorgaenge. KEIN Zwischenschritt fasst ihn an.
-  redeemedAt DateTime?
-
-  /// Ersetzt durch einen neuen Link -- NICHT dasselbe wie eingeloest.
-  /// Dieselbe Unterscheidung, die `Consent` zwischen `unsubscribedAt` und
-  /// `deactivatedAt` trifft: eine Handlung der Kundin gegen eine
-  /// Entscheidung des Systems.
-  revokedAt DateTime?
-
-  /// Wann der Link zuletzt hinausging und wie oft insgesamt -- fuer die
-  /// Karte in der Verwaltung: „am 07.09.2026 an … gesendet (2x)".
-  lastSentAt DateTime?
-  sendCount  Int       @default(0)
-
-  @@index([companyId])
-  @@index([subscriptionId])
 }
 
 model Note {
@@ -1130,56 +1044,6 @@ model InvoiceLine {
   @@index([invoiceId])
 }
 
-// ---------------------------------------------------------------------------
-// Mail und Einwilligung (Etappe 5)
-// ---------------------------------------------------------------------------
-
-model MailTemplate {
-  id           String      @id @default(uuid())
-  name         String      @unique
-  channel      MailChannel
-  subject      String
-  contentText  String
-  contentHtml  String?
-  // Kommagetrennte Liste der erlaubten Platzhalter, z. B. "name,betrag".
-  placeholders String?
-  active       Boolean     @default(true)
-
-  // --- Redesign, Etappe 5 --------------------------------------------------
-  //
-  // DIE STRUKTUR EINER WERBEMAIL, aus dem Fliesstext herausgeloest.
-  //
-  // Vorher gab es ein einziges Redaktionsfeld. Vorueberschrift, Ueberschrift
-  // und Handlungsknopf liessen sich darin nicht ausdruecken: Der Saeuberer
-  // laesst kein `<a>` durch (und soll es nicht), und eine Serif-Ueberschrift
-  // ist eine Rolle im Rahmen, keine Formatierung im Text.
-  //
-  // ALLE VIER NULLBAR. Eine Vorlage ohne sie rahmt sich wie bisher; der
-  // Rahmen laesst weg, was fehlt.
-
-  /// Die kleine Zeile ueber der Ueberschrift („Neues in <Produktname>").
-  eyebrow String?
-
-  /// Die Serif-Ueberschrift der Mail. Nicht der Betreff -- ihn ein zweites
-  /// Mal ueber die Nachricht zu setzen ist die haeufigste Verdopplung in
-  /// Mailvorlagen.
-  heading String?
-
-  /// Beschriftung und Ziel des Handlungsknopfes. BEIDE ODER KEINER: Ein Knopf
-  /// ohne Ziel ist eine Schaltflaeche, die nichts tut, ein Ziel ohne
-  /// Beschriftung ein unsichtbarer Link.
-  buttonText   String?
-  buttonTarget String?
-
-  createdAt DateTime @default(now())
-  // ETAPPE 5: Wann zuletzt redigiert. Eine Vorlage ist ein WORTLAUT, der
-  // hinausgeht; wer sie beurteilt, muss wissen, ob er von heute oder von
-  // vorletztem Jahr ist.
-  updatedAt DateTime @default(now()) @updatedAt
-
-  deliveries MailDelivery[]
-}
-
 model MailDelivery {
   id        String   @id @default(uuid())
   companyId String?
@@ -1208,25 +1072,6 @@ model MailDelivery {
   errorCount          Int            @default(0)
 
   createdAt DateTime @default(now())
-
-  // --- Etappe 5 ------------------------------------------------------------
-
-  /// Die Einwilligung, unter der diese Mail hinausging.
-  ///
-  /// NUR beim werblichen Kanal gesetzt. Transaktionsmails haben hier bewusst
-  /// nichts stehen: sie brauchen keine Einwilligung, und eine Abmeldung vom
-  /// Newsletter darf eine Rechnung nicht aufhalten.
-  ///
-  /// `Restrict` wie ueberall auf Nachweisen: Der Beleg, dass eine werbliche
-  /// Mail unter einer bestimmten Einwilligung hinausging, darf nicht
-  /// verschwinden, weil jemand die Einwilligung entfernt.
-  consentId String?
-  consent   Consent? @relation(fields: [consentId], references: [id], onDelete: Restrict)
-
-  /// Aus welcher Vorlage der Wortlaut stammt (nur zur Nachvollziehbarkeit —
-  /// massgeblich ist der Schnappschuss, nicht die Vorlage).
-  templateId String?
-  template   MailTemplate? @relation(fields: [templateId], references: [id], onDelete: Restrict)
 
   /// FEHLERKLASSE des letzten Versuchs, niemals der Wortlaut des Relays
   /// (R6: keine Fremdtexte, keine Empfaengeradressen aus fremden Meldungen).
@@ -1259,101 +1104,9 @@ model MailDelivery {
   @@index([deliveryStatus])
   @@index([quotaKeyHash, createdAt])
   @@index([quotaDomainHash, createdAt])
-  @@index([consentId])
-  @@index([templateId])
   @@index([recipientAddress, createdAt])
   @@index([recipientIdx, createdAt])
   @@index([nextAttemptFrom])
-}
-
-model Consent {
-  id        String   @id @default(uuid())
-  email     String
-  /// BLIND-INDEX der normalisierten Adresse. ERSETZT `@@unique([email])`: `email`
-  /// ist verschluesselt (zufaelliger IV je Wert, damit nicht eindeutig
-  /// pruefbar). Die Eindeutigkeit je Adresse haengt jetzt an dieser Spalte.
-  /// NULL nur bei Altzeilen vor der Verschluesselung (mehrere NULL sind erlaubt);
-  /// der Einmal-Lauf `encrypt-existing` fuellt sie.
-  emailIdx  String?  @unique
-  companyId String?
-  company   Company? @relation(fields: [companyId], references: [id], onDelete: Restrict)
-
-  status            ConsentStatus @default(unconfirmed)
-  // BEWUSSTE Ausnahme von Regel 1 der Projektkonventionen: angemeldetAm, bestaetigtAm
-  // und abgemeldetAm sind Nachweiszeitpunkte, keine fachlichen Datumsangaben.
-  // Verlangt ist der Zeitpunkt, nicht der Tag — die IP wird schließlich auch
-  // festgehalten.
-  subscribedAt      DateTime?
-  ipAtSubscription  String?
-  // Der eigentliche Nachweis: der Wortlaut des Formulartextes, dem zugestimmt
-  // wurde. Niemals nur ein Verweis auf eine Vorlage — die kann sich ändern.
-  formText          String
-  confirmedAt       DateTime?
-  confirmationToken String?       @unique
-  // Eine Ein-Klick-Abmeldung muss UNVERZÜGLICH wirken, und genau das muss
-  // belegbar sein: mit einer Tagesangabe ließe sich nicht zeigen, dass
-  // zwischen Abmeldung und letzter Zustellung keine Stunden lagen.
-  unsubscribedAt    DateTime?
-  unsubscribeToken  String?       @unique
-
-  // --- Etappe 5 ------------------------------------------------------------
-
-  /// IP zum Zeitpunkt der BESTAETIGUNG.
-  ///
-  /// Der Nachweis des Double-Opt-in braucht beide Adressen: Die Anmeldung
-  /// kann jeder fuer jede fremde Adresse ausloesen — erst der Klick im
-  /// Postfach beweist, dass der Inhaber der Adresse zugestimmt hat. Ohne die
-  /// zweite IP fehlt genau dieser Teil.
-  ipAtConfirmation String?
-
-  /// Welches Formular. Freitext, z. B. "webseite-newsletter".
-  ///
-  /// Nicht der Nachweis selbst — der ist `formText` —, sondern
-  /// die Angabe, WO er stand. Ein Formular kann seinen Wortlaut aendern; der
-  /// gespeicherte bleibt.
-  origin String?
-
-  /// WANN zuletzt eine Bestaetigungsmail an diese Adresse hinausging, und WIE
-  /// VIELE es im laufenden Bestaetigungsvorgang waren.
-  ///
-  /// [K2]: Ohne dieses Kontingent liess sich ueber das Formular eine FREMDE
-  /// Adresse mit Bestaetigungsmails belegen — gemessen zwoelf Stueck in
-  /// Sekunden, je eigene Quell-IP. Abgeschickt von der Produkt-Webseite, bei
-  /// p=quarantine ohne DKIM der schnellste Weg, die Domaenenreputation zu
-  /// verlieren, an der auch die Rechnungen haengen.
-  ///
-  /// Der Zaehler gilt JE VORGANG: Ist die letzte Mail aelter als die
-  /// Gueltigkeit des Bestaetigungslinks, ist der Vorgang erloschen und der
-  /// Zaehler beginnt von vorn. Sonst koennte sich niemand ein Jahr spaeter
-  /// noch einmal eintragen.
-  confirmationMailAt    DateTime?
-  confirmationMailCount Int       @default(0)
-
-  /// Zeitpunkt, an dem die Adresse stillgelegt wurde (harte Abweisung oder
-  /// Spam-Meldung). Getrennt von `unsubscribedAt`, weil es etwas anderes ist:
-  /// Eine Abmeldung ist eine Handlung der Person, eine Stilllegung eine
-  /// Entscheidung des Systems.
-  deactivatedAt DateTime?
-
-  /// WOHER der Widerspruch kam, im Wortlaut: „telefonisch am 30.08.",
-  /// „Rueckmeldung Provider", „5x hard bounce".
-  ///
-  /// NUR bei einer Sperre VON HAND gesetzt. Wer sich selbst ueber den Link
-  /// abmeldet, nennt keinen Anlass -- und einen zu erfinden waere eine
-  /// Behauptung ueber eine fremde Handlung.
-  ///
-  /// Bis Etappe 5 des Redesigns gab es diese Spalte nicht: Der Wortlaut wurde
-  /// als Pflichtfeld erhoben und dann nur als LAENGE ins Audit-Log
-  /// geschrieben. Er steht hier und nicht dort, weil das Audit-Log keinen
-  /// Loeschweg hat -- ein Freitext ueber eine Person muss mit ihr
-  /// verschwinden koennen.
-  blockReason String?
-
-  deliveries MailDelivery[]
-
-  // DIE SPERRLISTE IST NUR DANN EINE, WENN ES JE ADRESSE GENAU EINE ZEILE GIBT.
-  // Diese Eindeutigkeit erzwingt `emailIdx @unique` (Blind-Index der normalisierten
-  // Adresse; Normalisierung in `consent.norm.ts`/`field-crypto.ts`).
 }
 
 // ---------------------------------------------------------------------------
@@ -1502,11 +1255,10 @@ model App {
   mailTemplates AppMailTemplate[]
 }
 
-/// Kundenmail-Arten, deren Text je App angepasst werden kann (`MailTemplate` ist dagegen die Rundmail-Vorlage).
+/// Kundenmail-Arten, deren Text je App angepasst werden kann.
 enum AppMailKind {
   confirmation
   demo
-  intake
   setup
   trial_reminder
   paused

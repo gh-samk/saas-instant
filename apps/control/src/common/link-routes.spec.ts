@@ -1,8 +1,5 @@
 import { PATH_METADATA } from '@nestjs/common/constants';
-import { ConsentPublicController } from '../consent/consent-public.controller';
-import { IntakePublicController } from '../intake/intake-public.controller';
-import { ConsentService } from '../consent/consent.service';
-import { stepPage } from '../intake/form-pages';
+import { RegistrationPublicController } from '../registration/registration-public.controller';
 import { maskUrl } from './log-masking';
 
 /**
@@ -24,27 +21,11 @@ function matches(route: string, url: string): boolean {
 }
 
 describe('Links gegen registrierte Routen', () => {
-  const consent = routes(ConsentPublicController as never);
-  const intake = routes(IntakePublicController as never);
-  const service = Object.create(ConsentService.prototype) as ConsentService;
-  service.baseUrl = () => 'https://verwaltung.example';
+  const registration = routes(RegistrationPublicController as never);
 
-  it.each(['confirmationLink', 'unsubscribeLink'] as const)(
-    '%s trifft eine Route und wird maskiert',
-    (name) => {
-      const path = new URL(service[name]('GEHEIM')).pathname;
-      expect(consent.some((r) => matches(r, path))).toBe(true);
-      expect(maskUrl(path)).not.toContain('GEHEIM');
-    },
-  );
-
-  it('die action des Aufnahmeformulars trifft eine Route und wird maskiert', () => {
-    const html = stepPage({ step: 1, token: 'GEHEIM', companyName: 'X', inputs: {} });
-    const actions = [...html.matchAll(/action="([^"]+)"/g)].map((m) => m[1]!);
-    expect(actions.length).toBeGreaterThan(0);
-    for (const a of actions) {
-      expect(intake.some((r) => matches(r, a))).toBe(true);
-      expect(maskUrl(a)).not.toContain('GEHEIM');
-    }
+  it('der Bestätigungslink trifft eine Route und wird maskiert', () => {
+    const path = '/api/registration/confirm/GEHEIM';
+    expect(registration.some((r) => matches(r, path))).toBe(true);
+    expect(maskUrl(path)).not.toContain('GEHEIM');
   });
 });

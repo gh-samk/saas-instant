@@ -108,6 +108,18 @@ describe('mergeFlat', () => {
     expect(r.merged['payment.mandate.reference']).toBe('M-2');
     expect(r.conflicts[0].unit).toBe('payment.mandate');
   });
+  it('Startstand: die Verwaltung füllt leere Instanzfelder und gewinnt bei abweichenden Werten, wenn keine Seite einen Zeitpunkt hat', () => {
+    const ours = state({ 'organisation.name': 'Hub GmbH', 'address.city': 'Essen' });
+    const theirs = state({ 'address.city': 'Bonn' });
+    // Keine Seite hat einen Zeitpunkt (0 zu 0): die Verwaltung gewinnt.
+    const noTime = mergeFlat(null, theirs, ours, 0, 0);
+    expect(noTime.merged['organisation.name']).toBe('Hub GmbH');
+    expect(noTime.merged['address.city']).toBe('Essen');
+    expect(noTime.adopted).toEqual([]);
+    // Danach entscheidet der spätere Zeitpunkt.
+    expect(mergeFlat(null, theirs, ours, 5, 0).merged['address.city']).toBe('Bonn');
+    expect(mergeFlat(null, theirs, ours, 0, 5).merged['address.city']).toBe('Essen');
+  });
   it('behandelt einen fehlenden Ausgangsstand wie lauter leere Felder', () => {
     const r = mergeFlat(null, state({ 'organisation.name': 'X' }), state(), 2, 1);
     expect(r.merged['organisation.name']).toBe('X');

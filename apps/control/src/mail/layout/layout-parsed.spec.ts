@@ -3,7 +3,7 @@ import { MAIL_TOKENS } from './brand';
 import { setTestBrand } from './test-brand';
 
 beforeAll(() => setTestBrand());
-import { transactionalLayout, marketingLayout } from './layout';
+import { transactionalLayout } from './layout';
 import { htmlFromText } from './sanitizer';
 
 /**
@@ -69,14 +69,9 @@ const BODY = {
   text: 'Hallo Beispielorganisation.',
 };
 
-const UNSUBSCRIBE_LINK = 'https://verwaltung.example.com/api/consent/unsubscribe/abc123';
-
 describe('Das gerahmte Dokument, wie ein Parser es liest', () => {
   it('lässt kein style-Attribut vorzeitig enden', () => {
-    for (const mail of [
-      transactionalLayout(BODY),
-      marketingLayout(BODY, { unsubscribeLink: UNSUBSCRIBE_LINK }),
-    ]) {
+    for (const mail of [transactionalLayout(BODY)]) {
       // Der Parser darf NUR die Attribute finden, die auch gemeint sind.
       // Bricht ein Attributwert auf, werden aus seinen Resten eigene
       // Attributnamen — „segoe", „ui\"," und so weiter.
@@ -122,9 +117,7 @@ describe('Das gerahmte Dokument, wie ein Parser es liest', () => {
   });
 
   it('behält in der Fusszeile die leise Textfarbe und die Trennlinie', () => {
-    const mail = marketingLayout(BODY, {
-      unsubscribeLink: UNSUBSCRIBE_LINK,
-    });
+    const mail = transactionalLayout(BODY);
     const foot = allStyles(mail.html).find(
       (s) => s.includes('border-top') && s.includes('font-family'),
     );
@@ -145,9 +138,7 @@ describe('Das gerahmte Dokument, wie ein Parser es liest', () => {
    * Rohtext gefunden, obwohl der Browser die Regel nie zu sehen bekam.
    */
   it('legt die Umbruchregeln wirklich ins style-Attribut der Textzellen', () => {
-    const mail = marketingLayout(BODY, {
-      unsubscribeLink: UNSUBSCRIBE_LINK,
-    });
+    const mail = transactionalLayout(BODY);
     const withWrap = allStyles(mail.html).filter(
       (s) =>
         s.includes('word-break:break-word') &&
@@ -184,32 +175,6 @@ describe('Das gerahmte Dokument, wie ein Parser es liest', () => {
         expect(list).toContain("'Segoe UI'");
       }
     }
-  });
-
-  /**
-   * DIE ZWEITE ATTRIBUTSTELLE: der Abmeldelink. Ein `"` darin bräche aus
-   * `href="…"` aus und könnte eigene Attribute anhängen. Heute ist das nicht
-   * ausnutzbar — der Link besteht aus einer Basis-URL aus der Umgebung und
-   * einem serverseitig erzeugten Token. Der Test hält fest, dass es auch dann
-   * nicht ginge, wenn sich daran etwas änderte.
-   */
-  it('lässt einen Abmeldelink nicht aus dem href ausbrechen', () => {
-    const malicious = `${UNSUBSCRIBE_LINK}" onmouseover="alert(1)`;
-    const mail = marketingLayout(BODY, {
-      unsubscribeLink: malicious,
-    });
-
-    const names = allAttributeNames(mail.html);
-    expect(names).not.toContain('onmouseover');
-
-    const links = allElements(mail.html).filter(
-      (e) => e.tagName.toLowerCase() === 'a',
-    );
-    // Die Verweise: der geprüfte Abmeldelink und die des Hauses. Die
-    // Zusicherung gilt dem EINEN, der einen Anfuehrungsstrich enthaelt.
-    expect(links).toHaveLength(1 + houseLinks().length);
-    expect(links[0]!.getAttribute('href')).toBe(malicious);
-    expect(links[0]!.getAttributeNames().sort()).toEqual(['href', 'style']);
   });
 
   /**

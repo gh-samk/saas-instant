@@ -178,10 +178,6 @@ export function blindIndex(value: string, field: string): string {
     .digest('hex');
 }
 
-/** Blind-Index der Einwilligungs-Adresse (`Consent.emailIdx`), für eindeutige Abfragen. */
-export const consentEmailIndex = (email: string): string =>
-  blindIndex(email, 'Consent.email');
-
 /** Blind-Index der Kontaktadresse einer Organisation (`Company.contactEmailIdx`). */
 export const companyContactEmailIndex = (email: string): string =>
   blindIndex(email, 'Company.contactEmail');

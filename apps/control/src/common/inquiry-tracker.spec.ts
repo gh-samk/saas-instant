@@ -158,9 +158,9 @@ describe('inquiryHopsFrom', () => {
  * [K2] — DIE LISTE DARF KEINEN ÖFFENTLICHEN WEG VERGESSEN
  * ===========================================================================
  *
- * Etappe 5 brachte einen zweiten unauthentifizierten Schreibweg
- * (`/api/consent/subscription`). Er stand nicht in der Pfadliste und fiel
- * deshalb auf `req.ip` zurück — bei `CONTROL_TRUST_PROXY=2` die Adresse eines
+ * Ein unauthentifizierter Schreibweg, der über das Webseiten-nginx
+ * kommt, muss in der Pfadliste stehen. Fehlte er, fiele er
+ * auf `req.ip` zurück — bei `CONTROL_TRUST_PROXY=2` die Adresse eines
  * Proxys. Alle Besucher der Webseite teilten sich damit weltweit ein
  * Kontingent von fünf Eintragungen je Minute.
  *
@@ -173,10 +173,10 @@ describe('inquiryHopsFrom', () => {
 describe('[K2] Jeder öffentliche Schreibweg zählt gegen den richtigen Zähler', () => {
   const CHAIN_K2 = '203.0.113.9, 198.51.100.1, 198.51.100.2, 10.0.0.5';
 
-  it('zählt die Newsletter-Eintragung gegen den Client, nicht gegen den Proxy', () => {
+  it('zählt den Anfrageweg der Webseite gegen den Client, nicht gegen den Proxy', () => {
     expect(
       counterFor(
-        inquiry('/api/consent/subscription', '10.0.0.9', CHAIN_K2),
+        inquiry('/api/public/apps/demo-software/inquiry', '10.0.0.9', CHAIN_K2),
         4,
       ),
     ).toBe('203.0.113.9');
@@ -248,7 +248,7 @@ describe('[K2] Jeder öffentliche Schreibweg zählt gegen den richtigen Zähler'
   it('findet überhaupt Routen (sonst prüft der Test nichts)', () => {
     const routes = allRoutes();
     expect(routes.length).toBeGreaterThanOrEqual(30);
-    expect(routes.filter((r) => r.withKey).length).toBeGreaterThanOrEqual(2);
+    expect(routes.filter((r) => r.withKey).length).toBeGreaterThanOrEqual(1);
   });
 
   it('deckt JEDE Route ab, die sich mit dem Schlüssel ausweist', () => {
@@ -273,12 +273,10 @@ describe('[K2] Jeder öffentliche Schreibweg zählt gegen den richtigen Zähler'
   });
 
   it.each([
-    '/api/consent/confirmation/abc',
-    '/api/consent/unsubscribe/abc',
-    '/api/consent/blocklist',
+    '/api/registration/confirm/abc',
+    '/api/broadcast/notices/send',
   ])('zählt %s wieder gegen req.ip', (path) => {
-    // Diese drei kommen aus dem Postfach, vom Mailclient oder aus einer
-    // Sitzung — nicht über das nginx der Webseite.
+    // Diese kommen aus dem Postfach oder aus einer Sitzung — nicht über das nginx der Webseite.
     expect(isInquiryPath(path)).toBe(false);
     expect(counterFor(inquiry(path, '198.51.100.7', CHAIN_K2), 4)).toBe(
       '198.51.100.7',
@@ -293,7 +291,7 @@ describe('[K2] Jeder öffentliche Schreibweg zählt gegen den richtigen Zähler'
     const key = new Set(
       ['abc', 'def', 'ghi'].map((token) =>
         counterFor(
-          inquiry(`/api/consent/unsubscribe/${token}`, '198.51.100.7', invented),
+          inquiry(`/api/registration/confirm/${token}`, '198.51.100.7', invented),
           4,
         ),
       ),

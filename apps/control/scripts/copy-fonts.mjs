@@ -11,7 +11,7 @@
  * ändert sich bei jedem Fassungswechsel der Schrift. Für die React-Oberfläche
  * ist das richtig — sie bekommt den Namen aus dem Bündel.
  *
- * Die öffentlichen Seiten aus `consent/pages.ts` bekommen ihn NICHT: Sie
+ * Die öffentlichen Seiten aus `common/pages.ts` bekommen ihn NICHT: Sie
  * werden serverseitig als Zeichenkette gebaut, ohne Bündel und ohne
  * Manifest. Sie brauchen einen Pfad, den man aufschreiben kann.
  *

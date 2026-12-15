@@ -1,6 +1,7 @@
 import { PassThrough } from 'stream';
 import { PrismaClient } from '.prisma/control-client';
 import { ensureApp, prisma } from '../test-support/company-provisioning';
+import { AuditService } from '../audit/audit.service';
 import { keyring } from '../crypto/keyring';
 import { TEST_VAULT_PASSPHRASE, unlockTestVault } from '../test-support/vault';
 import { errorMessage, formatResult, ImportError, main, readPassphrase, runImport, unlockVault } from './import-soziolog';
@@ -19,11 +20,10 @@ const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const ORG = { pilot: ID(1), zahlend: ID(2), beendet: ID(3), neu: ID(4), ended: ID(5) };
 const NOTE = { a: ID(11), b: ID(12), c: ID(13) };
 const INQUIRY = { pilot: ID(21), demo: ID(22) };
-const CONSENT = { full: ID(31), loose: ID(32), conflict: ID(33) };
 
 const CREATED = '2025-01-02T03:04:05.678Z';
 const UPDATED = '2025-02-03T04:05:06.789Z';
-const importedIds = [ORG, NOTE, INQUIRY, CONSENT].flatMap((ids) => Object.values(ids));
+const importedIds = [ORG, NOTE, INQUIRY].flatMap((ids) => Object.values(ids));
 
 const targetUrl = new URL(process.env.DATABASE_URL ?? '');
 const sourceName = `${decodeURIComponent(targetUrl.pathname).replace(/^\//, '')}${SOURCE_DB_SUFFIX}`;
@@ -45,7 +45,6 @@ const DDL = [
   `CREATE TYPE "Zahlungsweise" AS ENUM ('jaehrlich','halbjaehrlich','monatlich')`,
   `CREATE TYPE "Zahlungsart" AS ENUM ('lastschrift','ueberweisung')`,
   `CREATE TYPE "Herkunft" AS ENUM ('formular','telefon','empfehlung','veranstaltung')`,
-  `CREATE TYPE "EinwilligungStatus" AS ENUM ('unbestaetigt','bestaetigt','abgemeldet','hart_abgewiesen','spam_gemeldet')`,
   `CREATE TYPE "AnfrageArt" AS ENUM ('demo','pilot')`,
   `CREATE TYPE "AnfrageFolge" AS ENUM ('zugangsdaten_gesendet','bestaetigung_gesendet','bereits_ausgeloest','kontingent_erschoepft','versand_fehlgeschlagen')`,
   `CREATE TABLE "Organisation" (
@@ -59,19 +58,13 @@ const DDL = [
     "abweichenderBetrag" numeric(10,2), "zahlungsweise" "Zahlungsweise", "zahlungsart" "Zahlungsart",
     "sepaMandatsreferenz" text, "sepaMandatsdatum" date, "iban" text, "bic" text, "kontoinhaberin" text,
     "sepaMandatTextImWortlaut" text, "sepaMandatErteiltAm" timestamp(3), "sepaMandatIp" text,
-    "aufnahmeAbgeschlossenAm" date, "aufnahmelinkVersendetAm" timestamp(3), "beschlussdatumPilot" date,
+    "beschlussdatumPilot" date,
     "ueberpruefungsterminAm" date, "ueberpruefungErledigtAm" date, "instanzStartAm" date,
-    "newsletterEinwilligungStatus" "EinwilligungStatus", "herkunft" "Herkunft", "notizen" text,
+    "herkunft" "Herkunft", "notizen" text,
     "erstelltAm" timestamp(3) NOT NULL, "aktualisiertAm" timestamp(3) NOT NULL,
     "internerHinweis" text)`,
   `CREATE TABLE "Notiz" ("id" text PRIMARY KEY, "organisationId" text NOT NULL, "datum" date NOT NULL, "text" text NOT NULL,
     "vomSystem" boolean NOT NULL, "erstelltAm" timestamp(3) NOT NULL, "folge" bigserial UNIQUE)`,
-  `CREATE TABLE "Einwilligung" ("id" text PRIMARY KEY, "email" text NOT NULL, "organisationId" text,
-    "status" "EinwilligungStatus" NOT NULL, "angemeldetAm" timestamp(3), "ipBeiAnmeldung" text,
-    "formulartextImWortlaut" text NOT NULL, "bestaetigtAm" timestamp(3), "bestaetigungsToken" text UNIQUE,
-    "abgemeldetAm" timestamp(3), "abmeldeToken" text UNIQUE, "ipBeiBestaetigung" text, "quelle" text,
-    "bestaetigungsmailAm" timestamp(3), "bestaetigungsmailZaehler" integer NOT NULL DEFAULT 0,
-    "stillgelegtAm" timestamp(3), "sperrAnlass" text)`,
   `CREATE TABLE "Anfrage" ("id" text PRIMARY KEY, "organisationId" text NOT NULL, "art" "AnfrageArt" NOT NULL,
     "folge" "AnfrageFolge", "eingegangenAm" timestamp(3) NOT NULL)`,
   // Eine nicht übernommene Tabelle: nur gezählt.
@@ -92,7 +85,6 @@ async function targetCounts() {
     subscription: await prisma.subscription.count({ where: { companyId: { in: importedIds } } }),
     inquiry: await prisma.inquiry.count({ where: { id: { in: importedIds } } }),
     note: await prisma.note.count({ where: { id: { in: importedIds } } }),
-    consent: await prisma.consent.count({ where: { id: { in: importedIds } } }),
   };
 }
 
@@ -101,7 +93,6 @@ const importAudits = () => prisma.auditLog.count({ where: { action: 'data.import
 async function removeImported() {
   await prisma.note.deleteMany({ where: { companyId: { in: importedIds } } });
   await prisma.inquiry.deleteMany({ where: { companyId: { in: importedIds } } });
-  await prisma.consent.deleteMany({ where: { id: { in: importedIds } } });
   await prisma.subscription.deleteMany({ where: { companyId: { in: importedIds } } });
   await prisma.company.deleteMany({ where: { id: { in: importedIds } } });
 }
@@ -126,9 +117,9 @@ describe('Import der alten SozioLog-Verwaltung', () => {
       abweichenderBetrag: '12.50', zahlungsweise: 'halbjaehrlich', zahlungsart: 'lastschrift',
       sepaMandatsreferenz: 'MANDAT-1', sepaMandatsdatum: '2025-01-10', iban: 'DE00 0000 0000 0000 0000 00',
       sepaMandatErteiltAm: '2025-01-10T08:09:10.000Z', sepaMandatIp: '192.0.2.1',
-      aufnahmeAbgeschlossenAm: '2025-01-11', beschlussdatumPilot: '2025-01-12',
+      beschlussdatumPilot: '2025-01-12',
       ueberpruefungsterminAm: '2025-08-12', instanzStartAm: '2025-01-15',
-      newsletterEinwilligungStatus: 'bestaetigt', herkunft: 'telefon', notizen: 'Freitext Beispiel',
+      herkunft: 'telefon', notizen: 'Freitext Beispiel',
       internerHinweis: 'kommt nicht ins Ziel',
     }));
     await insert('Organisation', org(ORG.zahlend, { name: 'Zweites Beispiel', status: 'zahlend', zahlungsweise: 'monatlich', zahlungsart: 'lastschrift', herkunft: 'formular' }));
@@ -143,15 +134,6 @@ describe('Import der alten SozioLog-Verwaltung', () => {
 
     await insert('Anfrage', { id: INQUIRY.pilot, organisationId: ORG.pilot, art: 'pilot', folge: 'bestaetigung_gesendet', eingegangenAm: CREATED });
     await insert('Anfrage', { id: INQUIRY.demo, organisationId: ORG.zahlend, art: 'demo', folge: null, eingegangenAm: UPDATED });
-
-    await insert('Einwilligung', {
-      id: CONSENT.full, email: 'Anna@Example.org', organisationId: ORG.pilot, status: 'bestaetigt',
-      angemeldetAm: CREATED, ipBeiAnmeldung: '192.0.2.2', formulartextImWortlaut: 'Ich stimme zu (Beispieltext).',
-      bestaetigtAm: UPDATED, bestaetigungsToken: 'tok-confirm', abgemeldetAm: null, abmeldeToken: 'tok-unsub',
-      ipBeiBestaetigung: '192.0.2.3', quelle: 'webseite-newsletter', bestaetigungsmailAm: CREATED,
-      bestaetigungsmailZaehler: 2, stillgelegtAm: null, sperrAnlass: null,
-    });
-    await insert('Einwilligung', { id: CONSENT.loose, email: 'lose@example.org', organisationId: null, status: 'unbestaetigt', formulartextImWortlaut: 'Text' });
 
     await insert('Benutzer', { id: 'b1' });
     await insert('Benutzer', { id: 'b2' });
@@ -176,13 +158,12 @@ describe('Import der alten SozioLog-Verwaltung', () => {
   it('Trockenlauf schreibt nichts und zählt richtig', async () => {
     const result = await runImport({ source, target: prisma, apply: false });
     expect(result.applied).toBe(false);
-    expect(await targetCounts()).toEqual({ company: 0, subscription: 0, inquiry: 0, note: 0, consent: 0 });
+    expect(await targetCounts()).toEqual({ company: 0, subscription: 0, inquiry: 0, note: 0 });
     expect(result.tables).toEqual({
       Company: { source: 4, created: 4, existing: 0 },
       Subscription: { source: 4, created: 4, existing: 0 },
       Inquiry: { source: 2, created: 2, existing: 0 },
       Note: { source: 3, created: 3, existing: 0 },
-      Consent: { source: 2, created: 2, existing: 0 },
     });
   });
 
@@ -208,7 +189,6 @@ describe('Import der alten SozioLog-Verwaltung', () => {
     expect(text).toContain(`${ORG.ended}: ended`);
     expect(text).toContain('Ende nicht gesetzt');
     expect(text).toContain('monatlich ohne Lastschrift');
-    expect(text).toContain('erkennt erst der echte Lauf');
     expect(text).toContain(`${ORG.pilot}: pilot_laufend -> trial`);
     expect(text).toContain('Benutzer: 2');
     expect(text).toContain('Organisation.internerHinweis: 1');
@@ -224,9 +204,9 @@ describe('Import der alten SozioLog-Verwaltung', () => {
     // Genau ein Eintrag mit Zählern, ohne Personendaten.
     expect(await importAudits()).toBe(audits + 1);
     const entry = await prisma.auditLog.findFirstOrThrow({ where: { action: 'data.imported' }, orderBy: { timestamp: 'desc' } });
-    expect(entry.afterValue).toEqual({ companies: 4, subscriptions: 4, inquiries: 2, noteEntries: 3, consents: 2 });
+    expect(entry.afterValue).toEqual({ companies: 4, subscriptions: 4, inquiries: 2, noteEntries: 3 });
     expect(result.tables.Company).toEqual({ source: 4, created: 4, existing: 0 });
-    expect(await targetCounts()).toEqual({ company: 4, subscription: 4, inquiry: 2, note: 3, consent: 2 });
+    expect(await targetCounts()).toEqual({ company: 4, subscription: 4, inquiry: 2, note: 3 });
 
     // Company: Felder, Zeitstempel, Entschlüsselung über den erweiterten Client.
     const company = await prisma.company.findUniqueOrThrow({ where: { id: ORG.pilot } });
@@ -235,7 +215,7 @@ describe('Import der alten SozioLog-Verwaltung', () => {
       city: 'Musterstadt', billingEmail: 'rechnung@example.org', contactName: 'Erika Beispiel',
       contactEmail: 'erika@example.org', contactRole: 'Leitung', deputyEmail: 'max@example.org',
       paymentMethod: 'direct_debit', sepaMandateReference: 'MANDAT-1', iban: 'DE00 0000 0000 0000 0000 00',
-      newsletterConsentStatus: 'confirmed', source: 'phone', notes: 'Freitext Beispiel',
+      source: 'phone', notes: 'Freitext Beispiel',
     });
     expect(company.createdAt.toISOString()).toBe(CREATED);
     expect(company.updatedAt.toISOString()).toBe(UPDATED);
@@ -279,19 +259,6 @@ describe('Import der alten SozioLog-Verwaltung', () => {
     expect(notes.map((n) => n.bySystem)).toEqual([true, false, false]);
     expect(notes[0].date.toISOString().slice(0, 10)).toBe('2025-03-01');
     expect(notes[1].createdAt.toISOString()).toBe(UPDATED);
-
-    // Einwilligungen: Status 1:1, Zeitpunkte, entschlüsselte Felder.
-    const consent = await prisma.consent.findUniqueOrThrow({ where: { id: CONSENT.full } });
-    expect(consent).toMatchObject({
-      email: 'Anna@Example.org', companyId: ORG.pilot, status: 'confirmed', ipAtSubscription: '192.0.2.2',
-      formText: 'Ich stimme zu (Beispieltext).', confirmationToken: 'tok-confirm', unsubscribeToken: 'tok-unsub',
-      ipAtConfirmation: '192.0.2.3', origin: 'webseite-newsletter', confirmationMailCount: 2,
-    });
-    expect(consent.emailIdx).not.toBeNull();
-    expect(consent.subscribedAt?.toISOString()).toBe(CREATED);
-    expect(consent.confirmedAt?.toISOString()).toBe(UPDATED);
-    expect(consent.confirmationMailAt?.toISOString()).toBe(CREATED);
-    expect((await prisma.consent.findUniqueOrThrow({ where: { id: CONSENT.loose } })).status).toBe('unconfirmed');
   });
 
   it('zweiter echter Lauf legt nichts an', async () => {
@@ -379,22 +346,21 @@ describe('Import der alten SozioLog-Verwaltung', () => {
     await expect(unlockVault(prisma, right)).resolves.toBeUndefined();
   });
 
-  it('Fehler in einer Zeile (E-Mail-Konflikt) rollt alles zurück und nennt keine Personendaten', async () => {
+  it('Fehler mitten im echten Lauf rollt alles zurück', async () => {
     await insert('Organisation', org(ORG.neu, { name: 'Viertes Beispiel' }));
     await insert('Notiz', { id: ID(14), organisationId: ORG.neu, datum: '2025-04-01', text: 'Neue Notiz', vomSystem: false, erstelltAm: CREATED });
-    // Dieselbe Adresse (nach Normalisierung) gibt es im Ziel schon unter anderer ID.
-    await prisma.consent.create({ data: { id: ID(99), email: 'konflikt@example.org', formText: 'Text' } });
-    await insert('Einwilligung', { id: CONSENT.conflict, email: 'KONFLIKT@example.org', organisationId: ORG.neu, status: 'unbestaetigt', formulartextImWortlaut: 'Text' });
-    importedIds.push(ID(14), ID(99));
+    importedIds.push(ID(14));
 
     const before = await targetCounts();
     const audits = await importAudits();
-    const failure = await runImport({ source, target: prisma, apply: true }).catch((e: unknown) => e);
-    expect(failure).toBeInstanceOf(ImportError);
+    // Der Audit-Eintrag entsteht als Letztes in der Transaktion: scheitert er, muss alles davor zurückgenommen werden.
+    const spy = jest.spyOn(AuditService.prototype, 'log').mockRejectedValueOnce(new Error('Audit weg'));
+    try {
+      await expect(runImport({ source, target: prisma, apply: true })).rejects.toThrow('Audit weg');
+    } finally {
+      spy.mockRestore();
+    }
     expect(await importAudits()).toBe(audits);
-    const message = (failure as ImportError).message;
-    expect(message).toContain(CONSENT.conflict);
-    expect(message).not.toContain('example.org');
     expect(await prisma.company.count({ where: { id: ORG.neu } })).toBe(0);
     expect(await prisma.note.count({ where: { id: ID(14) } })).toBe(0);
     expect(await prisma.subscription.count({ where: { companyId: ORG.neu } })).toBe(0);
@@ -414,19 +380,6 @@ describe('Import der alten SozioLog-Verwaltung', () => {
     }
   });
 
-  it('Quell-Dublette (E-Mail nach Normalisierung gleich) bricht schon den Trockenlauf ab, ohne Adresse', async () => {
-    await insert('Einwilligung', { id: ID(34), email: 'anna@example.org', organisationId: null, status: 'unbestaetigt', formulartextImWortlaut: 'Text' });
-    try {
-      const failure = await runImport({ source, target: prisma, apply: false }).catch((e: unknown) => e);
-      expect(failure).toBeInstanceOf(ImportError);
-      expect((failure as ImportError).message).toBe(
-        `Einwilligung ${ID(34)}: dieselbe E-Mail-Adresse wie Einwilligung ${CONSENT.full} in der Quelle (nach Normalisierung).`,
-      );
-    } finally {
-      await source.$executeRawUnsafe(`DELETE FROM "Einwilligung" WHERE "id" = '${ID(34)}'`);
-    }
-  });
-
   it('zwei Organisationen mit derselben Kontaktadresse in der Quelle brechen den Trockenlauf mit klarer Meldung ab, ohne Adresse', async () => {
     await insert('Organisation', org(ID(8), { name: 'Achtes Beispiel', ansprechpartnerinEmail: 'ERIKA@example.org ' }));
     try {
@@ -439,7 +392,7 @@ describe('Import der alten SozioLog-Verwaltung', () => {
     }
   });
 
-  it('Waise (Notiz mit unbekannter Organisation) bricht beide Modi ab; Einwilligung ohne Organisation ist zulässig', async () => {
+  it('Waise (Notiz mit unbekannter Organisation) bricht beide Modi ab', async () => {
     await insert('Notiz', { id: ID(15), organisationId: ID(77), datum: '2025-04-01', text: 'Waise', vomSystem: false, erstelltAm: CREATED });
     try {
       for (const apply of [false, true]) {
@@ -496,8 +449,6 @@ describe('Import der alten SozioLog-Verwaltung', () => {
     });
 
     it('echter Lauf mit richtiger Passphrase: Exit-Code 0, Bericht "ECHTER LAUF"', async () => {
-      // Den Konfliktfall der früheren Tests aus der Quelle nehmen, damit der Lauf durchgeht.
-      await source.$executeRawUnsafe(`DELETE FROM "Einwilligung" WHERE "id" = '${CONSENT.conflict}'`);
       expect(await main(['--apply'], env, stdin(`${TEST_VAULT_PASSPHRASE}\n`))).toBe(0);
       expect(written(out)).toContain('ECHTER LAUF');
       expect(written(err)).toBe('');

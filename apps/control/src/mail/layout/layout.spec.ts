@@ -3,17 +3,10 @@ import { join } from 'path';
 import { houseDetails, houseLinks } from './provider';
 import { setTestBrand } from './test-brand';
 import { MAIL_COLOR_VALUES, MAIL_FONT, MAIL_TOKENS } from './brand';
-import {
-  LayoutWithoutUnsubscribeLinkError,
-  transactionalLayout,
-  marketingFooterText,
-  marketingLayout,
-} from './layout';
+import { transactionalLayout } from './layout';
 import { htmlFromText, sanitize, textFrom } from './sanitizer';
 
 beforeAll(() => setTestBrand());
-
-const UNSUBSCRIBE_LINK = 'https://verwaltung.example.com/api/consent/unsubscribe/abc';
 
 function body(text = 'Hallo,\n\nhier steht die Nachricht.') {
   return { subject: 'Ein Betreff', html: htmlFromText(text), text };
@@ -29,14 +22,6 @@ describe('Jede Mail hat beide Teile', () => {
     expect(mail.text.startsWith('Hallo,\n\nhier steht die Nachricht.')).toBe(
       true,
     );
-  });
-
-  it('liefert im werblichen Kanal HTML und Text', () => {
-    const mail = marketingLayout(body(), {
-      unsubscribeLink: UNSUBSCRIBE_LINK,
-    });
-    expect(mail.html).toContain('<!doctype html>');
-    expect(mail.text).toContain('hier steht die Nachricht.');
   });
 
   it('trägt den Rumpf in beiden Teilen inhaltlich gleich', () => {
@@ -138,58 +123,10 @@ describe('Die Kanäle unterscheiden sich genau an der Fusszeile', () => {
     expect(mail.html).toContain('Beispiel GmbH, Musterweg 1');
   });
 
-  it('unterscheidet die Kanäle NUR am werblichen Zusatz', () => {
-    const transactional = transactionalLayout(body());
-    const marketing = marketingLayout(body(), { unsubscribeLink: UNSUBSCRIBE_LINK });
-
-    // Beide tragen dieselbe Anbieterkennung …
-    for (const row of houseDetails()) {
-      expect(transactional.text).toContain(row);
-      expect(marketing.text).toContain(row);
-    }
-    // … und der einzige Unterschied ist der werbliche Teil.
-    expect(marketing.text).toContain(UNSUBSCRIBE_LINK);
-    expect(transactional.text).not.toContain(UNSUBSCRIBE_LINK);
-  });
-
-  it('gibt einer werblichen Mail GENAU EINEN Abmeldelink', () => {
-    const mail = marketingLayout(body(), {
-      unsubscribeLink: UNSUBSCRIBE_LINK,
-    });
-    // Fünf Verweise: der Abmeldelink und die vier des Hauses. Genau EIN
-    // Abmeldelink bleibt die Zusicherung — geprüft als Zählung, nicht als
-    // „mindestens einer".
-    const targets = [...mail.html.matchAll(/<a\s[^>]*href="([^"]*)"/g)].map(
-      (hit) => hit[1] ?? '',
-    );
-    expect(targets.filter((target) => target === UNSUBSCRIBE_LINK)).toHaveLength(1);
-    expect(targets.sort()).toEqual(
-      [UNSUBSCRIBE_LINK, ...houseLinks().map((l) => l.url)].sort(),
-    );
-  });
-
-  it('schreibt den Abmeldelink im Textteil aus', () => {
-    // Ein Linktext „Abmelden" ohne Adresse ist in einer Klartextmail wertlos.
-    const mail = marketingLayout(body(), {
-      unsubscribeLink: UNSUBSCRIBE_LINK,
-    });
-    expect(mail.text).toContain(UNSUBSCRIBE_LINK);
-  });
-
   it('nennt jede Zeile der Anbieterkennung GENAU EINMAL', () => {
-    // Der werbliche Kanal hatte seine eigene Fassung; jetzt gibt es nur noch
-    // die eine. Doppelt stünde sie da, wenn jemand die alte zurückholt.
-    const mail = marketingLayout(body(), { unsubscribeLink: UNSUBSCRIBE_LINK });
+    const mail = transactionalLayout(body());
     for (const row of houseDetails()) {
       expect(mail.text.split(row)).toHaveLength(2);
-    }
-  });
-
-  it('lässt sich werblich ohne brauchbaren Abmeldelink nicht bauen', () => {
-    for (const link of ['', '   ', 'javascript:alert(1)', 'unsubscribe', 'ftp://x/y']) {
-      expect(() =>
-        marketingLayout(body(), { unsubscribeLink: link }),
-      ).toThrow(LayoutWithoutUnsubscribeLinkError);
     }
   });
 
@@ -198,15 +135,8 @@ describe('Die Kanäle unterscheiden sich genau an der Fusszeile', () => {
     // nimmt genau ein Argument. Gäbe es ein zweites, liesse sich ein
     // Abmeldelink hineinreichen — und R3 wäre wieder eine Verabredung.
     expect(transactionalLayout).toHaveLength(1);
-    expect(marketingLayout).toHaveLength(2);
   });
 
-  it('erzeugt für Schnappschuss und Versand denselben Fusszeilentext', () => {
-    const fromLayout = marketingLayout(body(), {
-      unsubscribeLink: UNSUBSCRIBE_LINK,
-    }).text;
-    expect(fromLayout).toContain(marketingFooterText(UNSUBSCRIBE_LINK));
-  });
 });
 
 describe('Der Rahmen lässt aus dem Rumpf nichts durchschlagen', () => {
@@ -231,30 +161,16 @@ describe('Der Rahmen lässt aus dem Rumpf nichts durchschlagen', () => {
   });
 
   it('enthält weder Bild noch Skript noch fremde Ressource', () => {
-    const mail = marketingLayout(body(), {
-      unsubscribeLink: UNSUBSCRIBE_LINK,
-    });
+    const mail = transactionalLayout(body());
     expect(mail.html).not.toMatch(/<img/i);
     expect(mail.html).not.toMatch(/<script/i);
     expect(mail.html).not.toMatch(/<link/i);
     expect(mail.html).not.toMatch(/@font-face/i);
     expect(mail.html).not.toMatch(/background-image/i);
-    // Die VOLLSTAENDIGE Menge der Adressen im Dokument — Abmeldelink plus
-    // die vier des Hauses, sonst nichts. Weiterhin eine Mengengleichheit
+    // Die VOLLSTAENDIGE Menge der Adressen im Dokument — die vier des Hauses, sonst nichts. Weiterhin eine Mengengleichheit
     // und kein `toContain`: Eine vierte Adresse faellt auf.
     const urls = mail.html.match(/https?:\/\/[^"'\s<]+/g) ?? [];
-    expect(urls.sort()).toEqual(
-      [UNSUBSCRIBE_LINK, ...houseLinks().map((l) => l.url)].sort(),
-    );
-  });
-
-  it('zeigt den Abmeldelink als Knopf, nur in der werblichen Mail', () => {
-    const marketing = marketingLayout(body(), { unsubscribeLink: UNSUBSCRIBE_LINK });
-    const transactional = transactionalLayout(body());
-    expect(marketing.html).toContain(`href="${UNSUBSCRIBE_LINK}"`);
-    expect(marketing.html).toMatch(/<td bgcolor="#0369a1" height="44"[^>]*><a href="[^"]*unsubscribe\/abc"[^>]*>Abmelden<\/a>/);
-    expect(marketing.text).toContain(UNSUBSCRIBE_LINK);
-    expect(transactional.html).not.toContain('Abmelden');
+    expect(urls.sort()).toEqual(houseLinks().map((l) => l.url).sort());
   });
 
   /**
@@ -277,10 +193,7 @@ describe('Der Rahmen lässt aus dem Rumpf nichts durchschlagen', () => {
   it('bricht eine unbrechbare Adresse, statt die Karte zu sprengen', () => {
     const link = `https://verwaltung.example.com/api/consent/confirmation/${'a'.repeat(60)}`;
     const text = `Hier entlang:\n\n    ${link}\n`;
-    const mail = marketingLayout(
-      { subject: 'Test', html: htmlFromText(text), text },
-      { unsubscribeLink: UNSUBSCRIBE_LINK },
-    );
+    const mail = transactionalLayout({ subject: 'Test', html: htmlFromText(text), text });
 
     expect(mail.html).toContain('table-layout:fixed');
 
@@ -291,17 +204,15 @@ describe('Der Rahmen lässt aus dem Rumpf nichts durchschlagen', () => {
     const withWrap = cells.filter((style) =>
       /word-break:break-word/.test(style) && /overflow-wrap:anywhere/.test(style),
     );
-    // Sechs Zellen: die aeussere Huelle mit dem Aussenabstand, der Kopf
-    // (aeussere und innere Zelle mit der Wortmarke), der Rumpf, die Fusszeile
-    // und der Abmeldeknopf. Umbrechen duerfen die beiden, die Text tragen.
-    expect(cells).toHaveLength(6);
+    // Fuenf Zellen: die aeussere Huelle mit dem Aussenabstand, der Kopf
+    // (aeussere und innere Zelle mit der Wortmarke), der Rumpf und die Fusszeile.
+    // Umbrechen duerfen die beiden, die Text tragen.
+    expect(cells).toHaveLength(5);
     expect(withWrap).toHaveLength(2);
   });
 
   it('trägt keine Spur einer Öffnungs- oder Klickmessung', () => {
-    const mail = marketingLayout(body(), {
-      unsubscribeLink: UNSUBSCRIBE_LINK,
-    });
+    const mail = transactionalLayout(body());
     for (const pattern of [/utm_/i, /pixel/i, /\/open\b/i, /track/i, /redirect/i]) {
       expect(mail.html).not.toMatch(pattern);
       expect(mail.text).not.toMatch(pattern);
@@ -314,7 +225,7 @@ describe('Der Rahmen lässt aus dem Rumpf nichts durchschlagen', () => {
  * DIE MARKE LÄUFT NICHT AUSEINANDER
  * ===========================================================================
  *
- * Dasselbe Testmuster wie in `../../einwilligung/seiten.spec.ts` — und aus
+ * Dasselbe Testmuster wie in `../../common/pages.spec.ts` — und aus
  * demselben Anlass: Dort stand die Fläche als `#f7f7f5` statt `#f6f7f5`, aus
  * dem Gedächtnis nachgebaut, ein Zeichen daneben, monatelang unbemerkt. Der
  * Test liest die echte Token-Datei und hält jeden Wert dagegen.
@@ -360,9 +271,7 @@ describe('Der Rahmen benutzt die Farben des Projekts', () => {
     // Farben inline an jedem Element, eine `:root`-Deklaration käme nicht an.
     // Also darf kein einziger Hex-Wert im Dokument stehen, der nicht aus der
     // Abschrift stammt — ein „schnell mal" eingefügtes Grau fällt sofort auf.
-    const mail = marketingLayout(body(), {
-      unsubscribeLink: UNSUBSCRIBE_LINK,
-    });
+    const mail = transactionalLayout(body());
     const found = new Set(
       (mail.html.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).map((value) =>
         value.toLowerCase(),
@@ -378,55 +287,5 @@ describe('Der Rahmen benutzt die Farben des Projekts', () => {
     // Die Webfonts der Anwendung kommen in einer Mail nie an.
     expect(mail.html).not.toContain('Hanken Grotesk');
     expect(mail.html).not.toMatch(/Source\sSerif/);
-  });
-});
-
-describe('Etappe 7 — die Fusszeile nennt das Einwilligungsdatum', () => {
-  const BODY = { subject: 'Betreff', html: '<p>Text.</p>', text: 'Text.' };
-  const LINK = 'https://verwaltung.example/api/consent/unsubscribe/t';
-
-  /**
-   * Der Entwurf verlangt den Satz ausdrücklich („Sie erhalten diese Mail,
-   * weil Sie am TT.MM.JJJJ eingewilligt haben"), und das ist mehr als
-   * Höflichkeit: Ohne Datum ist der Satz eine Behauptung, mit Datum eine
-   * Angabe, die sich nachprüfen lässt.
-   */
-  it('nennt das Datum in BEIDEN Fassungen', () => {
-    const mail = marketingLayout(BODY, {
-      unsubscribeLink: LINK,
-      consentedAt: '03.03.2026',
-    });
-    expect(mail.html).toContain('am 03.03.2026');
-    expect(mail.text).toContain('am 03.03.2026');
-  });
-
-  it('ERFINDET KEINES, wenn keines vorliegt', () => {
-    // Eine Einwilligung aus der Zeit vor dem Feld hat keinen Zeitpunkt. Ein
-    // erfundenes Datum wäre genau der Fehler, den der Satz belegen soll.
-    const mail = marketingLayout(BODY, { unsubscribeLink: LINK });
-    expect(mail.html).toContain('eingetragen und deine Adresse bestätigt hast');
-    expect(mail.html).not.toContain('am undefined');
-    expect(mail.html).not.toMatch(/am\s*\./);
-  });
-
-  it('behandelt eine leere Angabe wie eine fehlende', () => {
-    const mail = marketingLayout(BODY, {
-      unsubscribeLink: LINK,
-      consentedAt: '   ',
-    });
-    expect(mail.html).not.toContain('am  ');
-    expect(mail.html).toContain('bestätigt hast.');
-  });
-
-  it('HÄLT TEXT- UND HTML-FUSSZEILE IM GLEICHLAUT', () => {
-    // `werbeFusszeileText` und `werbeRahmen` müssen denselben Wortlaut
-    // ergeben — sonst prüft die Versandprüfung etwas anderes als das, was
-    // hinausgeht.
-    const mail = marketingLayout(BODY, {
-      unsubscribeLink: LINK,
-      consentedAt: '03.03.2026',
-    });
-    const onlyText = marketingFooterText(LINK, '03.03.2026');
-    expect(mail.text).toContain(onlyText);
   });
 });

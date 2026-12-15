@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import { EmergencyService } from '../auth/emergency.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { isPlausibleAddress, normalizeAddress } from '../consent/address';
+import { isPlausibleAddress, normalizeAddress } from '../common/address';
 import { FirstAccountNotPossibleError } from './user.errors';
 
 /** So lange gilt der Registrierlink des ersten Kontos. */

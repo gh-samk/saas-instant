@@ -180,25 +180,6 @@ export const AUDIT_ACTION = {
   registrationAwaitingApproval: 'registration.awaiting_approval',
   registrationApproved: 'registration.approved',
   registrationRejected: 'registration.rejected',
-  // --- Das Aufnahmeformular der Testphase (A.35) ---
-  /**
-   * Ein Einmal-Link zum Aufnahmeformular wurde erzeugt. OHNE den Token: Das
-   * Audit-Log hat keinen Loeschweg, und ein Token darin waere ein Zugang, den
-   * niemand mehr entwerten kann.
-   */
-  intakeAccessGenerated: 'intake.access.generated',
-  /** Der Link ging per Mail hinaus — automatisch oder auf Zuruf. */
-  intakeAccessSent: 'intake.access.sent',
-  /**
-   * Das Formular wurde abgeschickt. NIEMALS mit der IBAN im Nachweis —
-   * stattdessen `{ bankverbindungHinterlegt: true, mandatsreferenz }`. Der
-   * Name meidet „iban" mit Absicht: `istVerboten()` vergleicht als
-   * Teilzeichenkette und loeschte sonst genau die Angabe, die hier stehen
-   * soll.
-   */
-  intakeReceived: 'intake.received',
-  /** Abgewiesen: unbekannter, abgelaufener oder schon benutzter Token. */
-  intakeRejected: 'intake.rejected',
 
   scheduleRun: 'schedule.run',
 
@@ -343,68 +324,18 @@ export const AUDIT_ACTION = {
    */
   invoiceGobdExport: 'invoice.gobd_export',
 
-  // --- Etappe 5: Einwilligung und Rundmail ---------------------------------
+  // --- Mitteilungen je App ---------------------------------------------------
   //
-  // R6 gilt hier besonders eng: Der Gegenstand IST eine E-Mail-Adresse. Die
-  // Sperrliste aus Etappe 2 entfernt Werte unter `email`, `name`, `token`,
-  // `code` und `bestaetigung` von selbst — die Aufrufer uebergeben deshalb
-  // ausschliesslich Kennungen (`objektId` = Einwilligung.id), Zaehler,
-  // Statuswerte und Fehlerklassen. Wer wann was tat, bleibt vollstaendig
-  // nachlesbar, ohne dass eine Adresse im Nachweis steht.
+  // R6: Der Gegenstand ist eine E-Mail-Adresse. Die Aufrufer uebergeben deshalb ausschliesslich Kennungen
+  // (`objektId` = Mailzeile), Zaehler, Statuswerte und Fehlerklassen. Die Aktionen frueherer Fassungen (`consent.*`,
+  // `intake.*`, `broadcast.template.*`) stehen als Text in alten Zeilen; hier werden sie nicht mehr geschrieben.
 
-  /** Jemand hat sich ueber das Formular eingetragen. NOCH KEINE Einwilligung. */
-  consentSubscribed: 'consent.subscribed',
-  /**
-   * Eintragung an einer GESPERRTEN Adresse abgewiesen (Spam-Meldung).
-   *
-   * Muss eine eigene Aktion sein: Es ist der Fall, in dem das Formular
-   * absichtlich nichts tut. Ohne Eintrag saehe das aus wie ein Aussetzer.
-   */
-  consentSubscriptionRefused: 'consent.subscription.refused',
-  /** DER VORGANG, AUF DEN ES ANKOMMT: der Klick im Postfach. */
-  consentConfirmed: 'consent.confirmed',
-  /** Bestaetigungslink unbekannt, verbraucht oder aelter als 72 Stunden. */
-  consentConfirmationInvalid: 'consent.confirmation.invalid',
-  /** Ein-Klick-Abmeldung. Ohne Anmeldung, ohne Rueckfrage, sofort wirksam. */
-  consentUnsubscribed: 'consent.unsubscribed',
-  /** Abmeldelink unbekannt. */
-  consentUnsubscribeInvalid: 'consent.unsubscribe.invalid',
-  /**
-   * DIE EINZIGE AUTOMATISCHE LOESCHUNG DES PROJEKTS (Ausnahme von R4):
-   * unbestaetigte Eintragungen nach 72 Stunden.
-   *
-   * Sie MUSS im Nachweis stehen, gerade weil sie automatisch ist — sonst
-   * verschwaende ein Datensatz ohne jede Spur, und niemand koennte sagen, ob
-   * er je da war.
-   */
-  consentUnconfirmedDeleted: 'consent.unconfirmed.deleted',
-  /** Adresse nach drei erfolglosen Zustellversuchen stillgelegt. */
-  consentDeactivated: 'consent.deactivated',
-  /**
-   * Adresse VON HAND gesperrt ([W4]) — auf einen Widerspruch, der uns
-   * ausserhalb des Abmeldelinks erreicht hat, oder auf eine Beschwerde.
-   *
-   * EIGENE AKTION und nicht dieselbe wie die Ein-Klick-Abmeldung: Im Nachweis
-   * muss unterscheidbar bleiben, ob die Person selbst geklickt hat oder ob ein
-   * Mensch im CRM es für sie eingetragen hat.
-   */
-  consentBlockedManually: 'consent.blocked_manually',
-
-  broadcastTemplateCreated: 'broadcast.template.created',
-  broadcastTemplateUpdated: 'broadcast.template.updated',
   /** In die Warteschlange eingestellt — noch ist nichts hinausgegangen. */
   broadcastEnqueued: 'broadcast.enqueued',
   broadcastSent: 'broadcast.sent',
-  /**
-   * VOR DEM VERSAND ABGEWIESEN, weil die Freigabe fehlte (R3).
-   *
-   * Der wichtigste Eintrag dieses Blocks: Er belegt, dass die Pruefung beim
-   * VERSAND stattfindet und nicht bei der Auswahl. Wer zwischen Auswahl und
-   * Versand widerruft, hinterlaesst hier die Zeile, die das zeigt.
-   */
-  broadcastRefused: 'broadcast.refused',
   broadcastSendError: 'broadcast.send.failed',
-  broadcastTestSend: 'broadcast.test_send',
+  /** Vor dem Versand fiel der Empfänger aus dem Kreis (Abo-Phase, App oder bestätigte Adresse): die Mail ging nicht hinaus. */
+  broadcastSkipped: 'broadcast.skipped',
 
   /** Ein Betriebsschalter für alle Instanzen wurde umgestellt (z. B. Feedback). */
   featureFlagChanged: 'feature_flag.changed',

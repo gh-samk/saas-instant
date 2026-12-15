@@ -179,7 +179,7 @@ export default {
   addTierPick: 'Bitte wählen',
   addInterval: 'Abrechnung',
   addIntervalPick: 'Bitte wählen',
-  addHintTrial: 'Die Testphase beginnt sofort. Falls noch nicht geschehen, geht der Aufnahmelink an die Kontaktadresse der Organisation.',
+  addHintTrial: 'Die Testphase beginnt sofort.',
   addHintDemo: 'Das Abo wird als Demo angelegt. Es entsteht keine Rechnung.',
   addHintPaying: 'Das Abo wird sofort als zahlend angelegt. Die Rechnungen laufen danach automatisch.',
   addHintExempt: 'Das Abo wird beitragsbefreit angelegt. Es entstehen keine Rechnungen.',

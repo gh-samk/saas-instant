@@ -266,7 +266,8 @@ export const unitOf = (field: OrganisationField): string => (field.unit === 'man
  * `base` ist der Stand, den SaaS-Instant dieser Instanz zuletzt gesendet hat (`null` = noch nie: alles gilt dann als
  * geändert). Was in der Instanz von `base` abweicht, ist eine Änderung der Kundin; was an der Organisation davon abweicht,
  * eine Änderung hier. Nur wenn beide Seiten dasselbe Feld unterschiedlich geändert haben, entscheidet der spätere Zeitpunkt;
- * die überschriebene Seite steht in `conflicts`.
+ * die überschriebene Seite steht in `conflicts`. Bei Gleichstand, auch 0 zu 0, gewinnt die Verwaltung.
+ * Beim Startstand (`base` ist `null`) schreibt die Verwaltung ihre Werte in die Instanz und füllt leere Felder.
  */
 export function mergeFlat(base: Flat | null, theirs: Flat, ours: Flat, theirsAt: number, oursAt: number): MergeResult {
   const merged: Flat = {};

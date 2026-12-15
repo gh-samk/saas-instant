@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { companyContactEmailIndex, consentEmailIndex, blindIndex, mailRecipientIndex } from '../crypto/field-crypto';
+import { companyContactEmailIndex, blindIndex, mailRecipientIndex } from '../crypto/field-crypto';
 import { today } from '@saas-instant/shared';
 import { dayReadable } from '../common/calendar';
 import type { ConfigService } from '@nestjs/config';
@@ -10,7 +10,8 @@ import { NoteService } from '../notes/note.service';
 import { PublicService } from './public.service';
 import { DOMAINS_ALIASES } from './quota-key';
 import { DEMO_SUBJECT, CONFIRMATION_SUBJECT, type SentMail } from '../mail/mail.service';
-import { ConsentService } from '../consent/consent.service';
+import { ValidationPipe } from '@nestjs/common';
+import { PublicInquiryDto } from './dto/inquiry.dto';
 import {
   newPrefix,
   notesFrom,
@@ -41,7 +42,6 @@ const audit = new AuditService(prisma);
 
 interface MailDouble {
   /** Verschickte Bestätigungsmails der Einwilligung — Adresse und Link. */
-  confirmations: { email: string; link: string }[];
   notifications: { recipient: string; subject: string; rows: string[] }[];
   demoAccesses: string[];
   /** Bestätigungslinks der Testphase-/Buchungsanfrage — nur die Adresse. */
@@ -61,7 +61,6 @@ function build(env: Record<string, string> = { CONTROL_INQUIRY_RECIPIENT: RECIPI
     demoAccesses: [],
     trialConfirmations: [],
     registrations: [],
-    confirmations: [],
     fails: false,
   };
   const mail = {
@@ -72,13 +71,6 @@ function build(env: Record<string, string> = { CONTROL_INQUIRY_RECIPIENT: RECIPI
     ): Promise<void> {
       if (double.fails) throw new MailSendError();
       double.notifications.push({ recipient, subject, rows });
-    },
-    async sendConsentConfirmation(
-      email: string,
-      link: string,
-    ): Promise<void> {
-      if (double.fails) throw new MailSendError();
-      double.confirmations.push({ email, link });
     },
     async sendDemoAccess(email: string, _appSlug?: string): Promise<SentMail | undefined> {
       if (double.fails) throw new MailSendError();
@@ -102,11 +94,7 @@ function build(env: Record<string, string> = { CONTROL_INQUIRY_RECIPIENT: RECIPI
     get: (key: string, defaultValue?: string) => env[key] ?? defaultValue,
   } as unknown as ConfigService;
 
-  // Der Einwilligungsdienst ist ECHT, nicht nachgestellt: Der Weg vom
-  // Häkchen im Formular bis zur unbestätigten Einwilligung samt
-  // Bestätigungsmail ist genau das, was hier zu belegen ist.
-  const consents = new ConsentService(prisma, audit, mail, config);
-  const real = new PublicService(prisma, audit, mail, config, consents);
+  const real = new PublicService(prisma, audit, mail, config);
   return {
     // Die Tests fragen die eine Test-App an; der Pfad `/public/apps/:slug/inquiry` trägt den Slug.
     service: {
@@ -743,126 +731,24 @@ describe('Mailversand scheitert', () => {
 });
 
 /**
- * ===========================================================================
- * DIE EINWILLIGUNG AUS DEM ANFRAGEFORMULAR
- * ===========================================================================
- *
- * Vier Zusagen, und jede davon ist eine, bei der ein Fehler teuer wäre:
- * Die Anfrage funktioniert OHNE Häkchen (Kopplungsverbot), ein fehlendes Feld
- * ist ein Nein, es entsteht eine UNBESTÄTIGTE Einwilligung samt Mail, und der
- * Wortlaut wird festgehalten — nicht ein Verweis auf ihn.
+ * Der Newsletter ist entfernt: Ein Formular, das noch die alten Felder mitschickt, wird weiter angenommen; die Felder
+ * werden ignoriert und kommen im Ergebnis nicht vor.
  */
-describe('Newsletter-Einwilligung im Anfrageformular', () => {
-  const WORDING =
-    'Ja, ich möchte die Beispielprodukt-Rundmail bekommen. Ich kann die ' +
-    'Einwilligung jederzeit mit einem Klick widerrufen.';
+describe('Anfrageformular mit den alten Newsletter-Feldern', () => {
+  const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+  const body = { inquiryKind: 'demo', email: 'a@example.com' };
 
-  function inquiry(email: string, extra: Record<string, unknown> = {}) {
-    return {
-      inquiryKind: 'demo' as const,
-      email,
-      name: 'Anna Beispiel',
-      company: `${PREFIX} Einwilligung`,
-      ...extra,
-    };
-  }
-
-  it('LEGT OHNE HÄKCHEN KEINE EINWILLIGUNG AN — und schickt keine Mail', async () => {
-    // Kopplungsverbot: Wer nur fragen möchte, soll fragen können. Ein
-    // fehlendes Feld ist ein Nein, kein Vielleicht.
-    const { service, double } = build();
-    const email = newAddress();
-    await service.inquiry(inquiry(email), SOURCE);
-
-    expect(await prisma.consent.findUnique({ where: { emailIdx: consentEmailIndex(email) } })).toBeNull();
-    expect(double.confirmations).toHaveLength(0);
+  it('nimmt eine Anfrage ohne die Felder an', async () => {
+    await expect(pipe.transform(body, { type: 'body', metatype: PublicInquiryDto })).resolves.toBeDefined();
   });
 
-  it('IGNORIERT DEN WORTLAUT, wenn das Häkchen NICHT gesetzt ist', async () => {
-    // DER FALL, DER DIE ERSTE WEICHE ÜBERHAUPT NÖTIG MACHT — und ohne den
-    // die Gegenprobe grün blieb: Ein Formular, das den Einwilligungstext
-    // IMMER mitschickt und nur das Häkchen umschaltet, ist die normale
-    // Bauform. Würde der Server nur auf den Wortlaut sehen, entstünde aus
-    // jedem „nein" eine Einwilligung.
-    const { service, double } = build();
-    const email = newAddress();
-    await service.inquiry(
-      inquiry(email, { newsletter: false, newsletterWording: WORDING }),
-      SOURCE,
-    );
-
-    expect(await prisma.consent.findUnique({ where: { emailIdx: consentEmailIndex(email) } })).toBeNull();
-    expect(double.confirmations).toHaveLength(0);
+  it('ignoriert die alten Felder newsletter und newsletterWording still, statt mit 400 abzulehnen', async () => {
+    const result = (await pipe.transform({ ...body, newsletter: true, newsletterWording: 'Ja' }, { type: 'body', metatype: PublicInquiryDto })) as PublicInquiryDto;
+    expect(result.email).toBe('a@example.com');
   });
 
-  it('legt mit Häkchen eine UNBESTÄTIGTE Einwilligung an', async () => {
-    // Nie eine bestätigte: Dass jemand seine EIGENE Adresse eingetragen hat,
-    // beweist erst der Klick im Postfach.
-    const { service, double } = build();
-    const email = newAddress();
-    await service.inquiry(
-      inquiry(email, { newsletter: true, newsletterWording: WORDING }),
-      SOURCE,
-    );
-
-    const row = await prisma.consent.findUniqueOrThrow({
-      where: { emailIdx: consentEmailIndex(email) },
-    });
-    expect(row.status).toBe('unconfirmed');
-    expect(row.confirmedAt).toBeNull();
-    expect(double.confirmations).toHaveLength(1);
-    expect(double.confirmations[0]!.email).toBe(email);
-  });
-
-  it('HÄLT DEN WORTLAUT FEST, nicht einen Verweis darauf', async () => {
-    const { service } = build();
-    const email = newAddress();
-    await service.inquiry(
-      inquiry(email, { newsletter: true, newsletterWording: WORDING }),
-      SOURCE,
-    );
-
-    const row = await prisma.consent.findUniqueOrThrow({
-      where: { emailIdx: consentEmailIndex(email) },
-    });
-    expect(row.formText).toBe(WORDING);
-    expect(row.origin).toBe('webseite-anfrageformular');
-    // Die IP gehört zum Nachweis des Double-Opt-in.
-    expect(row.ipAtSubscription).not.toBeNull();
-  });
-
-  it('verknüpft sie mit der angelegten Organisation', async () => {
-    const { service } = build();
-    const email = newAddress();
-    await service.inquiry(
-      inquiry(email, { newsletter: true, newsletterWording: WORDING }),
-      SOURCE,
-    );
-
-    const row = await prisma.consent.findUniqueOrThrow({
-      where: { emailIdx: consentEmailIndex(email) },
-    });
-    expect(row.companyId).not.toBeNull();
-  });
-
-  it('LÄSST DIE ANFRAGE STEHEN, wenn die Einwilligung scheitert', async () => {
-    // Die Anfrage ist der Grund, aus dem jemand das Formular abgeschickt hat.
-    // Ein Fehler in der Kür darf die Pflicht nicht mitreissen.
-    const { service, double } = build();
-    const email = newAddress();
-    double.fails = true;
-
-    await expect(
-      service.inquiry(
-        inquiry(email, { newsletter: true, newsletterWording: WORDING }),
-        SOURCE,
-      ),
-    ).resolves.toBeDefined();
-
-    const company = await prisma.company.findFirst({
-      where: { contactEmailIdx: companyContactEmailIndex(email) },
-    });
-    expect(company).not.toBeNull();
+  it('lehnt weiterhin jedes andere unbekannte Feld ab', async () => {
+    await expect(pipe.transform({ ...body, irgendwas: 1 }, { type: 'body', metatype: PublicInquiryDto })).rejects.toMatchObject({ status: 400 });
   });
 });
 

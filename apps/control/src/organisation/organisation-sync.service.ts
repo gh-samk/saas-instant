@@ -24,7 +24,7 @@ import { CryptoService } from '../crypto/crypto.service';
 import { blindIndex } from '../crypto/field-crypto';
 import { InstanceContractService, instanceHost } from '../instances/instance-contract.service';
 import { IssuerConfigService } from '../invoices/document/issuer.config';
-import { mandateText } from '../intake/mandate-text';
+import { mandateText } from './mandate-text';
 import { writeSystemNote } from '../notes/system-note';
 import { PrismaService } from '../prisma/prisma.service';
 import { VaultService } from '../vault/vault.service';
@@ -227,7 +227,7 @@ export class OrganisationSyncService implements OnApplicationBootstrap {
     return true;
   }
 
-  /** Die Organisation hat sich hier geändert (Verwaltung, Aufnahme): alle laufenden und pausierten Instanzen bekommen sie. */
+  /** Die Organisation hat sich hier geändert (Verwaltung): alle laufenden und pausierten Instanzen bekommen sie. */
   async companyChanged(
     companyId: string,
     options: { exceptInstanceId?: string; actor?: { name: string | null; role: string } } = {},
@@ -446,7 +446,8 @@ export class OrganisationSyncService implements OnApplicationBootstrap {
           where: { id: companyId },
           data: {
             ...companyChanges(wire(theirs), units, raw),
-            organisationChangedAt: theirsAt > 0 ? new Date(theirsAt) : now,
+            // Der Stempel läuft nie rückwärts: eine ältere App-Änderung darf einen jüngeren Stand der Verwaltung nicht entwerten.
+            organisationChangedAt: new Date(Math.max(theirsAt > 0 ? theirsAt : now.getTime(), company.organisationChangedAt?.getTime() ?? 0)),
             organisationChangedByName: by?.name ?? null,
             organisationChangedByRole: by?.role ?? null,
           },

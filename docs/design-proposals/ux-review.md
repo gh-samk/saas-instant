@@ -1,6 +1,6 @@
 # UX-Prüfung der Verwaltung: Vorschläge zur Vereinfachung
 
-Stand: Vorschlagsbericht, **nichts davon ist umgesetzt**. Umgesetzt wird erst nach deiner Auswahl.
+Stand: Vorschlagsbericht, **nichts davon ist umgesetzt**. (Stufe 5 hat inzwischen Aufnahmeformular, Newsletter und Rundmail-Vorlagen entfernt; Vorschläge dazu, etwa Nr. 23, sind gegenstandslos.) Umgesetzt wird erst nach deiner Auswahl.
 Prüfmaßstab: Regeln des Skills `ui-ux-pro-max` in seiner Reihenfolge: Barrierefreiheit, Touch und Interaktion, Layout und Responsive, Formulare und Rückmeldung, Navigation. Dazu Verständlichkeit, Dichte und Klickwege.
 Screenshots (Zustand vorher, fiktive Demo-Daten): `docs/design-proposals/ux/`.
 

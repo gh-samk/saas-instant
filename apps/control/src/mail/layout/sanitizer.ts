@@ -28,9 +28,9 @@ import { escapeMailText, glue, mailButton, MAIL_TOKENS } from '@saas-instant/sha
  * stehen könnte.
  *
  * KEINE LINKS AUS DEM REDAKTIONSFELD. Der einzige Verweis in einer Mail ist
- * der, den der RAHMEN setzt — der Abmeldelink im werblichen Kanal. Ein
+ * der, den der RAHMEN setzt. Ein
  * `<a href>` aus dem Redaktionsfeld wäre genau der Weg, auf dem ein
- * umgeleiteter Link oder ein Zählpixel-Ersatz in eine Rundmail käme, und beides
+ * umgeleiteter Link oder ein Zählpixel-Ersatz in eine Mail käme, und beides
  * steht auf der Verbotsliste des Auftrags. Der Text der Adresse bleibt
  * erhalten, die Verlinkung nicht.
  *
@@ -397,7 +397,7 @@ const BOX = '#f3f6f8';
 export const plainFromLines = (lines: readonly MailLine[]): string => lines.map((l) => l.text).join('\n');
 
 /**
- * Nur für FESTEN Quelltext ohne Nutzereingaben (Entsperrhinweis, Newsletter-Bestätigung): Zeilen
+ * Nur für FESTEN Quelltext ohne Nutzereingaben (Entsperrhinweis): Zeilen
  * `[[Beschriftung|Adresse]]` werden Knöpfe, alles andere Text. Nie auf Text mit Nutzereingaben anwenden.
  */
 export function linesFromFixedText(text: string): MailLine[] {

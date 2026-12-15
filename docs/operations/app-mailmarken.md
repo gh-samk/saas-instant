@@ -72,4 +72,4 @@ mail:
     Grüne Horizonte Samuel Kümmel · De-Gasperi-Str. 5 · 36039 Fulda
 ```
 
-Die Fußzeile der Verwaltung (`admin.yaml`, `mail.footer`, `mail.imprint`) bleibt für Mails ohne App unverändert (Anmeldecodes, Rechnungen, Rundmails). Enthält sie noch einen anderen Anbieter, dort ebenfalls auf „Grüne Horizonte Samuel Kümmel · De-Gasperi-Str. 5 · 36039 Fulda“ ändern; sie liegt außerhalb dieses Repositorys.
+Die Fußzeile der Verwaltung (`admin.yaml`, `mail.footer`, `mail.imprint`) bleibt für Mails ohne App unverändert (Anmeldecodes, Rechnungen). Enthält sie noch einen anderen Anbieter, dort ebenfalls auf „Grüne Horizonte Samuel Kümmel · De-Gasperi-Str. 5 · 36039 Fulda“ ändern; sie liegt außerhalb dieses Repositorys. Mitteilungen je App (Verwaltung → Mitteilungen) tragen den Rahmen, das Icon und den Absendernamen der gewählten App und enden mit „Du bekommst diese Mitteilung, weil deine Organisation <App> nutzt.“; einen Abmeldelink gibt es nicht.

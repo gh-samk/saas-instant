@@ -39,8 +39,8 @@ const DETAIL = {
   appId: 'a1',
   appSlug: 'soziolog',
   message: 'Bitte <b>schnell</b> freigeben.',
-  terms: { version: '2026-11', wording: 'Wir stimmen den AGB zu.', acceptedAt: '2026-12-04T10:00:00.000Z' },
   paidTerms: { accepted: ['AGB', 'AVV'], acceptedAt: '2026-12-04T11:00:00.000Z' },
+  terms: { version: '2026-11', wording: 'Wir stimmen den AGB zu.', acceptedAt: '2026-12-04T10:00:00.000Z' },
 };
 const SUB = {
   id: 's1',

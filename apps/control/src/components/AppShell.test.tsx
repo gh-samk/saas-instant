@@ -86,7 +86,7 @@ describe('Rahmen der Verwaltung', () => {
       'Organisationen',
       'Instanzen',
       'Rechnungen',
-      'Rundmail',
+      'Mitteilungen',
     ]);
 
     const account = within(screen.getByRole('navigation', { name: 'Konto' }));
@@ -95,9 +95,8 @@ describe('Rahmen der Verwaltung', () => {
     ]);
   });
 
-  it('FÜHRT EINWILLIGUNGEN UND SPERRLISTE NICHT MEHR ALS MENÜPUNKT', async () => {
-    // Sie sind seit dem Redesign Reiter unter Rundmail. Ihre alten Routen
-    // bleiben erreichbar — nur die Leiste zeigt sie nicht mehr.
+  it('FÜHRT KEINE EINWILLIGUNGEN UND KEINE SPERRLISTE ALS MENÜPUNKT', async () => {
+    // Newsletter und Einwilligungen gibt es nicht mehr.
     arrangeFetch({ tasksUrgent: 0, invoicesOpen: 0 });
     window.history.pushState({}, '', '/');
     render(<App />);
@@ -133,17 +132,17 @@ describe('Rahmen der Verwaltung', () => {
     await waitFor(() => expect(today.textContent).toBe('Heute'));
   });
 
-  it('hält die Markierung auf Unterseiten der Rundmail', async () => {
-    // Wer die Sperrliste offen hat, ist immer noch „bei der Rundmail". Ohne
+  it('hält die Markierung auf Unterseiten der Mitteilungen', async () => {
+    // Wer das Mail-Protokoll offen hat, ist immer noch „bei den Mitteilungen". Ohne
     // das verlöre die Leiste beim Öffnen jeder Unterseite ihre Markierung.
     arrangeFetch({ tasksUrgent: 0, invoicesOpen: 0 });
-    window.history.pushState({}, '', '/newsletter-block');
+    window.history.pushState({}, '', '/broadcast/mail-log');
     render(<App />);
 
     // AM LINK, nicht am Symbol: Das Symbol ist `aria-hidden` und damit fuer
     // eine Bildschirmleserin nicht vorhanden. Vor dem Redesign stand die
     // Markierung genau dort — sichtbar und zugleich unhoerbar.
-    const broadcast = await screen.findByRole('link', { name: /Rundmail/ });
+    const broadcast = await screen.findByRole('link', { name: /Mitteilungen/ });
     expect(broadcast).toHaveAttribute('aria-current', 'page');
   });
 

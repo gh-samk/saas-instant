@@ -18,8 +18,7 @@ import type { MailManifest } from '../manifest/sections/mail';
  * `bounces.mailer.example`, nicht `example.app`, auch keine Subdomäne.
  *
  * Stimmt sie nicht, ist DMARC verletzt, und `p=quarantine` heißt dann: die
- * Mail landet im Spam. Das trifft ZUERST die Rechnungen — die Rundmail merkt
- * niemand, eine nicht angekommene Rechnung schon.
+ * Mail landet im Spam. Das trifft ZUERST die Rechnungen — eine nicht angekommene Rechnung merkt jemand.
  *
  * Deshalb wird der Envelope-From hier ausdrücklich gesetzt und die Ausrichtung
  * beim Start GEPRÜFT (`pruefeAbsenderAusrichtung`, aufgerufen in `main.ts`).
@@ -69,8 +68,6 @@ export interface SenderAddresses {
   admin: string;
   /** Rechnungen und Zahlungserinnerungen. */
   invoice: string;
-  /** Werbliche Rundmails. Eigene Adresse, damit sich Reputation trennen lässt. */
-  broadcast: string;
   /** Antwortadresse beider Kanäle: hier liest ein Mensch mit. */
   replyTo: string;
   /**
@@ -115,8 +112,8 @@ export interface SenderAddresses {
  * damit auch die strenge DMARC-Ausrichtung (`aspf=s`).
  *
  * DIE GETRENNTEN ADRESSEN BLEIBEN VORGESEHEN, nur eben nicht mehr als stille
- * Vorgabe: Wer `bounce@`, `news@` und `rechnung@` anlegt, trägt sie in
- * `MAIL_RETURN_PATH`, `MAIL_SENDER_BROADCAST` und `MAIL_SENDER_INVOICE` ein
+ * Vorgabe: Wer `bounce@` und `rechnung@` anlegt, trägt sie in
+ * `MAIL_RETURN_PATH` und `MAIL_SENDER_INVOICE` ein
  * und bekommt die getrennte Reputation zurück. Vorher schadet die Trennung
  * mehr, als sie nützt: getrennte Reputation von null Mails ist nichts wert.
  *
@@ -152,7 +149,6 @@ export function senderAddresses(config: ConfigService): SenderAddresses {
     domain,
     admin,
     invoice: config.get<string>('MAIL_SENDER_INVOICE', admin),
-    broadcast: config.get<string>('MAIL_SENDER_BROADCAST', admin),
     replyTo: config.get<string>('MAIL_REPLY_TO', m?.replyTo ?? account),
     returnPath: config.get<string>('MAIL_RETURN_PATH', account),
   };
@@ -196,7 +192,6 @@ export function checkSenderAlignment(
   const toCheck: [string, string][] = [
     ['SMTP_FROM', addresses.admin],
     ['MAIL_SENDER_INVOICE', addresses.invoice],
-    ['MAIL_SENDER_BROADCAST', addresses.broadcast],
     ['MAIL_RETURN_PATH', addresses.returnPath],
   ];
   // Leer = Mail ist noch nicht eingerichtet (frische Installation ohne SMTP).

@@ -1,6 +1,5 @@
 import {
   Equals,
-  IsBoolean,
   IsEmail,
   IsIn,
   IsNotEmpty,
@@ -29,6 +28,14 @@ export type InquiryKind = (typeof INQUIRY_KINDS)[number];
  * ausgefüllt, war es ein Bot.
  */
 export class PublicInquiryDto {
+  /**
+   * Der Newsletter ist entfernt. Die Webseiten-Formulare senden die Felder noch mit; sie werden angenommen und nicht
+   * ausgewertet (ohne Dekorator lehnte `forbidNonWhitelisted` die Anfrage mit 400 ab). Entfällt, sobald die Formulare
+   * angepasst sind.
+   */
+  @IsOptional() newsletter?: unknown;
+  @IsOptional() newsletterWording?: unknown;
+
   @IsIn(INQUIRY_KINDS as readonly string[], {
     message: 'inquiryKind muss „demo", „trial" oder „paid" sein.',
   })
@@ -97,47 +104,6 @@ export class PublicInquiryDto {
 
   /**
    * ===================================================================
-   * DIE EINWILLIGUNG IN DIE RUNDMAIL — freiwillig, und das ist der Punkt
-   * ===================================================================
-   *
-   * DIE ANFRAGE FUNKTIONIERT OHNE HÄKCHEN. Sie an eine Einwilligung zu
-   * koppeln wäre ein Kopplungsverbot-Verstoss (§ 7 UWG, Art. 7 Abs. 4
-   * DSGVO) — und praktisch das Gegenteil dessen, was man will: Wer nur
-   * fragen möchte, soll fragen können.
-   *
-   * DAS HÄKCHEN IST NICHT VORAUSGEWÄHLT. Ein vorausgewähltes Häkchen ist
-   * keine Einwilligung; das hat der EuGH in „Planet49" ausdrücklich
-   * entschieden. Das Formular setzt es deshalb nicht, und der Server
-   * behandelt ein fehlendes Feld wie ein „nein".
-   *
-   * ES ENTSTEHT DARAUS KEINE bestätigte Einwilligung, sondern eine
-   * UNBESTÄTIGTE plus eine Bestätigungsmail. Der zweite Klick im Postfach
-   * ist der eigentliche Nachweis — dass jemand seine eigene Adresse
-   * eingetragen hat, beweist erst er.
-   */
-  @IsOptional() @IsBoolean() newsletter?: boolean;
-
-  /**
-   * DER WORTLAUT, DEM ZUGESTIMMT WURDE — nicht ein Verweis darauf.
-   *
-   * Er kommt aus dem Formular, weil nur dort steht, was tatsächlich neben
-   * dem Häkchen zu lesen war. Ein serverseitig hinterlegter Text wäre eine
-   * Behauptung über eine fremde Seite: Ändert die Webseite ihre
-   * Formulierung, belegte der Server die alte.
-   *
-   * PFLICHT, SOBALD DAS HÄKCHEN GESETZT IST. Eine Einwilligung ohne
-   * festgehaltenen Wortlaut ist im Streitfall wertlos — dieselbe
-   * Begründung wie beim Anlass einer Sperre.
-   */
-  @ValidateIf((o: { newsletter?: boolean }) => o.newsletter === true)
-  @IsString()
-  @IsNotEmpty({ message: 'Zu einer Einwilligung gehört ihr Wortlaut.' })
-  @MinLength(30, { message: 'Der Einwilligungstext ist zu kurz, um zu tragen.' })
-  @MaxLength(2000)
-  newsletterWording?: string;
-
-  /**
-   * ===================================================================
    * DIE ZUSTIMMUNG ZU DEN AGB – Pflicht bei der Testphase-Anfrage
    * ===================================================================
    *
@@ -146,7 +112,7 @@ export class PublicInquiryDto {
    * VERLANGT wird die Zustimmung hier. Bei einer Demo-Anfrage nicht – der
    * Demo-Zugang ist ausdrücklich ohne Vertragsbindung (§ 3 Abs. 3).
    *
-   * NACHWEIS WIE BEI DER EINWILLIGUNG: der Satz, wie er neben dem Häkchen
+   * NACHWEIS: der Satz, wie er neben dem Häkchen
    * stand – er enthält auch die Bestätigung, als Organisation anzufragen,
    * weil die AGB Verbraucher ausschließen –, und der Stand der AGB, auf den
    * er sich bezog. Beides landet im unveränderlichen Audit-Eintrag.

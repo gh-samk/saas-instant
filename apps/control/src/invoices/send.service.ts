@@ -22,9 +22,7 @@ import { InvoiceService } from './invoice.service';
  * DER VERSAND — über den bestehenden `MailService`, als Transaktionsmail.
  *
  * Transaktion und nicht werblich: Eine Rechnung ist die Erfüllung eines
- * Vertrages, keine Ansprache. Sie braucht keine Einwilligung, und eine
- * Abmeldung vom Newsletter darf sie nicht verhindern — deshalb wird die
- * Einwilligungstabelle hier bewusst nicht gefragt.
+ * Vertrages, keine Ansprache. Sie braucht keine Einwilligung.
  *
  * DREI SCHRITTE, IN DIESER REIHENFOLGE:
  * 1. Dokument holen oder erzeugen. Scheitert das, geht nichts hinaus — eine

@@ -603,12 +603,8 @@ export class CompanyService {
     cleanedUpFields: string[];
     deletedNotes: number;
     rewrittenNotes: number;
-    /** Etappe 5: anonymisierte Versandzeilen. */
+    /** Anonymisierte Versandzeilen. */
     cleanedUpSendRows: number;
-    /** Etappe 5: vollstaendig geloeschte Einwilligungen. */
-    deletedConsents: number;
-    /** Etappe 5: als Sperreintrag STEHENGEBLIEBENE Einwilligungen. */
-    remainingBlockEntries: number;
   }> {
     const day = today();
     // `outer`: die Löschung archivierter Instanzen führt den Schritt in ihrer eigenen Transaktion aus.
@@ -629,12 +625,6 @@ export class CompanyService {
         data: {
           ...Object.fromEntries(ContactFields.map((field) => [field, null])),
           name: `${NAME_AFTER_DELETION} (${dayReadable(day)})`,
-          // Etappe 5: Die ANZEIGE des Einwilligungsstandes gehoert zur
-          // Person, nicht zur Organisation. Sie steht nicht in
-          // KONTAKTFELDER, weil `audit.service.spec.ts` diese Liste gegen die
-          // Sperrliste des Audit-Logs haelt und der Feldname dort nicht
-          // vorkommt — geraeumt wird sie trotzdem.
-          newsletterConsentStatus: null,
         },
       });
 
@@ -662,64 +652,10 @@ export class CompanyService {
         rewrittenNotes += 1;
       }
 
-      // ---------------------------------------------------------------
-      // ETAPPE 5: MailVersand und Einwilligung — und der Zielkonflikt darin
-      // ---------------------------------------------------------------
-      //
-      // Bis hierher war die Loeschung unvollstaendig: Die Adresse der
-      // Ansprechpartnerin stand weiter in jeder Versandzeile, und der
-      // Wortlaut jeder verschickten Mail nannte sie beim Namen. Das war in
-      // Etappe 2 als offener Punkt vermerkt und wird hier nachgeholt.
-      //
-      // DER ZIELKONFLIKT: „Nichts darf uebrig bleiben" steht gegen „der
-      // Sperreintrag muss ueberleben". Loeschte man die Einwilligungszeile
-      // einer abgemeldeten Person mit, waere sie nach dem naechsten Import
-      // wieder im Verteiler — der Widerspruch waere praktisch wirkungslos,
-      // und die Person bekaeme genau die Post, gegen die sie sich gewehrt hat.
-      //
-      // AUFGELOEST WIRD ER NACH DEM ZWECK, nicht nach dem Datentyp:
-      //
-      // - VERSANDZEILEN werden ANONYMISIERT, nicht geloescht. Die Zeile
-      //   belegt, DASS etwas hinausging — ein Nachweis, der zur Rechnung
-      //   gehoert und zehn Jahre aufzubewahren ist. Adresse und Wortlaut
-      //   werden ersetzt; beides bezeichnet die Person, die Tatsache des
-      //   Versands nicht.
-      // - EINWILLIGUNGEN OHNE SPERRWIRKUNG (`unbestaetigt`, `bestaetigt`)
-      //   werden VOLLSTAENDIG GELOESCHT. Eine Erlaubnis, die niemand mehr
-      //   ausueben darf, ist kein Nachweis, sondern nur noch ein Datensatz.
-      // - SPERREINTRAEGE (`abgemeldet`, `hart_abgewiesen`, `spam_gemeldet`)
-      //   BLEIBEN — aber reduziert auf das, was die Sperre braucht: die
-      //   Adresse und den Grund. IP, Formulartext, Quelle und beide Token
-      //   fallen weg, der Bezug zur Organisation wird gekappt.
-      //
-      //   Dass die ADRESSE dabei stehenbleibt, ist die eigentliche Abwaegung.
-      //   Sie ist der Schluessel der Sperre; ohne sie gibt es keine. Art. 17
-      //   Abs. 3 DSGVO und Art. 21 Abs. 3 tragen genau das: Die Verarbeitung
-      //   bleibt zulaessig, soweit sie erforderlich ist, um dem Widerspruch
-      //   dauerhaft Geltung zu verschaffen. Benutzt wird der Eintrag fuer
-      //   nichts anderes — er kann nur eines: verhindern.
-      const consents = await tx.consent.findMany({
-        where: { companyId: id },
-        select: { id: true, status: true },
-      });
-      const consentIds = consents.map((row) => row.id);
-
-      // Zuerst die Versandzeilen: Solange eine auf eine Einwilligung zeigt,
-      // laesst sich diese nicht loeschen (`onDelete: Restrict`).
-      // Einzeln je Zeile: die Verschluesselung braucht die Zeilen-id (AAD),
-      // ein updateMany ohne id waere dort nicht moeglich.
-      const sendRows = await tx.mailDelivery.findMany({
-        where:
-          consentIds.length > 0
-            ? {
-                OR: [
-                  { companyId: id },
-                  { consentId: { in: consentIds } },
-                ],
-              }
-            : { companyId: id },
-        select: { id: true },
-      });
+      // VERSANDZEILEN werden ANONYMISIERT, nicht gelöscht: Die Zeile belegt, DASS etwas hinausging (ein Nachweis, der zur
+      // Rechnung gehört); Adresse und Wortlaut bezeichnen die Person und werden ersetzt. Einzeln je Zeile: die
+      // Verschlüsselung braucht die Zeilen-id (AAD), ein updateMany ohne id wäre dort nicht möglich.
+      const sendRows = await tx.mailDelivery.findMany({ where: { companyId: id }, select: { id: true } });
       for (const sendRow of sendRows) {
         await tx.mailDelivery.update({
           where: { id: sendRow.id },
@@ -729,43 +665,10 @@ export class CompanyService {
             // Auch die HTML-Fassung trägt den Namen. Der Blind-Index der Adresse (`recipientIdx`) wird beim Schreiben der
             // Platzhalteradresse von der Verschlüsselungsschicht neu berechnet und verrät die alte Adresse nicht mehr.
             contentSnapshotHtml: null,
-            consentId: null,
           },
         });
       }
       const cleanedUpSendRows = sendRows.length;
-
-      let deletedConsents = 0;
-      let remainingBlockEntries = 0;
-      for (const entry of consents) {
-        const blocking =
-          entry.status === 'unsubscribed' ||
-          entry.status === 'hard_bounced' ||
-          entry.status === 'spam_reported';
-        if (blocking) {
-          await tx.consent.update({
-            where: { id: entry.id },
-            data: {
-              companyId: null,
-              ipAtSubscription: null,
-              ipAtConfirmation: null,
-              confirmationToken: null,
-              unsubscribeToken: null,
-              origin: null,
-              // DER ANLASS IST EIN FREITEXT ÜBER EINE PERSON und geht mit den
-              // Kontaktdaten. Genau deshalb steht er an der Einwilligung und
-              // nicht im Audit-Log: Dort gäbe es keinen Weg, ihn zu
-              // entfernen. Was die Sperre trägt, ist der STATUS — der bleibt.
-              blockReason: null,
-              formText: BLOCK_ENTRY_NOTE,
-            },
-          });
-          remainingBlockEntries += 1;
-        } else {
-          await tx.consent.delete({ where: { id: entry.id } });
-          deletedConsents += 1;
-        }
-      }
 
       await writeSystemNote(
         tx,
@@ -788,8 +691,6 @@ export class CompanyService {
             deletedNotes,
             rewrittenNotes,
             cleanedUpSendRows,
-            deletedConsents,
-            remainingBlockEntries,
             day,
           },
           ...source,
@@ -802,8 +703,6 @@ export class CompanyService {
         deletedNotes,
         rewrittenNotes,
         cleanedUpSendRows,
-        deletedConsents,
-        remainingBlockEntries,
       };
     };
     return outer ? work(outer) : this.prisma.$transaction(work);
@@ -838,20 +737,11 @@ export class CompanyService {
    * - RECHNUNGEN: blockieren, auch der Entwurf. Nach R2 ist eine Rechnung
    *   unveränderlich, und schon der Entwurf trägt einen Empfängerschnappschuss.
    *   Wer ihn loswerden will, hat dafür `DELETE /invoices/:id/entwurf`.
-   * - WERBLICHE MAILS: blockieren. Der Nachweis, dass eine Rundmail unter
-   *   einer bestimmten Einwilligung hinausging, gehört zu R3.
-   * - TRANSAKTIONSMAILS: blockieren NICHT, sie werden mitgelöscht. Das ist
-   *   die eine Stelle, an der ich über die beiden von dir genannten
-   *   Bedingungen hinausgehe, und zwar weil sie sonst leerliefen: Der
-   *   öffentliche Anfrageweg legt bei JEDER Anfrage eine `MailVersand`-Zeile
+   * - VERSANDZEILEN: blockieren NICHT, sie werden mitgelöscht. Der
+   *   öffentliche Anfrageweg legt bei JEDER Anfrage eine `MailDelivery`-Zeile
    *   an (`public.service.ts`, Bestätigungsmail). Blockierte sie, wäre
-   *   genau der Fall nicht löschbar, für den du diesen Weg willst —
+   *   genau der Fall nicht löschbar, für den es diesen Weg gibt —
    *   „Organisation nach Anfrage und Demo-Nutzung".
-   * - EINWILLIGUNGEN OHNE SPERRWIRKUNG: werden mitgelöscht.
-   * - SPERREINTRÄGE (`abgemeldet`, `hart_abgewiesen`, `spam_gemeldet`):
-   *   werden ABGEKOPPELT, nicht gelöscht — dieselbe Abwägung wie in
-   *   `contactDataDelete`. Eine Abmeldung, die mit der Testorganisation
-   *   verschwindet, wäre beim nächsten Import wieder im Verteiler.
    *
    * WAS DAS AUDIT-LOG BEHÄLT — UND WAS NICHT. Der Eintrag bleibt; er ist die
    * einzige Spur, die diese Organisation je gegeben hat, und R6 kennt keinen
@@ -881,8 +771,6 @@ export class CompanyService {
     deletedNotes: number;
     deletedPreviews: number;
     deletedSendRows: number;
-    deletedConsents: number;
-    detachedBlockEntries: number;
   }> {
     const work = async (tx: Prisma.TransactionClient) => {
       await tx.$queryRaw`SELECT "id" FROM "Company" WHERE "id" = ${id} FOR UPDATE`;
@@ -895,26 +783,19 @@ export class CompanyService {
       // ALLE HINDERNISSE AUF EINMAL, nicht das erste. Wer drei Anläufe
       // braucht, um zu erfahren, was alles im Weg steht, hört nach dem
       // zweiten auf.
-      const [instance, invoices, marketingMails] = await Promise.all([
+      const [instance, invoices] = await Promise.all([
         tx.instance.count({ where: { subscription: { companyId: id } } }),
         tx.invoice.count({ where: { companyId: id } }),
-        tx.mailDelivery.count({
-          where: { companyId: id, channel: 'marketing' },
-        }),
       ]);
       const blockers: DeletionBlocker[] = [];
       if (instance > 0) blockers.push('instance');
       if (invoices > 0) blockers.push('invoices');
-      if (marketingMails > 0) blockers.push('marketingMails');
       if (blockers.length > 0) {
         throw new CompanyNotDeletableError(blockers);
       }
 
       // REIHENFOLGE IST PFLICHT, nicht Geschmack: Jede Fremdschlüsselzeile
-      // steht auf `onDelete: Restrict`. Die Organisation geht zuletzt, und
-      // die Versandzeilen gehen VOR den Einwilligungen — solange eine
-      // Versandzeile auf eine Einwilligung zeigt, lässt sich diese nicht
-      // löschen.
+      // steht auf `onDelete: Restrict`. Die Organisation geht zuletzt.
       const { count: deletedNotes } = await tx.note.deleteMany({
         where: { companyId: id },
       });
@@ -926,38 +807,6 @@ export class CompanyService {
       const { count: deletedSendRows } = await tx.mailDelivery.deleteMany(
         { where: { companyId: id } },
       );
-
-      const consents = await tx.consent.findMany({
-        where: { companyId: id },
-        select: { id: true, status: true },
-      });
-      let deletedConsents = 0;
-      let detachedBlockEntries = 0;
-      for (const entry of consents) {
-        const blocking =
-          entry.status === 'unsubscribed' ||
-          entry.status === 'hard_bounced' ||
-          entry.status === 'spam_reported';
-        if (blocking) {
-          // Der Eintrag verliert die Organisation und den Freitext über die
-          // Person. Was die Sperre trägt — Adresse und Status — bleibt.
-          await tx.consent.update({
-            where: { id: entry.id },
-            data: {
-              companyId: null,
-              ipAtSubscription: null,
-              ipAtConfirmation: null,
-              origin: null,
-              blockReason: null,
-              formText: BLOCK_ENTRY_NOTE,
-            },
-          });
-          detachedBlockEntries += 1;
-        } else {
-          await tx.consent.delete({ where: { id: entry.id } });
-          deletedConsents += 1;
-        }
-      }
 
       await tx.company.delete({ where: { id } });
 
@@ -979,8 +828,6 @@ export class CompanyService {
             deletedNotes,
             deletedPreviews,
             deletedSendRows,
-            deletedConsents,
-            detachedBlockEntries,
             day: today(),
           },
           ...source,
@@ -993,8 +840,6 @@ export class CompanyService {
         deletedNotes,
         deletedPreviews,
         deletedSendRows,
-        deletedConsents,
-        detachedBlockEntries,
       };
     };
     return outer ? work(outer) : this.prisma.$transaction(work);
@@ -1165,18 +1010,6 @@ export const NAME_AFTER_DELETION = 'Kontaktdaten gelöscht';
  * jemandem gehoeren, und eine Mail dorthin kann nie ankommen.
  */
 export const ADDRESS_AFTER_DELETION = 'geloescht@invalid';
-
-/**
- * Was anstelle des Formulartextes in einem verbliebenen Sperreintrag steht.
- *
- * Der Eintrag ist ab hier KEIN Einwilligungsnachweis mehr — er ist nur noch
- * eine Sperre. Der Vermerk sagt das, damit niemand ihn spaeter fuer einen
- * Nachweis haelt.
- */
-export const BLOCK_ENTRY_NOTE =
-  'Kein Einwilligungsnachweis mehr — bei der Kontaktdatenlöschung auf einen ' +
-  'reinen Sperreintrag reduziert. Die Adresse bleibt gespeichert, damit der ' +
-  'Widerspruch wirksam bleibt (Art. 21 Abs. 3, Art. 17 Abs. 3 DSGVO).';
 
 /** Ist das ein Datenfeld der Zahlungsdaten — und nicht der Nachweis? */
 function isDataField(field: string): boolean {

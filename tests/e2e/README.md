@@ -36,10 +36,10 @@ Echtes Zusammenspiel von Control-API, Rechnungsdienst-Container (gehärtet), Mai
 Frische Datenbank `e2e_vault`, Control-API aus dem Quellcode, Rechnungsdienst und Mailpit als Container.
 
 - **Einrichtung:** Start -> `uninitialized` (health, `vault/status`), alles außer Anmeldung und Tresor antwortet 423 `vault_locked`; `POST /api/vault/setup` liefert den Wiederherstellungsschlüssel.
-- **Daten:** Firmendaten, Organisation (Name, E-Mail, Anschrift, IBAN), Notiz, Einwilligung (öffentliches Formular), Rechnung festschreiben und per Mail an Mailpit senden.
-- **Rohabfrage per psql:** Company, Note, InvoiceLine, Invoice (`pdfContent` beginnt mit `ENC1`), MailDelivery, Consent, AuditLog (Zeitfenster nach der Einrichtung): kein Klartext, jede betroffene Spalte trägt das Präfix `enc:v1:`; Blind-Index-Spalten sind gefüllt.
+- **Daten:** Firmendaten, Organisation (Name, E-Mail, Anschrift, IBAN), Notiz, Rechnung festschreiben und per Mail an Mailpit senden.
+- **Rohabfrage per psql:** Company, Note, InvoiceLine, Invoice (`pdfContent` beginnt mit `ENC1`), MailDelivery, AuditLog (Zeitfenster nach der Einrichtung): kein Klartext, jede betroffene Spalte trägt das Präfix `enc:v1:`; Blind-Index-Spalten sind gefüllt.
 - **pg_dump** der Datenbank: kein Testwert (Namen, E-Mails, IBAN, Notiz- und Rechnungstext) als Text oder Hex.
-- **Neustart:** 423 auf Verwaltung und öffentliche Formulare, falsche Passphrase und falscher Schlüssel -> 401, der Wiederherstellungsschlüssel entsperrt; Suche nach Namensteil, Dublettenprüfung (Anfrage mit anders geschriebener Adresse) und Einwilligung/Sperre laufen über den Blind-Index.
+- **Neustart:** 423 auf Verwaltung und öffentliche Formulare, falsche Passphrase und falscher Schlüssel -> 401, der Wiederherstellungsschlüssel entsperrt; Suche nach Namensteil, Dublettenprüfung (Anfrage mit anders geschriebener Adresse) laufen über den Blind-Index.
 - **GoBD:** Integritätslauf ok, Dokument bitgleich zu vorher, Export mit `sha256sum -c hashes.sha256` (sonst `shasum -a 256 -c`). Zweiter Neustart: die Passphrase entsperrt ebenfalls.
 - **Ports:** Rechnungsdienst 18180, Mailpit 18125/11125, Control 13102; Container tragen `e2e=true` und `e2e.suite=vault`. `lib/control.mjs` bietet dafür `startControl({ vault: false })` und `ctl.restart()` (gleiche Datenbank, Tresor danach gesperrt).
 

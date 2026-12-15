@@ -23,7 +23,6 @@ import {
   newPrefix,
   notesFrom,
   prisma,
-  sendDouble,
   statusFrom,
 } from '../test-support/company-provisioning';
 import { SubscriptionAmbiguousError, SubscriptionExistsError } from './subscription.errors';
@@ -81,7 +80,6 @@ const companies = new CompanyService(prisma, audit);
 const subscriptions = new SubscriptionService(
   prisma,
   audit,
-  sendDouble(),
   { ready: async () => undefined } as unknown as AppsService,
   undefined,
   prices,

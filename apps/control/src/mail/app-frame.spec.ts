@@ -55,7 +55,7 @@ describe('Kundenmails im Rahmen der jeweiligen App', () => {
     createTransport.mockReturnValue({ sendMail: async (m: Record<string, string>) => void mailbox.push(m) });
   });
   const send = (slug: string, base?: string) =>
-    service(base).sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, slug);
+    service(base).sendRegistrationConfirmation('a@example.com', 'https://x/l', 14, 'trial', slug);
 
   it('rendert Name, Farbe, PNG-Icon, Webseite, Rechtslinks und Anbieterzeile der App - in HTML und Text', async () => {
     await send('alpha');
@@ -79,8 +79,8 @@ describe('Kundenmails im Rahmen der jeweiligen App', () => {
     await send('plain');
     const [alpha, plain] = mailbox;
     expect(alpha!['html']).toMatch(/<td bgcolor="#2d5366" height="44"/);
-    expect(alpha!['html']).toContain('>Angaben ergänzen</a>');
-    expect(alpha!['html'].indexOf('border-bottom:1px solid')).toBeLessThan(alpha!['html'].indexOf('>Angaben ergänzen</a>'));
+    expect(alpha!['html']).toContain('>Anfrage bestätigen</a>');
+    expect(alpha!['html'].indexOf('border-bottom:1px solid')).toBeLessThan(alpha!['html'].indexOf('>Anfrage bestätigen</a>'));
     expect(plain!['html']).toMatch(/<td bgcolor="#0369a1" height="44"/);
   });
 

@@ -1,11 +1,9 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { InquiryKind } from '.prisma/control-client';
 import { AUDIT_ACTION } from '../audit/audit.service';
 import { baseUrl } from '../common/base-url';
 import type { InquirySource } from '../common/inquiry-source';
-import { IntakeAccessService } from '../intake/intake-access.service';
-import { IntakeCompletionHook } from '../intake/intake-completion.hook';
 import { SubdomainTakenError } from '../instances/instance.errors';
 import { InstanceService } from '../instances/instance.service';
 import { SUBDOMAIN_MAX } from '../instances/subdomain';
@@ -20,6 +18,7 @@ import { SubscriptionService } from '../subscriptions/subscription.service';
 import type { SubscriptionResponse } from '../subscriptions/subscription.response';
 import { recordSentMail } from '../mail/delivery-record';
 import { asSubscription, SUBSCRIPTION_INCLUDE, withTierLabel } from '../subscriptions/subscription.response';
+import { termsLinks, termsProof, type TermsLink } from './paid-terms';
 
 /** Wer handelt — aus der Sitzung. */
 interface Actor {
@@ -30,26 +29,33 @@ interface Actor {
 /** Der Handelnde bei allem, was der Kunde über den öffentlichen Weg selbst auslöst. */
 const REGISTRATION_ACTOR: Actor = { userId: null, name: 'registration' };
 
+
 export type ConfirmResult =
   | { kind: 'invalid' }
+  /** Zahlende Buchung ohne angenommene AGB und AVV: nichts wurde bestätigt, der Link gilt weiter. */
+  | { kind: 'terms_missing' }
   /** Demo bestätigt (Weg 2); die Zugangsdaten sind hinausgegangen oder nicht. */
   | { kind: 'demo'; sent: boolean }
-  /** Trial/Buchung bestätigt: weiter zum Erfassungsbogen unter diesem Einmal-Token. */
-  | { kind: 'form'; intakeToken: string };
+  /** Trial/Buchung bestätigt; `booking`: zahlende Buchung, sie wartet auf die Freigabe. */
+  | { kind: 'confirmed'; booking: boolean };
 
 /**
  * Der Weg einer Registrierung über den öffentlichen Anfrageweg, nach der Anfrage:
  *
- *   Bestätigungslink (Double-Opt-in) → Erfassungsbogen → Testphase: Instanz + Einladung
- *                                                      → Buchung: wartet auf Freigabe → Freigabe/Absage
+ *   Bestätigungslink (Double-Opt-in) → Testphase: Instanz + Einladung
+ *                                    → Buchung: wartet auf Freigabe → Freigabe/Absage
+ *
+ * Die Angaben zur Organisation trägt die Kundin nicht hier ein, sondern in der Einrichtung ihrer App (Instanz-Vertrag 2).
  *
  * Die Zustandsänderungen am Abo stehen im `SubscriptionService` (dort sind alle Abo-Schreibzugriffe
  * gebündelt); dieser Dienst verbindet sie mit Zugang, Instanz und Post.
  */
 /** Obergrenze automatisch angelegter Instanzen je App in 24 Stunden (Testphase ohne Freigabe). */
+
 export const AUTOMATIC_INSTANCES_PER_APP_PER_DAY = 10;
 
 /** Angaben der Registrierung für die Prüfung (siehe `RegistrationService.detail`). */
+
 export interface RegistrationDetail {
   subscriptionId: string;
   companyId: string;
@@ -59,35 +65,34 @@ export interface RegistrationDetail {
   message: string | null;
   /** AGB-Zustimmung zur Anfrage: Stand (Version), Wortlaut und Zeitpunkt aus dem Audit-Log. */
   terms: { version: string; wording: string; acceptedAt: string } | null;
-  /** Bei einer zahlenden Buchung: die im Erfassungsbogen angenommenen Bedingungen (Bezeichnungen) und der Zeitpunkt. */
+  /** Bei zahlender Buchung: die bei der Bestätigung angenommenen Bedingungen (Wortlaut) und der Zeitpunkt. */
   paidTerms: { accepted: string[]; acceptedAt: string } | null;
 }
 
 @Injectable()
-export class RegistrationService implements OnModuleInit {
+
+export class RegistrationService {
   private readonly logger = new Logger(RegistrationService.name);
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly subscriptions: SubscriptionService,
-    private readonly accesses: IntakeAccessService,
     private readonly instances: InstanceService,
     private readonly mail: MailService,
-    private readonly completion: IntakeCompletionHook,
   ) {}
 
-  onModuleInit(): void {
-    this.completion.register((subscriptionId) => this.afterIntake(subscriptionId));
-  }
-
-  /** Der Klick auf den Bestätigungslink: Adresse bestätigt, dann (Testphase/Buchung) der Zugang zum Erfassungsbogen. */
-  async confirm(token: string, source: InquirySource): Promise<ConfirmResult> {
+  /** Der Klick auf den Bestätigungslink: Adresse bestätigt, dann (Testphase/Buchung) geht es mit Instanz bzw. Freigabe weiter. */
+  async confirm(token: string, source: InquirySource, accepted: string[] | null = null): Promise<ConfirmResult> {
+    // Serverseitig, nicht nur im Formular: ein direkter POST ohne Häkchen bestätigt keine zahlende Buchung.
+    const paidApp = await this.subscriptions.paidRegistrationApp(token);
+    if (paidApp !== null && accepted === null) return { kind: 'terms_missing' };
+    const proof = paidApp === null ? undefined : termsProof(this.mail.legalLinksOf(paidApp));
     const now = new Date();
-    // Bestätigung und Zugang in EINER Transaktion: scheitert der Zugang, bleibt der Link gültig.
     const confirmed = await this.prisma.$transaction(async (tx) => {
       const c =
-        (await this.subscriptions.confirmRegistration(token, tx, source, now)) ?? (await this.subscriptions.confirmAttach(token, tx, source, now));
+        (await this.subscriptions.confirmRegistration(token, tx, source, now, proof)) ??
+        (await this.subscriptions.confirmAttach(token, tx, source, now, proof));
       if (c === null) return null;
       // Die Adresse ist bestätigt: ihre Mails zählen nicht mehr zum Domänenkontingent, und die Domäne gilt als
       // „hat schon bestätigt" (siehe `PublicService.withQuota`).
@@ -99,13 +104,11 @@ export class RegistrationService implements OnModuleInit {
       if (domainKey !== null) {
         await tx.$executeRaw`UPDATE "MailDelivery" SET "quotaDomainHash" = ${'ok:' + domainKey} WHERE "companyId" = ${c.companyId} AND "appId" = ${appId} AND "quotaDomainHash" = ${domainKey}`;
       }
-      const access =
-        c.kind === 'demo' ? null : await this.accesses.create(c.companyId, 'registration', null, now, tx, c.id);
-      return { c, access };
+      return { c };
     });
     if (confirmed === null) return { kind: 'invalid' };
 
-    if (confirmed.access === null) {
+    if (confirmed.c.kind === 'demo') {
       try {
         await this.mail.sendDemoAccess(confirmed.c.email, confirmed.c.appSlug);
         return { kind: 'demo', sent: true };
@@ -117,7 +120,14 @@ export class RegistrationService implements OnModuleInit {
         return { kind: 'demo', sent: false };
       }
     }
-    return { kind: 'form', intakeToken: confirmed.access.token };
+    await this.afterConfirmation(confirmed.c.id);
+    return { kind: 'confirmed', booking: confirmed.c.kind === 'paid' };
+  }
+
+  /** Bei zahlender Buchung: die Verweise auf AGB und AVV, die die Seite zeigt (leer, wenn das Manifest keine hat); sonst `null`. */
+  async paidTerms(token: string): Promise<{ links: TermsLink[] } | null> {
+    const app = await this.subscriptions.paidRegistrationApp(token);
+    return app === null ? null : { links: termsLinks(this.mail.legalLinksOf(app)) };
   }
 
   /** Weg 2: das Personal löst die Bestätigungsmail für ein Abo aus; das Abo steht dann „wartet auf Bestätigung". */
@@ -180,8 +190,8 @@ export class RegistrationService implements OnModuleInit {
 
   /**
    * Was die Kundschaft bei der Registrierung angegeben hat, für die Prüfung vor Freigabe oder Absage: ihre Nachricht
-   * (aus der Notiz zur öffentlichen Anfrage) und die Nachweise der Zustimmung (aus dem Audit-Log: Stand und Wortlaut
-   * der AGB zur Anfrage, bei einer zahlenden Buchung die angenommenen Bedingungen des Erfassungsbogens, je mit Zeitpunkt).
+   * (aus der Notiz zur öffentlichen Anfrage) und der Nachweis der Zustimmung (aus dem Audit-Log: Stand und Wortlaut
+   * der AGB zur Anfrage, mit Zeitpunkt).
    * Nichts davon wird hier neu gespeichert.
    */
   async detail(subscriptionId: string): Promise<RegistrationDetail> {
@@ -200,8 +210,11 @@ export class RegistrationService implements OnModuleInit {
       }),
       this.prisma.auditLog.findMany({
         where: {
-          objectId: sub.companyId,
-          action: { in: [AUDIT_ACTION.publicInquiryReceived, AUDIT_ACTION.publicInquiryDuplicate, AUDIT_ACTION.intakeReceived] },
+          // Die Anfrage hängt an der Organisation, die Bestätigung an dem Abo (bei „anhängen“ an dem neuen).
+          OR: [
+            { objectId: sub.companyId, action: { in: [AUDIT_ACTION.publicInquiryReceived, AUDIT_ACTION.publicInquiryDuplicate] } },
+            { objectId: sub.id, action: { in: [AUDIT_ACTION.registrationConfirmed, AUDIT_ACTION.registrationAttached] } },
+          ],
         },
         orderBy: { timestamp: 'desc' },
         select: { action: true, timestamp: true, afterValue: true },
@@ -220,25 +233,25 @@ export class RegistrationService implements OnModuleInit {
     let paidTerms: RegistrationDetail['paidTerms'] = null;
     for (const entry of entries) {
       const value = (entry.afterValue ?? {}) as { terms?: { state?: string; wording?: string }; accepted?: string[]; app?: string };
-      if (terms === null && entry.action !== AUDIT_ACTION.intakeReceived && value.app === sub.app.slug && value.terms?.state && value.terms.wording) {
-        terms = { version: value.terms.state, wording: value.terms.wording, acceptedAt: entry.timestamp.toISOString() };
-      }
-      if (paidTerms === null && entry.action === AUDIT_ACTION.intakeReceived && Array.isArray(value.accepted)) {
+      if (paidTerms === null && value.app === sub.app.slug && Array.isArray(value.accepted)) {
         paidTerms = { accepted: value.accepted, acceptedAt: entry.timestamp.toISOString() };
+      }
+      if (terms === null && value.app === sub.app.slug && value.terms?.state && value.terms.wording) {
+        terms = { version: value.terms.state, wording: value.terms.wording, acceptedAt: entry.timestamp.toISOString() };
       }
     }
     return { subscriptionId: sub.id, companyId: sub.companyId, appId: sub.appId, appSlug: sub.app.slug, message, terms, paidTerms };
   }
 
-  /** Nach dem abgeschickten Erfassungsbogen (vom Intake gerufen). */
-  async afterIntake(subscriptionId: string): Promise<void> {
+  /** Nach der bestätigten Adresse: Testphase starten bzw. Freigabe anfordern. */
+  private async afterConfirmation(subscriptionId: string): Promise<void> {
     try {
-      await this.afterIntakeSteps(subscriptionId);
+      await this.afterConfirmationSteps(subscriptionId);
     } catch (error) {
-      // Der Bogen steht; scheitert die Folgearbeit, sieht es das Personal an der Organisation (Notiz) und, wo die
+      // Die Bestätigung steht; scheitert die Folgearbeit, sieht es das Personal an der Organisation (Notiz) und, wo die
       // Instanz fehlt, in der Aufgabe „Instanz fehlt".
       this.logger.error(
-        `Folgearbeit nach dem Erfassungsbogen (Abo ${subscriptionId}) scheiterte: ` +
+        `Folgearbeit nach der Bestätigung (Abo ${subscriptionId}) scheiterte: ` +
           `${error instanceof Error ? error.message : String(error)}`,
       );
       const sub = await this.prisma.subscription.findUnique({ where: { id: subscriptionId }, select: { companyId: true } });
@@ -246,13 +259,13 @@ export class RegistrationService implements OnModuleInit {
         await writeSystemNote(
           this.prisma,
           sub.companyId,
-          'Die Folgearbeit nach dem Erfassungsbogen ist fehlgeschlagen – bitte Abo und Instanz prüfen und von Hand nachziehen.',
+          'Die Folgearbeit nach der Bestätigung ist fehlgeschlagen – bitte Abo und Instanz prüfen und von Hand nachziehen.',
         );
       }
     }
   }
 
-  private async afterIntakeSteps(subscriptionId: string): Promise<void> {
+  private async afterConfirmationSteps(subscriptionId: string): Promise<void> {
     const sub = await this.prisma.subscription.findUnique({
       where: { id: subscriptionId },
       select: { registrationKind: true, companyId: true },
@@ -264,7 +277,7 @@ export class RegistrationService implements OnModuleInit {
         await this.provision(subscriptionId, sub.companyId, true);
       }
     } else if (kind === 'paid') {
-      // Die Betreiberin erfährt vom Eingang über die Aufgabe „Registrierung prüfen" und die Meldung des Intake.
+      // Die Betreiberin erfährt vom Eingang über die Aufgabe „Registrierung prüfen".
       await this.subscriptions.markAwaitingApproval(subscriptionId);
     }
   }

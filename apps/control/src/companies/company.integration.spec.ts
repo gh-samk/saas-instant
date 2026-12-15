@@ -18,7 +18,6 @@ import {
   cleanUp,
   statusFrom,
   disconnect,
-  sendDouble,
 } from '../test-support/company-provisioning';
 import { truncateAuditLog } from '../test-support/gobd-cleanup';
 
@@ -42,9 +41,7 @@ const Source = { ip: '203.0.113.7', userAgent: 'Jest-Integration' };
 
 const audit = new AuditService(prisma);
 const service = new CompanyService(prisma, audit);
-const subscriptionsWith = (send = sendDouble()) =>
-  new SubscriptionService(prisma, audit, send, { ready: async () => undefined } as unknown as AppsService);
-const subscriptions = subscriptionsWith();
+const subscriptions = new SubscriptionService(prisma, audit, { ready: async () => undefined } as unknown as AppsService);
 
 /** Der frühere Statuswechsel: jetzt ein Phasenwechsel des Abos der Organisation. */
 const phaseChange = (
@@ -336,42 +333,6 @@ describe('Statuswechsel', () => {
       expect(results.filter((e) => e.status === 'fulfilled')).toHaveLength(1);
       expect(await notesFrom(company.id)).toHaveLength(1);
     }
-  });
-});
-
-describe('Aufnahmelink beim Wechsel auf Testphase', () => {
-  it('geht genau einmal hinaus — auch bei Hin und Her', async () => {
-    const send = sendDouble();
-    const withSend = subscriptionsWith(send);
-    const company = await createCompany(Prefix, {
-      status: 'inquiry',
-      contactEmail: `link.${Prefix}@example.com`,
-      customAmount: 10,
-    });
-
-    await phaseChange(company, 'trial', withSend);
-    await phaseChange(company, 'paying', withSend);
-    await phaseChange(company, 'trial', withSend);
-
-    expect(send.sent).toEqual([{ companyId: company.id, automatic: true }]);
-    const row = await prisma.company.findUniqueOrThrow({
-      where: { id: company.id },
-      select: { intakeLinkSentAt: true },
-    });
-    expect(row.intakeLinkSentAt).not.toBeNull();
-  });
-
-  it('geht bei anderen Zielstatus nicht hinaus', async () => {
-    const send = sendDouble();
-    const withSend = subscriptionsWith(send);
-    const company = await createCompany(Prefix, {
-      status: 'inquiry',
-      contactEmail: `link2.${Prefix}@example.com`,
-    });
-
-    await phaseChange(company, 'exempt', withSend);
-
-    expect(send.sent).toHaveLength(0);
   });
 });
 
@@ -701,9 +662,8 @@ describe('Organisation vollständig löschen', () => {
    * WAS DIESE SUITE SELBST AUFRÄUMEN MUSS.
    *
    * `cleanUp` findet Zeilen über den Namen der Organisation — und die ist
-   * hier hinterher weg. Zwei Dinge überleben sie mit Absicht und blieben
-   * sonst als Bodensatz in der Prüfdatenbank liegen: der Audit-Eintrag und
-   * der abgekoppelte Sperreintrag.
+   * hier hinterher weg. Der Audit-Eintrag überlebt sie mit Absicht und bliebe
+   * sonst als Bodensatz in der Prüfdatenbank liegen.
    */
   const createdIds: string[] = [];
 
@@ -712,20 +672,6 @@ describe('Organisation vollständig löschen', () => {
     // Das AuditLog ist append-only (GoBD-Trigger): `deleteMany` ist dort
     // verboten, nur der Testpfad darf es per TRUNCATE leeren.
     await truncateAuditLog(prisma);
-    // E-Mail ist verschlüsselt: im Speicher auswählen, dann per id löschen.
-    const orphans = await prisma.consent.findMany({
-      where: { companyId: null },
-      select: { id: true, email: true },
-    });
-    await prisma.consent.deleteMany({
-      where: {
-        id: {
-          in: orphans
-            .filter((c) => c.email.includes('@loeschprobe.test'))
-            .map((c) => c.id),
-        },
-      },
-    });
   });
 
   /** Der Normalfall, den es aufzuräumen gilt: Anfrage plus Demo-Nutzung. */
@@ -858,32 +804,10 @@ describe('Organisation vollständig löschen', () => {
     });
   });
 
-  it('verweigert die Löschung, wenn eine WERBLICHE Mail hinausging (R3)', async () => {
-    const created = await afterInquiryAndDemo('MitRundmail');
-    await prisma.mailDelivery.create({
-      data: {
-        companyId: created.id,
-        recipientAddress: 'anna@example.com',
-        channel: 'marketing',
-        subject: 'Neues aus dem Logbuch',
-        contentSnapshot: 'Rundbrief.',
-        sentAt: new Date(),
-        deliveryStatus: 'sent',
-      },
-    });
-
-    await expect(
-      service.completeDelete(created.id, created.name, actor, Source),
-    ).rejects.toMatchObject({
-      errorCode: 'company_not_deletable',
-      errorDetail: { blockers: ['marketingMails'] },
-    });
-  });
-
   it('nennt ALLE Hindernisse auf einmal, nicht nur das erste', async () => {
-    // Wer drei Anläufe braucht, um zu erfahren, was im Weg steht, hört nach
+    // Wer mehrere Anläufe braucht, um zu erfahren, was im Weg steht, hört nach
     // dem zweiten auf.
-    const created = await afterInquiryAndDemo('DreiHindernisse');
+    const created = await afterInquiryAndDemo('ZweiHindernisse');
     await prisma.instance.create({
       data: {
         subscriptionId: created.subscriptionId,
@@ -905,70 +829,12 @@ describe('Organisation vollständig löschen', () => {
         issuerAddress: 'Musterweg 1, 34117 Kassel',
       },
     });
-    await prisma.mailDelivery.create({
-      data: {
-        companyId: created.id,
-        recipientAddress: 'anna@example.com',
-        channel: 'marketing',
-        subject: 'Rundbrief',
-        contentSnapshot: 'Text.',
-        deliveryStatus: 'sent',
-      },
-    });
 
     await expect(
       service.completeDelete(created.id, created.name, actor, Source),
     ).rejects.toMatchObject({
-      errorDetail: { blockers: ['instance', 'invoices', 'marketingMails'] },
+      errorDetail: { blockers: ['instance', 'invoices'] },
     });
-  });
-
-  it('koppelt einen Sperreintrag ab, statt ihn mitzulöschen (R3)', async () => {
-    // Eine Abmeldung, die mit der Testorganisation verschwindet, wäre beim
-    // nächsten Import wieder im Verteiler — der Widerspruch liefe leer.
-    const created = await afterInquiryAndDemo('MitSperre');
-    const blocked = await prisma.consent.create({
-      data: {
-        companyId: created.id,
-        email: `sperre-${created.id}@loeschprobe.test`,
-        status: 'unsubscribed',
-        formText: 'Ich möchte den Rundbrief erhalten.',
-        blockReason: 'Hat am Telefon widersprochen.',
-      },
-    });
-    const open = await prisma.consent.create({
-      data: {
-        companyId: created.id,
-        email: `offen-${created.id}@loeschprobe.test`,
-        status: 'unconfirmed',
-        formText: 'Ich möchte den Rundbrief erhalten.',
-      },
-    });
-
-    const result = await service.completeDelete(
-      created.id,
-      created.name,
-      actor,
-      Source,
-    );
-
-    expect(result.detachedBlockEntries).toBe(1);
-    expect(result.deletedConsents).toBe(1);
-
-    const remained = await prisma.consent.findUnique({
-      where: { id: blocked.id },
-    });
-    expect(remained).not.toBeNull();
-    expect(remained?.companyId).toBeNull();
-    expect(remained?.status).toBe('unsubscribed');
-    // Die Adresse trägt die Sperre und bleibt. Der Freitext über die Person
-    // geht mit.
-    expect(remained?.email).toContain('@loeschprobe.test');
-    expect(remained?.blockReason).toBeNull();
-
-    expect(
-      await prisma.consent.findUnique({ where: { id: open.id } }),
-    ).toBeNull();
   });
 
   it('hinterlässt einen Audit-Eintrag — ohne den Namen zu bewahren (R6)', async () => {

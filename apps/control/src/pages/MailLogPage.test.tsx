@@ -78,7 +78,7 @@ afterEach(() => {
 });
 
 describe('Mail-Protokoll', () => {
-  it('liegt als Reiter im Rundmail-Bereich und listet die Systemmails', async () => {
+  it('liegt als Reiter im Bereich Mitteilungen und listet die Systemmails', async () => {
     arrange();
     const { container } = open();
 
@@ -86,7 +86,7 @@ describe('Mail-Protokoll', () => {
     expect(row).toBeInTheDocument();
     expect(screen.getByText('kunde@example.org')).toBeInTheDocument();
     expect(within(screen.getByRole('table')).getByText('Fehlgeschlagen')).toBeInTheDocument();
-    const nav = screen.getByRole('navigation', { name: 'Bereiche der Rundmail' });
+    const nav = screen.getByRole('navigation', { name: 'Bereiche der Mitteilungen' });
     expect(within(nav).getByRole('link', { name: 'Mail-Protokoll' })).toHaveAttribute('aria-current', 'page');
     expect(await axe(container)).toHaveNoViolations();
   });
@@ -107,7 +107,7 @@ describe('Mail-Protokoll', () => {
     open();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('nur für Administratoren');
-    const nav = screen.getByRole('navigation', { name: 'Bereiche der Rundmail' });
+    const nav = screen.getByRole('navigation', { name: 'Bereiche der Mitteilungen' });
     expect(within(nav).queryByRole('link', { name: 'Mail-Protokoll' })).toBeNull();
     expect(called.mock.calls.some(([u]) => String(u).includes('/api/mail-log'))).toBe(false);
   });

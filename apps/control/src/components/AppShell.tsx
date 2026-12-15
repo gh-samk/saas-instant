@@ -35,15 +35,6 @@ interface NavTarget {
   Icon: LucideIcon;
   /** `end` nur bei „/" — sonst wäre „Heute" auf jeder Unterseite aktiv. */
   exact?: boolean;
-  /**
-   * Pfade, unter denen dieses Ziel ebenfalls aktiv ist.
-   *
-   * Ohne das verlöre die Leiste beim Öffnen eines Detailschirms ihre
-   * Markierung: Wer in einer Organisation steht, ist immer noch „bei den
-   * Organisationen" — die Seitenleiste soll sagen, wo man ist, nicht welche
-   * Route zufällig gerade gilt.
-   */
-  alsoUnder?: string[];
   counter?: CounterKind;
 }
 
@@ -57,12 +48,7 @@ interface NavTarget {
  * Blick auf denselben Bestand, kein eigener Bereich. Ohne Zähler: Was an
  * einer Instanz zu tun ist, meldet „Heute".
  *
- * EINWILLIGUNGEN UND SPERRLISTE SIND JETZT REITER UNTER RUNDMAIL. Hier stand
- * bis zum Redesign die Gegenentscheidung, und ihre Begründung war gut: Eine
- * Einwilligung — und erst recht ein Widerspruch — muss zu keiner Organisation
- * gehören. Das bleibt fachlich richtig und ändert sich nicht; es war nur nie
- * ein Argument dafür, dass beides einen eigenen Menüpunkt braucht. Beide
- * gehören zum Postausgang, und dort stehen sie jetzt.
+ * „MITTEILUNGEN" FÜHRT ZUR SEITE FÜR SERVICEMITTEILUNGEN JE APP; das Mail-Protokoll ist ein Reiter dort.
  *
  * ZÄHLER NUR BEI HANDLUNGSBEDARF. Rot für das, was heute ansteht, bernstein
  * für offene Rechnungen. Reine Mengenangaben („94 Organisationen") stehen
@@ -82,11 +68,6 @@ const NAV_TOP: NavTarget[] = [
     path: '/broadcast',
     label: t('components.appShell.label5'),
     Icon: Mails,
-    // Die beiden alten Adressen stehen weiterhin darin, obwohl sie seit
-    // Etappe 5 nur noch weiterleiten: Zwischen Aufruf und Weiterleitung
-    // rendert die Leiste einmal, und ohne sie flackerte die Markierung.
-    // `/broadcast/…` ist über den Präfixvergleich ohnehin abgedeckt.
-    alsoUnder: ['/consents', '/newsletter-block'],
   },
 ];
 
@@ -142,22 +123,15 @@ function NavList({
         /**
          * DER AKTIVE ZUSTAND WIRD HIER BESTIMMT, nicht von `NavLink`.
          *
-         * `NavLink` kann `auchUnter` nicht kennen — und es entfernt ein
+         * `NavLink` entfernt ein
          * selbst gesetztes `aria-current`, sobald sein eigener Vergleich
          * negativ ausfaellt. Dann waere die Markierung sichtbar (ueber die
          * Klasse) und zugleich unhoerbar. Eine Regel fuer beides ist
          * ehrlicher als zwei, die sich widersprechen koennen.
          */
-        const active =
-          (target.exact
-            ? city.pathname === target.path
-            : city.pathname === target.path ||
-              city.pathname.startsWith(`${target.path}/`)) ||
-          (target.alsoUnder?.some(
-            (path) =>
-              city.pathname === path || city.pathname.startsWith(`${path}/`),
-          ) ??
-            false);
+        const active = target.exact
+          ? city.pathname === target.path
+          : city.pathname === target.path || city.pathname.startsWith(`${target.path}/`);
         const value =
           target.counter === 'urgent'
             ? counter?.tasksUrgent

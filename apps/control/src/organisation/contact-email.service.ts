@@ -17,8 +17,7 @@ const RESEND_AFTER_MS = 60 * 60 * 1000;
 /**
  * DIE KONTAKTADRESSE ALS SCHLÜSSEL.
  *
- * Eine Adresse gehört zu genau einer Organisation (Blind-Index). Eine NEUE Kontaktadresse, die aus einer App oder dem
- * Aufnahmeformular kommt, gilt erst, wenn die neue Adresse sie per Klick bestätigt; bis dahin gehen Links und
+ * Eine Adresse gehört zu genau einer Organisation (Blind-Index). Eine NEUE Kontaktadresse, die aus einer App kommt, gilt erst, wenn die neue Adresse sie per Klick bestätigt; bis dahin gehen Links und
  * Rechnungen an die bisherige. Die bisherige Adresse bekommt einen Hinweis. Eine Änderung durch die Verwaltung gilt als
  * bestätigt; den Hinweis bekommt die alte Adresse trotzdem.
  */

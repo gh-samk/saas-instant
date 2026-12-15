@@ -3,12 +3,12 @@
 // Ablauf (eine frische Datenbank e2e_vault, Control-API aus dem Quellcode, Rechnungsdienst + Mailpit als Container):
 //  1. Start -> Tresor "uninitialized", alles außer Anmeldung/Tresor antwortet 423; Einrichtung liefert den
 //     Wiederherstellungsschlüssel (einmalig).
-//  2. Daten: Firmendaten, Organisation (Name/E-Mail/IBAN), Notiz, Einwilligung, Rechnung festschreiben + versenden.
-//  3. Rohabfrage per psql: in Company, Note, InvoiceLine, Invoice (inkl. pdfContent-Kopfzeile), MailDelivery, Consent
+//  2. Daten: Firmendaten, Organisation (Name/E-Mail/IBAN), Notiz, Rechnung festschreiben + versenden.
+//  3. Rohabfrage per psql: in Company, Note, InvoiceLine, Invoice (inkl. pdfContent-Kopfzeile), MailDelivery
 //     und AuditLog steht kein Klartext, jede betroffene Spalte trägt das Präfix; Blind-Index-Spalten sind gefüllt.
 //  4. pg_dump der ganzen Datenbank, Suche nach allen Testwerten (Text und Hex) -> kein Treffer.
 //  5. Neustart: 423 auf /api/companies, falsche Passphrase und falscher Schlüssel abgelehnt, Wiederherstellungs-
-//     schlüssel entsperrt; Suche nach Namensteil, Dublettenprüfung (Anfrage), Einwilligung und Sperre über Blind-Index.
+//     schlüssel entsperrt; Suche nach Namensteil, Dublettenprüfung (Anfrage) über Blind-Index.
 //  6. Integritätslauf, Dokumentabruf (Hash wie vor dem Neustart) und GoBD-Export mit Prüfsummen (sha256sum -c).
 //  7. Zweiter Neustart: die Passphrase entsperrt ebenfalls.
 // Alles ist frei erfunden (example.com); Container tragen e2e=true und e2e.suite=vault.
@@ -20,7 +20,7 @@ import { createSuite, assert, E2E_OUT, waitFor, sleep } from '../lib/util.mjs';
 import { mailpit, sqlClient, sha256, today, monthRange } from '../invoice/helpers.mjs';
 import { FORMS } from '../invoice/fixtures.mjs';
 import {
-  ORG, IBAN, NOTE_TEXT, INVOICE_INTRO, LINE, CONSENT_EMAIL, CONSENT_TEXT, NEEDLES,
+  ORG, IBAN, NOTE_TEXT, INVOICE_INTRO, LINE, NEEDLES,
 } from './fixtures.mjs';
 
 const SUITE = 'vault';
@@ -74,7 +74,7 @@ let sess = null; // { api, proof }
 let sessionAt = 0;
 const st = {
   passphrase: null, recoveryKey: null, companyId: null, invoiceId: null, invoiceNumber: null, pdfSha: null,
-  consentStatusBefore: null, windowFrom: null, windowTo: null,
+  windowFrom: null, windowTo: null,
 };
 const notes = [];
 const note = (t) => { notes.push(t); console.log(`HINWEIS ${t}`); };
@@ -202,16 +202,11 @@ const COLS = {
     text: ['recipientAddress', 'subject', 'contentSnapshot', 'contentSnapshotHtml'],
     required: ['recipientAddress', 'subject', 'contentSnapshot'],
   },
-  Consent: {
-    text: ['email', 'ipAtSubscription', 'ipAtConfirmation', 'formText', 'blockReason'],
-    required: ['email', 'formText'],
-  },
   AuditLog: { text: ['ip', 'userAgent'], json: ['beforeValue', 'afterValue'], required: ['ip', 'userAgent', 'afterValue'] },
 };
 const colsOf = (c) => [...(c.text ?? []), ...(c.bytes ?? []), ...(c.json ?? [])];
 const BLIND = [
   ['Company', 'contactEmailIdx', 'contactEmail'],
-  ['Consent', 'emailIdx', 'email'],
   ['MailDelivery', 'recipientIdx', 'recipientAddress'],
 ];
 
@@ -311,19 +306,10 @@ try {
     assert(back.body.name === ORG.name && back.body.contactEmail === ORG.contactEmail, 'Name/E-Mail beim Lesen nicht im Klartext');
   });
 
-  await s.step('(2b) Notiz anlegen, Einwilligung eintragen (öffentliches Formular), Mailpit leeren', async () => {
+  await s.step('(2b) Notiz anlegen, Mailpit leeren', async () => {
     const n = await prot('POST', '/api/notes', { companyId: st.companyId, text: NOTE_TEXT });
     expectOk(n, 'POST /api/notes');
     await mp.clear();
-    const c = await publicPost('/api/consent/subscription', { email: CONSENT_EMAIL, formText: CONSENT_TEXT, origin: 'e2e-vault' });
-    assert(c.status === 200, `POST /api/consent/subscription: HTTP ${c.status} ${JSON.stringify(c.body).slice(0, 200)}`);
-    const row = await waitFor(async () => {
-      const r = await db(`SELECT status FROM "Consent"`);
-      return r.out || null;
-    }, { timeoutMs: 15_000, label: 'Consent-Zeile' });
-    st.consentStatusBefore = row.split('\n')[0];
-    const cnt = await db(`SELECT count(*) FROM "Consent"`);
-    assert(cnt.out === '1', `Consent-Zeilen: ${cnt.out}`);
   });
 
   await s.step('(2c) Rechnung: Entwurf, festschreiben, Versand an Mailpit (PDF-Anhang), Dokument abrufen', async () => {
@@ -352,8 +338,8 @@ try {
 
   // ======================================================================= (3) Rohabfrage
   const ts = (d) => d.toISOString().replace('Z', '');
-  await s.step('(3a) psql: Company, Note, InvoiceLine, Invoice (inkl. pdfContent-Kopfzeile ENC1), MailDelivery, Consent ohne Klartext', async () => {
-    for (const table of ['Company', 'Note', 'InvoiceLine', 'Invoice', 'MailDelivery', 'Consent']) {
+  await s.step('(3a) psql: Company, Note, InvoiceLine, Invoice (inkl. pdfContent-Kopfzeile ENC1), MailDelivery ohne Klartext', async () => {
+    for (const table of ['Company', 'Note', 'InvoiceLine', 'Invoice', 'MailDelivery']) {
       const spec = COLS[table];
       const rep = await columnReport(table, spec);
       assertEncrypted(table, rep, colsOf(spec), spec.required);
@@ -377,7 +363,7 @@ try {
     note(`AuditLog gesamt ${total.out} Zeilen; ${outside.out} Zeilen außerhalb des Prüffensters (Anmeldung/Einrichtung vor dem Entsperren) mit Klartext-IP/Agent`);
   });
 
-  await s.step('(3c) Blind-Index-Spalten gefüllt, ohne Klartext (Company.contactEmailIdx, Consent.emailIdx, MailDelivery.recipientIdx)', async () => {
+  await s.step('(3c) Blind-Index-Spalten gefüllt, ohne Klartext (Company.contactEmailIdx, MailDelivery.recipientIdx)', async () => {
     for (const [table, idx, src] of BLIND) {
       const r = await db(`SELECT count(*) FILTER (WHERE ${q(idx)} IS NOT NULL), count(*) FILTER (WHERE ${q(idx)} IS NULL AND ${q(src)} IS NOT NULL), min(length(${q(idx)})), count(*) FILTER (WHERE ${q(idx)} LIKE '%@%' OR ${q(idx)} LIKE '${PREFIX}%') FROM ${q(table)}`);
       const [filled, missing, minLen, plainish] = r.out.split('|').map(Number);
@@ -430,10 +416,8 @@ try {
     }
     const i = await publicPost(INQUIRY_PATH, { inquiryKind: 'demo', email: ORG.contactEmail });
     assert(i.status === 423, `Anfrageformular bei gesperrtem Tresor: HTTP ${i.status} statt 423`);
-    const c = await publicPost('/api/consent/subscription', { email: CONSENT_EMAIL, formText: CONSENT_TEXT });
-    assert(c.status === 423, `Newsletter-Formular bei gesperrtem Tresor: HTTP ${c.status} statt 423`);
-    const cnt = await db(`SELECT (SELECT count(*) FROM "Company") || '/' || (SELECT count(*) FROM "Consent")`);
-    assert(cnt.out === '1/1', `Zeilen nach abgewiesenen Formularen (Company/Consent): ${cnt.out}`);
+    const cnt = await db(`SELECT count(*) FROM "Company"`);
+    assert(cnt.out === '1', `Zeilen nach abgewiesenen Formularen (Company): ${cnt.out}`);
   }, { timeoutMs: 200_000 });
 
   await s.step('(5b) falsche Passphrase und falscher Wiederherstellungsschlüssel werden abgelehnt (401), Tresor bleibt gesperrt', async () => {
@@ -469,7 +453,7 @@ try {
     assert(JSON.stringify(inv.body).includes(ORG.name), 'Empfängername fehlt in der Rechnung');
   });
 
-  // ======================================================================= (5d) Suche, Dublette, Consent
+  // ======================================================================= (5d) Suche, Dublette
   await s.step('(5d) Suche nach Namensteil und Ansprechperson findet die Organisation (im Speicher über entschlüsselte Liste)', async () => {
     for (const term of ['quellenho', 'ZEBRAFINK', 'brombeer', 'wiesenbrunn']) {
       const r = await get(`/api/companies?search=${encodeURIComponent(term)}`);
@@ -498,24 +482,6 @@ try {
     assert(na > nb, `keine Notiz an der bestehenden Organisation: ${nb} -> ${na}`);
     const idx = await db(`SELECT count(DISTINCT "contactEmailIdx") FROM "Company"`);
     assert(idx.out === '1', `Blind-Index-Werte: ${idx.out}`);
-  });
-
-  await s.step('(5f) Einwilligung über Blind-Index: dieselbe Adresse (Großschreibung) bleibt EINE Zeile; manuelle Sperre findet sie', async () => {
-    const dup = await publicPost('/api/consent/subscription', { email: CONSENT_EMAIL.toUpperCase(), formText: CONSENT_TEXT, origin: 'e2e-vault' });
-    assert(dup.status === 200, `zweite Eintragung: HTTP ${dup.status}`);
-    await sleep(1500);
-    const cnt = await db(`SELECT count(*) FROM "Consent"`);
-    assert(cnt.out === '1', `Consent-Zeilen nach zweiter Eintragung: ${cnt.out} (Eindeutigkeit über emailIdx)`);
-    const blocked = await prot('POST', '/api/consent/block', {
-      email: CONSENT_EMAIL.toUpperCase(), reason: 'unsubscribed', justification: 'E2E-Test: Widerspruch per Brief eingegangen.',
-    });
-    expectOk(blocked, 'POST /api/consent/block');
-    const after = await db(`SELECT status, count(*) OVER () FROM "Consent"`);
-    const [status, total] = after.out.split('|');
-    assert(total === '1', `Consent-Zeilen nach Sperre: ${total}`);
-    assert(status !== st.consentStatusBefore, `Status unverändert (${status}): die Sperre fand die verschlüsselte Adresse nicht`);
-    const rep = await columnReport('Consent', COLS.Consent);
-    assertEncrypted('Consent (nach Sperre)', rep, colsOf(COLS.Consent), [...COLS.Consent.required, 'blockReason']);
   });
 
   // ======================================================================= (6) Integrität und GoBD

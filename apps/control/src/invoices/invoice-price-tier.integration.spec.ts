@@ -11,7 +11,6 @@ import {
   ensureApp,
   newPrefix,
   prisma,
-  sendDouble,
   TEST_APP,
 } from '../test-support/company-provisioning';
 import { IssuerConfigService } from './document/issuer.config';
@@ -43,7 +42,6 @@ const invoices = new InvoiceService(
 const subscriptions = new SubscriptionService(
   prisma,
   audit,
-  sendDouble(),
   { ready: async () => undefined } as unknown as AppsService,
   undefined,
   prices,

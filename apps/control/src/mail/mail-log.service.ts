@@ -60,8 +60,7 @@ const SELECT = {
 } as const;
 
 /**
- * Das Mail-Protokoll: lesende Sicht auf die Systemmails in `MailDelivery` (Transaktionskanal; Rundmails haben ihren
- * eigenen Bereich). Nur lesen — an den Nachweisen ändert dieser Dienst nichts.
+ * Das Mail-Protokoll: lesende Sicht auf die Systemmails in `MailDelivery` (Transaktionskanal, dazu die Mitteilungen je App). Nur lesen — an den Nachweisen ändert dieser Dienst nichts.
  */
 @Injectable()
 export class MailLogService {

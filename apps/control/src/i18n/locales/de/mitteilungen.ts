@@ -1,0 +1,36 @@
+/** Namespace `mitteilungen`: Seite „Mitteilungen je App" (BroadcastPage). */
+export default {
+  title: 'Mitteilungen',
+  intro:
+    'Eine Servicemitteilung an alle Organisationen, die eine App nutzen: Wartung, Umzug, eine wichtige Änderung. Sie geht an die bestätigte Kontaktadresse jeder Organisation mit laufendem oder pausiertem Abo dieser App — im Aussehen der App, ohne Abmeldelink.',
+  appLabel: 'App',
+  appChoose: 'App wählen …',
+  appsLoadFailed: 'Die Apps konnten nicht geladen werden.',
+  retry: 'Erneut versuchen',
+  subjectLabel: 'Betreff',
+  subjectHint: 'Eine Zeile, höchstens {max} Zeichen.',
+  textLabel: 'Text',
+  textHint: 'Reiner Text, höchstens {max} Zeichen. Absätze durch eine Leerzeile trennen. Die Fußzeile mit dem Grund der Mail ergänzt die Anwendung.',
+  previewButton: 'Vorschau',
+  previewLoading: 'Vorschau wird aufgebaut …',
+  previewFailed: 'Die Vorschau konnte nicht erstellt werden.',
+  previewStale: 'Die Vorschau gehört zu einem früheren Stand. Bitte neu aufbauen, bevor du versendest.',
+  recipientsOne: 'Die Mitteilung ginge an 1 Organisation.',
+  recipientsMany: 'Die Mitteilung ginge an {count} Organisationen.',
+  recipientsNone: 'Für diese App gibt es keine Organisation mit bestätigter Kontaktadresse und laufendem oder pausiertem Abo. Es gibt nichts zu versenden.',
+  recipientsNote:
+    'Stand der Abfrage. Je Organisation geht eine Mail an die bestätigte Kontaktadresse; Registrierungen ohne bestätigte Adresse, Demo-Zugänge und beendete Abos bekommen nichts.',
+  previewFrame: 'Die Mail im Aussehen der App',
+  previewSubject: 'Betreff',
+  textOnlyShow: 'Nur-Text-Fassung anzeigen',
+  textOnlyHide: 'Nur-Text-Fassung ausblenden',
+  textOnlyNote: 'Beide Fassungen gehen hinaus; manche Postfächer zeigen nur diese. Sie trägt dieselbe Fußzeile.',
+  sendButton: 'Mitteilung versenden …',
+  enqueuedOne: 'Eine Mail steht in der Warteschlange.',
+  enqueuedMany: '{count} Mails stehen in der Warteschlange.',
+  enqueuedNote:
+    'Hinausgegangen ist damit noch nichts. Der Versandlauf verschickt sie einzeln mit Abstand; den Stand zeigt das Mail-Protokoll.',
+  alreadyEnqueued: 'Diese Mitteilung ist bereits eingestellt, sie wird nicht erneut versendet.',
+  enqueuedToast: 'Mitteilung eingestellt.',
+  openLog: 'Zum Mail-Protokoll',
+} as const;

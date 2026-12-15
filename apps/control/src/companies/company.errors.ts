@@ -82,8 +82,7 @@ export class MonthlyOnlyDirectDebitError extends BusinessError {
 /** Warum eine Organisation nicht gelöscht werden kann. */
 export type DeletionBlocker =
   | 'instance'
-  | 'invoices'
-  | 'marketingMails';
+  | 'invoices';
 
 /**
  * ===========================================================================
@@ -95,7 +94,7 @@ export type DeletionBlocker =
  * Testanfrage für immer im Register sammelt — und ein Register, in dem
  * niemand mehr die echten von den verworfenen unterscheidet, ist keines.
  *
- * DREI DINGE VERHINDERN IHN, und alle drei aus demselben Grund: Sie sind
+ * ZWEI DINGE VERHINDERN IHN, aus demselben Grund: Sie sind
  * Belege, die eine gelöschte Organisation nicht mehr erklären könnte.
  *
  * - `instance`: Es gab (oder gibt) ein Deployment. Nach R1 wird eine Instanz
@@ -104,11 +103,9 @@ export type DeletionBlocker =
  * - `invoices`: Nach R2 ist eine Rechnung unveränderlich, auch ein Entwurf
  *   trägt bereits einen Empfängerschnappschuss. Wer einen Entwurf loswerden
  *   will, hat dafür den eigenen Weg (`DELETE …/entwurf`).
- * - `marketingMails`: Der Nachweis, dass eine WERBLICHE Mail unter einer
- *   bestimmten Einwilligung hinausging (R3). Transaktionsmails — die
- *   Bestätigung einer Anfrage, die Demo-Zugangsdaten — zählen ausdrücklich
- *   NICHT dazu: Sie entstehen bei jeder Anfrage, und würden sie hindern,
- *   wäre genau der Fall nicht löschbar, für den es diesen Weg gibt.
+ *
+ * Versandzeilen (Bestätigung einer Anfrage, Demo-Zugangsdaten, Mitteilungen) hindern nicht: Sie entstehen bei jeder
+ * Anfrage, und würden sie hindern, wäre genau der Fall nicht löschbar, für den es diesen Weg gibt.
  *
  * DIE MELDUNG NENNT ALLE HINDERNISSE AUF EINMAL, nicht das erste. Wer drei
  * Anläufe braucht, um zu erfahren, was alles im Weg steht, hört nach dem
@@ -124,9 +121,6 @@ export class CompanyNotDeletableError extends BusinessError {
         'Zu dieser Organisation gibt es Rechnungen. Rechnungen sind ' +
         'unveränderlich (R2); ein reiner Entwurf lässt sich vorher einzeln ' +
         'verwerfen.',
-      marketingMails:
-        'An diese Organisation ging eine werbliche Rundmail. Der Nachweis ' +
-        'dazu muss bestehen bleiben (R3).',
     };
     super(
       'company_not_deletable',

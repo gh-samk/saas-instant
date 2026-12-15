@@ -556,6 +556,11 @@ describe('Nachrüsten des Instanz-Vertrags 2 beim Update', () => {
   const waitFor = async (condition: () => Promise<boolean>) => {
     for (let i = 0; i < 100 && !(await condition()); i += 1) await new Promise((r) => setTimeout(r, 50));
   };
+  // Die Übergabe wurde angestoßen: die Zeile existiert und der (hier unerreichbare) Abgleich ist vorgemerkt oder versucht.
+  const deliveryTried = async (id: string) => {
+    const row = await prisma.organisationSync.findUnique({ where: { instanceId: id } });
+    return row !== null && (row.pullPending || row.pushPending || row.attempts > 0);
+  };
   const envOf = async (id: string) => JSON.parse(crypto.decrypt((await prisma.instance.findUniqueOrThrow({ where: { id } })).environmentEncrypted as string)) as Record<string, string>;
 
   afterAll(() => prisma.app.update({ where: { slug: TEST_APP }, data: { contractCheckPassed: null } }));
@@ -569,7 +574,22 @@ describe('Nachrüsten des Instanz-Vertrags 2 beim Update', () => {
     expect(stored['ORGANISATION_NOTIFY_URL']).toBe(`https://verwaltung.example.com/api/organisation/notice/${instance.id}`);
     const atProvider = mock.environment.get(instance.providerRef as string) ?? {};
     expect(atProvider['ORGANISATION_SIGNING_KEY']).toBe(stored['ORGANISATION_SIGNING_KEY']);
-    expect((await prisma.organisationSync.findUnique({ where: { instanceId: instance.id } }))?.pushPending).toBe(true);
+    expect(await deliveryTried(instance.id)).toBe(true);
+  });
+
+  it('gibt den Startstand nur beim ersten Ausstatten und schreibt beim zweiten Update nichts erneut', async () => {
+    const { service, instance, subscriptionId } = await setUp(2, { APP_URL: 'https://x.example.com' });
+    const before = (await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).deployedVersion;
+    expect(await service.runNow(subscriptionId, ACTOR)).toBe('success');
+    expect(await deliveryTried(instance.id)).toBe(true);
+    // Wieder ein Update möglich machen: Die Instanz steht auf dem alten Stand.
+    await prisma.instance.update({ where: { id: instance.id }, data: { deployedVersion: before } });
+
+    await prisma.organisationSync.update({ where: { instanceId: instance.id }, data: { pullPending: false, pushPending: false, attempts: 0, lastError: null, lastSent: {}, lastSyncedAt: new Date() } });
+    const stored = await envOf(instance.id);
+    expect(await service.runNow(subscriptionId, ACTOR)).toBe('success');
+    expect(await prisma.organisationSync.findUnique({ where: { instanceId: instance.id } })).toMatchObject({ pullPending: false, pushPending: false, attempts: 0 });
+    expect(await envOf(instance.id)).toEqual(stored);
   });
 
   it('setzt vorhandene Variablen beim Anbieter erneut (idempotent) und lässt die abgelegten unverändert', async () => {
@@ -604,7 +624,7 @@ describe('Nachrüsten des Instanz-Vertrags 2 beim Update', () => {
     await waitFor(async () => (await prisma.instance.findUniqueOrThrow({ where: { id: instance.id } })).updateState === 'idle');
     expect(await envOf(instance.id)).toMatchObject({ ORGANISATION_TOKEN: stored['ORGANISATION_TOKEN'], ORGANISATION_SIGNING_KEY: stored['ORGANISATION_SIGNING_KEY'] });
     expect(mock.environment.get(instance.providerRef as string)?.['ORGANISATION_TOKEN']).toBe(stored['ORGANISATION_TOKEN']);
-    expect((await prisma.organisationSync.findUnique({ where: { instanceId: instance.id } }))?.pushPending).toBe(true);
+    expect(await deliveryTried(instance.id)).toBe(true);
   });
 
   it('übergibt einer App ohne bestandene Prüfung nichts', async () => {

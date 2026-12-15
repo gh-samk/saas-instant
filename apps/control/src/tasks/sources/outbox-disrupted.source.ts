@@ -15,7 +15,7 @@ const Role: Record<OutboxRole, { whose: string; consequence: string; wo: string 
   admin: {
     whose: 'der Verwaltung',
     consequence:
-      'Anmeldecodes, Aufnahmelinks, Rechnungen und Rundmails der Verwaltung ' +
+      'Anmeldecodes, Einrichtungsmails, Rechnungen und Mitteilungen der Verwaltung ' +
       'gehen nicht hinaus.',
     wo: 'SMTP_* der Verwaltung (Umgebung der Anwendung)',
   },

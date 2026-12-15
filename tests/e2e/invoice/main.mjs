@@ -850,51 +850,18 @@ try {
     assert(me.ok, `GET /api/auth/me nach Code-Anmeldung: ${me.status}`);
   });
 
-  await s.step('(8c) Einwilligungsmail: Bestätigungslink -> echte Route (200), Rundmail-Abmeldelink -> echte Route (200)', async () => {
-    await mp.clear();
-    const sub = await fetch(`${ctl.url}/api/consent/subscription`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-inquiry-key': INQUIRY_KEY },
-      body: JSON.stringify({
-        email: 'test@example.com',
-        formText: 'Ich möchte Neuigkeiten von Demo Software per E-Mail erhalten und kann mich jederzeit abmelden.',
-        origin: 'e2e-formular',
-      }),
-    });
-    assert(sub.status === 200, `POST /api/consent/subscription -> ${sub.status} ${await sub.text()}`);
-    const m = await mp.waitFor((x) => x.To?.some((t) => t.Address === 'test@example.com'), 'Bestätigungsmail');
-    const linkOf = (txt, re) => re.exec(txt ?? '')?.[0];
-    const confirmUrl = linkOf(m.Text + (m.HTML ?? ''), /https?:\/\/[^\s"'<>]+\/api\/consent\/confirmation\/[A-Za-z0-9_-]+/);
-    assert(confirmUrl, `kein Bestätigungslink in der Mail: ${(m.Text ?? '').slice(0, 300)}`);
-    const local = confirmUrl.replace(/^https?:\/\/[^/]+/, ctl.url);
-    const page = await fetch(local);
-    assert(page.status === 200, `GET Bestätigungslink -> ${page.status} (404 = Route fehlt)`);
-    const conf = await fetch(local, { method: 'POST' });
-    assert(conf.status === 200, `POST Bestätigung -> ${conf.status}`);
-
-    // Rundmail (werblich): Vorlage anlegen, Testversand an die eigene bestätigte Adresse -> Abmeldelink
-    const tpl = await api('POST', '/api/broadcast/templates', {
-      name: 'E2E Rundmail', channel: 'marketing', subject: 'Neuigkeiten von Demo Software',
-      contentText: 'Hallo {{organisation}}, hier gibt es Neuigkeiten zur Demo Software. Abmelden: {{abmeldelink}}',
-    });
-    expectOk(tpl, 'Vorlage anlegen');
-    await mp.clear();
-    const ts = await prot('POST', `/api/broadcast/templates/${tpl.body.id}/test-send`, {});
-    expectOk(ts, 'test-send');
-    assert(ts.body.sent !== false, `Testversand nicht gesendet: ${JSON.stringify(ts.body)}`);
-    // der Versand läuft über die Warteschlange -> Lauf anstoßen
-    await prot('POST', '/api/broadcast/queue/run', {});
-    const rm = await mp.waitFor((x) => /Neuigkeiten/.test(x.Subject), 'Rundmail', 90_000);
-    const unsub = linkOf(rm.Text + (rm.HTML ?? ''), /https?:\/\/[^\s"'<>]+\/api\/consent\/unsubscribe\/[A-Za-z0-9_-]+/);
-    assert(unsub, 'kein Abmeldelink in der Rundmail');
-    const hdr = JSON.stringify(rm.ListUnsubscribe ?? {});
-    note(`Rundmail: Betreff "${rm.Subject}", List-Unsubscribe ${hdr.slice(0, 160)}`);
-    const ulocal = unsub.replace(/^https?:\/\/[^/]+/, ctl.url);
-    const g = await fetch(ulocal);
-    assert(g.status === 200, `GET Abmeldelink -> ${g.status} (404 = Route fehlt)`);
-    const after = await db(`SELECT status FROM "Consent" WHERE email='test@example.com'`);
-    note(`Consent-Status nach Abmelde-Klick: ${after.out}`);
-  }, { timeoutMs: 240_000 });
+  await s.step('(8c) Newsletter und Einwilligung gibt es nicht mehr (404); die Mitteilung je App nennt eine unbekannte App beim Namen', async () => {
+    for (const [method, path] of [
+      ['POST', '/api/consent/subscription'],
+      ['GET', '/api/consent/unsubscribe/gibt-es-nicht'],
+      ['POST', '/api/broadcast/templates'],
+    ]) {
+      const r = await fetch(`${ctl.url}${path}`, { method, headers: { 'content-type': 'application/json' }, body: method === 'POST' ? '{}' : undefined });
+      assert(r.status === 404, `${method} ${path} -> ${r.status} statt 404`);
+    }
+    const preview = await api('POST', '/api/broadcast/notices/preview', { appSlug: 'gibt-es-nicht', subject: 'Test', text: 'Text' });
+    assert(preview.status === 404, `Vorschau mit unbekannter App -> ${preview.status} statt 404`);
+  });
 
   // ======================================================================= (9) Audit
   await s.step('(9) Audit: Dokumentabrufe stehen im Verlauf (GET /history)', async () => {

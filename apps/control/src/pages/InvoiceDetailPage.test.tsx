@@ -90,7 +90,6 @@ const COMPANY = {
   paymentMethod: 'direct_debit',
   paymentDetailsStored: true,
   instanceStartDate: '2026-01-01',
-  newsletterConsentStatus: null,
   source: null,
   notes: null,
   createdAt: '2026-01-01T00:00:00.000Z',

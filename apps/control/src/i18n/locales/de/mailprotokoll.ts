@@ -1,4 +1,4 @@
-/** Namespace `mailprotokoll`: Reiter „Mail-Protokoll" im Rundmail-Bereich. */
+/** Namespace `mailprotokoll`: Reiter „Mail-Protokoll" im Bereich Mitteilungen. */
 export default {
   title: 'Mail-Protokoll',
   adminOnly: 'Das Mail-Protokoll ist nur für Administratoren sichtbar. Mit der Rolle Mitarbeit hast du hier keinen Zugriff.',

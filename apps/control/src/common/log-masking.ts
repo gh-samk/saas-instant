@@ -1,29 +1,15 @@
 /**
  * Maskiert Geheimnisse in der protokollierten Anfrage-URL der Verwaltung.
  *
- * WARUM: Das Gegenstueck der Kunden-API (`apps/api/src/common/log-maskierung.ts`)
- * gibt es hier bisher nicht — die Verwaltung protokollierte `req.url` roh. Zwei
- * Wege tragen ihr Geheimnis im PFAD: der Bestaetigungslink des Double-Opt-in
- * (`/api/consent/confirmation/:token`) und der Abmeldelink jeder
- * werblichen Mail (`/api/consent/unsubscribe/:token`, siehe
- * `einwilligung.service.ts`). Beide Token sind laut
- * `einwilligung-oeffentlich.controller.ts` die EINZIGE Absicherung dieser
- * Routen — dort tritt „an die Stelle des CSRF-Tokens der 256-Bit-Token in der
- * Adresse". Wer sie aus dem Log liest, kann eine fremde Einwilligung
- * bestaetigen oder eine fremde Adresse abmelden.
+ * WARUM: Ein Weg trägt sein Geheimnis im PFAD: der Bestätigungslink einer Registrierung
+ * (`/api/registration/confirm/:token`). Der Token ist dort die EINZIGE Absicherung (statt eines CSRF-Tokens); wer ihn aus
+ * dem Log liest, kann eine fremde Registrierung bestätigen.
  *
- * Die Maskierung ersetzt nur die WERTE. Pfad, Reihenfolge und alle uebrigen
- * Parameter bleiben erhalten, damit das Log fuer die Fehlersuche brauchbar
- * bleibt.
+ * Die Maskierung ersetzt nur die WERTE. Pfad, Reihenfolge und alle übrigen Parameter bleiben erhalten, damit das Log
+ * für die Fehlersuche brauchbar bleibt.
  *
- * Dritter Pfad seit der Prüfung vom 13.09.2026: der AUFNAHMELINK
- * (`/api/intake/:token`, gebaut in `aufnahme-versand.service.ts`). Er gilt
- * 14 Tage und ist der einzige Zugang zur Erfassung der Bankverbindung. Er
- * stand bis dahin im Klartext im Log.
- *
- * Das nginx-Zugriffslog erreicht diese Funktion NICHT. Dort maskiert
- * `apps/control/nginx.conf` (log_format `ohne_geheimnisse`) dieselben Pfade.
- * WER HIER EINEN PFAD ERGÄNZT, ERGÄNZT IHN AUCH DORT.
+ * Das nginx-Zugriffslog erreicht diese Funktion NICHT. Dort maskiert `apps/control/nginx.conf` (log_format
+ * `ohne_geheimnisse`) denselben Pfad. WER HIER EINEN PFAD ERGÄNZT, ERGÄNZT IHN AUCH DORT.
  */
 
 /** Query-Parameter, deren Wert niemals im Log stehen darf. */
@@ -40,12 +26,6 @@ export const MASK = '<maskiert>';
  * Proxy den Pfad umschreibt. Beide Formen zu fuehren kostet nichts.
  */
 export const SECRET_PATHS = [
-  '/api/consent/confirmation',
-  '/api/consent/unsubscribe',
-  '/consent/confirmation',
-  '/consent/unsubscribe',
-  '/api/intake',
-  '/intake',
   '/api/registration/confirm',
   '/registration/confirm',
 ] as const;
@@ -102,7 +82,7 @@ export function maskUrl(url: string): string {
 
 /**
  * Maskiert Geheimnisse in allen Links eines Textes (Wortlaut einer Mail im Mail-Protokoll): Token im Pfad
- * (Bestätigungs-, Aufnahme-, Abmeldelinks) und die Parameter `token`, `setup-token`, `code`. Host und Rest bleiben lesbar.
+ * (Bestätigungslinks) und die Parameter `token`, `setup-token`, `code`. Host und Rest bleiben lesbar.
  */
 export function maskLinksIn(text: string): string {
   return text.replace(/https?:\/\/[^\s<>"']+/gi, (link) => maskReferer(link));

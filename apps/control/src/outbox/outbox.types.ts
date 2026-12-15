@@ -3,8 +3,8 @@ import type { ErrorClass } from '../mail/mail.service';
 /**
  * Die zwei Postausgänge, für die die Verwaltung geradesteht.
  *
- * - `verwaltung`: `SMTP_*` — Anmeldecodes, Aufnahmelinks, Rechnungen,
- *   Rundmails.
+ * - `verwaltung`: `SMTP_*` — Anmeldecodes, Einrichtungsmails, Rechnungen,
+ *   Mitteilungen.
  * - `instanzen`: `CONTROL_INSTANCE_SMTP_*` — den gibt die Verwaltung jeder
  *   neu angelegten Instanz mit (Einladungen, „Passwort vergessen").
  *

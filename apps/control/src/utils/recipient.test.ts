@@ -42,7 +42,6 @@ function company(part: Partial<Company>): Company {
     paymentMethod: null,
     paymentDetailsStored: false,
     instanceStartDate: null,
-    newsletterConsentStatus: null,
     source: null,
     notes: null,
     createdAt: '2026-01-01T00:00:00.000Z',

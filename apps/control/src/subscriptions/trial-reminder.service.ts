@@ -38,7 +38,7 @@ export class TrialReminderService {
    * Gibt hängengebliebene Reservierungen frei: Systemmails (Erinnerungen, Anfrage-Bestätigungen), die seit über 30
    * Minuten seit Versandbeginn (`lastAttemptAt`) auf `sending` stehen, weil der Prozess mitten im Versand endete. Sie werden als „abgebrochen" vermerkt und
    * geben Schlüssel und Kontingent frei; ob die Mail hinausging, ist nicht feststellbar, ein zweiter Versuch kann sie
-   * doppelt senden. Rundmails haben ihre eigene Freigabe (`QueueService`).
+   * doppelt senden. Mitteilungen haben ihre eigene Freigabe (`QueueService`).
    */
   async releaseHanging(): Promise<number> {
     const { count } = await this.prisma.mailDelivery.updateMany({

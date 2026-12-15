@@ -6,12 +6,12 @@ import { APP_URL_DEFAULT } from './app-defaults';
  * DIE ADRESSE, UNTER DER DIE VERWALTUNG ERREICHBAR IST — an EINER Stelle
  * ===========================================================================
  *
- * Sie steckt in jedem Link, den das Haus verschickt: im Bestätigungslink des
- * Double-Opt-in, im Abmeldelink jeder werblichen Mail, im Einladungslink eines
+ * Sie steckt in jedem Link, den das Haus verschickt: im Bestätigungslink der
+ * Registrierung, im Einladungslink eines
  * neuen Kontos und seit [A.34] im Verweis der Betreiber-Benachrichtigung.
  *
  * WARUM DAS EINE EIGENE DATEI RECHTFERTIGT. Dieselben fünf Zeilen standen
- * bereits ZWEIMAL — in `einwilligung.service.ts` und in
+ * bereits ZWEIMAL, unter anderem in
  * `benutzer.service.ts`. Die zweite Abschrift begründet im eigenen Kommentar,
  * warum das gefährlich ist: „Zwei Konfigurationswerte fuer dieselbe Adresse
  * liefen unweigerlich auseinander, und dann zeigte der eine Link ins Leere."

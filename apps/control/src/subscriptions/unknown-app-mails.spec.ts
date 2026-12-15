@@ -78,7 +78,7 @@ describe('Mitteilung Testphase verlängert', () => {
       $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx),
       mailDelivery,
     };
-    const service = new SubscriptionService(prisma as never, {} as never, {} as never, {} as never, undefined, undefined, undefined, mailService());
+    const service = new SubscriptionService(prisma as never, {} as never, {} as never, undefined, undefined, undefined, mailService());
     const notice = await service['sendTrialExtended']('s1', '2026-12-31');
     return { notice, mailDelivery };
   };

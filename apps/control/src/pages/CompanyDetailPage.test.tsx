@@ -90,7 +90,6 @@ const COMPANY = {
   paymentMethod: 'bank_transfer',
   paymentDetailsStored: true,
   instanceStartDate: null,
-  newsletterConsentStatus: null,
   source: 'phone',
   notes: null,
   createdAt: '2026-04-02T09:12:00.000Z',
@@ -200,8 +199,6 @@ function setFetchReady(options: Options = {}) {
           deletedNotes: 2,
           deletedPreviews: 1,
           deletedSendRows: 1,
-          deletedConsents: 0,
-          detachedBlockEntries: 1,
         }),
         { status: 200 },
       );
@@ -869,27 +866,13 @@ describe('Organisations-Detailseite — Kopf und leere Felder', () => {
     expect(screen.getByText('Rechnungsadresse: wie die Stammdaten.')).toBeInTheDocument();
   });
 
-  it('zeigt das Aufnahmeformular nur in der Testphase und nach den Stammdaten', async () => {
+  it('bietet kein Aufnahmeformular und keinen Aufnahmelink mehr an', async () => {
     setFetchReady({ company: { status: 'trial' } });
     open('contract');
 
-    const intake = await screen.findByRole('heading', { name: 'Aufnahmeformular' });
-    const master = screen.getByRole('heading', { name: 'Stammdaten' });
-    expect(
-      master.compareDocumentPosition(intake) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-  });
-
-  it('blendet das Aufnahmeformular später aus und lässt es per Link zurückholen', async () => {
-    setFetchReady();
-    open('contract');
-
-    await screen.findByRole('heading', { name: 'Solawi Rheintal' });
+    await screen.findByRole('heading', { name: 'Stammdaten' });
     expect(screen.queryByRole('heading', { name: 'Aufnahmeformular' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Aufnahmeformular anzeigen' }));
-    expect(
-      await screen.findByRole('heading', { name: 'Aufnahmeformular' }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Aufnahmeformular anzeigen' })).toBeNull();
   });
 });
 

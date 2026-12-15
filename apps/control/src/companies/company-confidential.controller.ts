@@ -17,7 +17,6 @@ import { SessionGuard } from '../common/guards/session.guard';
 import { SecondFactorGuard } from '../common/guards/second-factor.guard';
 import { asActor } from './company.controller';
 import type { PaymentDetailsResponse } from './company.response';
-import { IntakeManagementService } from '../intake/intake-send.service';
 import { CompanyService } from './company.service';
 import {
   ContactDataDeleteDto,
@@ -54,7 +53,6 @@ import {
 export class CompanyConfidentialController {
   constructor(
     private readonly companies: CompanyService,
-    private readonly intake: IntakeManagementService,
   ) {}
 
   /** Zeigt die Zahlungsdaten. Der Zugriff selbst steht im Audit-Log. */
@@ -73,31 +71,6 @@ export class CompanyConfidentialController {
       asActor(user),
       sourceFrom(req),
     );
-  }
-
-  /**
-   * =======================================================================
-   * DEN AUFNAHMELINK IM KLARTEXT ZEIGEN
-   * =======================================================================
-   *
-   * HINTER DEM ZWEITEN FAKTOR, weil der Link zur IBAN-Erfassung führt: Wer
-   * ihn hat, kann für diese Organisation Bankdaten hinterlegen. Dieselbe
-   * Schwelle wie beim Einrichtungslink der Instanz.
-   *
-   * Er wird NEU ERZEUGT und zieht dabei einen offenen zurück — den alten
-   * Klartext gibt es nicht mehr, er stand nur einmal zur Verfügung. Das ist
-   * kein Mangel, sondern die Eigenschaft, die den Hash in der Datenbank
-   * überhaupt sinnvoll macht.
-   */
-  @Post(':id/intake-link/reveal')
-  @HttpCode(200)
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  async intakeLinkReveal(
-    @LoggedInUser() user: SessionUser,
-    @Param('id') id: string,
-    @Body() _dto: EvidenceDto,
-  ): Promise<{ link: string; expiresAt: string }> {
-    return this.intake.showLink(id, asActor(user));
   }
 
   @Patch(':id/payment-details')
@@ -176,8 +149,6 @@ export class CompanyConfidentialController {
     deletedNotes: number;
     deletedPreviews: number;
     deletedSendRows: number;
-    deletedConsents: number;
-    detachedBlockEntries: number;
   }> {
     return this.companies.completeDelete(
       id,

@@ -491,13 +491,6 @@ export type PaymentMethod = 'direct_debit' | 'bank_transfer';
 
 export type Source = 'form' | 'phone' | 'referral' | 'event';
 
-export type ConsentStatus =
-  | 'unconfirmed'
-  | 'confirmed'
-  | 'unsubscribed'
-  | 'hard_bounced'
-  | 'spam_reported';
-
 /**
  * Eine Zeile der Organisationsliste.
  *
@@ -626,7 +619,6 @@ export interface Company {
 
   instanceStartDate: string | null;
 
-  newsletterConsentStatus: ConsentStatus | null;
   source: Source | null;
   notes: string | null;
 
@@ -1097,8 +1089,8 @@ export interface SubscriptionChange {
 export function updateSubscription(
   id: string,
   change: SubscriptionChange,
-): Promise<Subscription & { intakeLink: IntakeLinkSend | null }> {
-  return apiFetch<Subscription & { intakeLink: IntakeLinkSend | null }>(
+): Promise<Subscription> {
+  return apiFetch<Subscription>(
     `/api/subscriptions/${encodeURIComponent(id)}`,
     { method: 'PATCH', body: JSON.stringify(change) },
   );
@@ -1407,32 +1399,14 @@ export async function updateCompany(
 }
 
 /**
- * Eigener Endpunkt, kein Feld-Update: Der Server schreibt dabei die
- * systemerzeugte Notiz und den Audit-Eintrag. Steht der Status schon so,
- * antwortet er mit `409 status_unveraendert`.
+ * Wechselt den Status. Eigener Endpunkt, kein Feld-Update: Der Server schreibt dabei die systemerzeugte Notiz und den
+ * Audit-Eintrag. Steht der Status schon so, antwortet er mit `409 status_unveraendert`.
  */
-/** Was aus dem automatischen Versand des Aufnahmelinks wurde. */
-export interface IntakeLinkSend {
-  sent: boolean;
-  email: string;
-  reason?: 'no_address' | 'send_failed';
-}
-
-/**
- * Wechselt den Status.
- *
- * Die Antwort traegt `aufnahmelink` mit: Beim Wechsel auf `trial`
- * geht der Aufnahmelink automatisch hinaus, und die Oberflaeche sagt danach
- * EINMAL, ob er ankam. `null` heisst: bei diesem Wechsel war nichts zu tun.
- */
-export async function changeCompanyStatus(
-  id: string,
-  status: CompanyStatus,
-): Promise<Company & { intakeLink: IntakeLinkSend | null }> {
+export async function changeCompanyStatus(id: string, status: CompanyStatus): Promise<Company> {
   // UI 2.0: der Status ist die Phase des Abos; ohne App-Auswahl das erste Abo.
   const first = await firstSubscription(id);
-  const changed = await updateSubscription(first.id, { phase: status });
-  return { ...(await fetchCompany(id)), intakeLink: changed.intakeLink };
+  await updateSubscription(first.id, { phase: status });
+  return fetchCompany(id);
 }
 
 /** Ebenfalls eigener Endpunkt: der Datensatz wird ersetzt, nicht ergänzt. */
@@ -1648,61 +1622,6 @@ export function fetchMetrics(
   );
 }
 
-/** Zustand des Aufnahmezugangs. OHNE zweiten Faktor — er nennt nie den Token. */
-export interface IntakeAccessState {
-  present: boolean;
-  expiresAt: string | null;
-  redeemedAt: string | null;
-  lastSentAt: string | null;
-  sendCount: number;
-  expired: boolean;
-  address: string | null;
-  completedAt: string | null;
-  /** Was noch fehlt — aus derselben Quelle wie Formular und Statuswechsel. */
-  missing: { field: string; label: string }[];
-}
-
-export function fetchIntakeAccess(
-  companyId: string,
-): Promise<IntakeAccessState> {
-  return apiFetch<IntakeAccessState>(
-    `/api/companies/${encodeURIComponent(companyId)}/intake-access`,
-  );
-}
-
-/**
- * Schickt den Aufnahmelink erneut — OHNE zweiten Faktor.
- *
- * Die Betreiberin erfaehrt dabei nichts, was sie nicht schon weiss, und die
- * Mail geht an eine Adresse, die bereits im Datensatz steht; sie laesst sich
- * nicht umlenken. Wer den Link SEHEN will, braucht `zeigeAufnahmelink`.
- */
-export function sendIntakeLink(
-  companyId: string,
-): Promise<{ sent: boolean; email: string; reason?: string }> {
-  return apiFetch(
-    `/api/companies/${encodeURIComponent(companyId)}/intake-link/send`,
-    { method: 'POST' },
-  );
-}
-
-/**
- * Zeigt den Aufnahmelink im Klartext — MIT zweitem Faktor.
- *
- * Er fuehrt zur IBAN-Erfassung; wer ihn hat, kann fuer diese Organisation
- * Bankdaten hinterlegen. Der Aufruf erzeugt einen NEUEN Link und zieht einen
- * offenen zurueck — den alten Klartext gibt es danach nicht mehr.
- */
-export function showIntakeLink(
-  companyId: string,
-  evidence?: SecondFactorEvidence,
-): Promise<{ link: string; expiresAt: string }> {
-  return apiFetch(
-    `/api/companies/${encodeURIComponent(companyId)}/intake-link/reveal`,
-    { method: 'POST', body: JSON.stringify(evidence ?? {}) },
-  );
-}
-
 /**
  * „Erneut prüfen": Antwortet eine ausgerollte Instanz inzwischen?
  *
@@ -1798,13 +1717,6 @@ export interface CompanyDeleteResult {
   deletedNotes: number;
   deletedPreviews: number;
   deletedSendRows: number;
-  deletedConsents: number;
-  /**
-   * Sperreinträge, die STEHENGEBLIEBEN sind — ohne Bezug zur Organisation.
-   * Eine Abmeldung, die mit der Organisation verschwände, wäre beim nächsten
-   * Import wieder im Verteiler.
-   */
-  detachedBlockEntries: number;
 }
 
 /**
@@ -1812,8 +1724,7 @@ export interface CompanyDeleteResult {
  *
  * ANDERS ALS `loescheKontaktdaten`: Dort bleibt der Datensatz stehen und wird
  * anonymisiert, weil Belege an ihm hängen. Hier ist die Zeile hinterher weg —
- * möglich nur, solange es KEINE Instanz, KEINE Rechnung und KEINE werbliche
- * Mail zu ihr gibt. Sonst antwortet der Server mit 409
+ * möglich nur, solange es KEINE Instanz und KEINE Rechnung zu ihr gibt. Sonst antwortet der Server mit 409
  * (`organisation_nicht_loeschbar`) und nennt in der Meldung alle Hindernisse
  * auf einmal.
  *
@@ -2533,79 +2444,6 @@ export function noteTransfer(
   );
 }
 
-// ---------------------------------------------------------------------------
-// Etappe 5 — Widerspruch von Hand eintragen ([W4])
-//
-// Art. 21 Abs. 1 DSGVO und § 7 UWG binden die Wirksamkeit eines Widerspruchs
-// an KEINEN Kanal. Wer anruft, auf eine Mail antwortet oder schreibt, hat
-// wirksam widersprochen. Bis zu dieser Route führte der einzige Weg zur Sperre
-// über einen Token aus einer unserer eigenen Mails — die Abmeldeseite versprach
-// „Antworte auf eine unserer Mails, wir tragen dich von Hand aus", und dahinter
-// stand nichts.
-//
-// ES GIBT KEIN GEGENSTÜCK, und das ist keine Lücke, sondern die Eigenschaft:
-// Eine Route, die entsperren könnte, wäre der bequemste Weg, R3 zu umgehen —
-// jemand mit Zugriff auf das CRM könnte eine Einwilligung erfinden, die es nie
-// gab. Der Weg zurück ist eine neue Eintragung durch die Person selbst über
-// das öffentliche Formular; aus `spam_gemeldet` gibt es auch den nicht.
-// Deshalb enthält `SPERRGRUND_TEXTE` ausschließlich Sperrzustände.
-// ---------------------------------------------------------------------------
-
-/**
- * Die drei Gründe, die von Hand gesetzt werden dürfen — wortgleich mit
- * `SPERRGRUENDE` in `einwilligung.dto.ts`.
- *
- * Bewusst DUPLIZIERT statt importiert, wie `FESTSCHREIBEN_BESTAETIGUNG`: Die
- * Oberfläche zieht keine Symbole über die App-Grenze aus dem Nest-Teil. Weicht
- * der Server ab, lehnt er den Wert mit seiner eigenen Meldung ab.
- */
-export const BLOCK_REASON_TEXTS = {
-  unsubscribed: {
-    short: t('common.api.short'),
-    long: t('common.api.long'),
-  },
-  hard_bounced: {
-    short: t('common.api.short2'),
-    long: t('common.api.long2'),
-  },
-  spam_reported: {
-    short: t('common.api.short3'),
-    long: t('common.api.long3'),
-  },
-} as const;
-
-export type BlockReason = keyof typeof BLOCK_REASON_TEXTS;
-
-export const BLOCK_REASONS = Object.keys(BLOCK_REASON_TEXTS) as BlockReason[];
-
-/** Mindestlänge des Anlasses (`@MinLength(10)` in `AdresseSperrenDto`). */
-export const BLOCK_REASON_MIN_LENGTH = 10;
-
-/** Höchstlänge des Anlasses (`@MaxLength(500)`). */
-export const BLOCK_REASON_MAX_LENGTH = 500;
-
-export interface BlockResult {
-  consentId: string;
-  /** Gab es zu der Adresse vorher gar keinen Eintrag? */
-  created: boolean;
-  /** Wie viele schon eingestellte Mails dabei abgebrochen wurden. */
-  abortedMails: number;
-}
-
-/**
- * Sperrt eine Adresse — endgültig. Hinter dem zweiten Faktor, aus demselben
- * Grund wie der Rechnungsabschluss: Der Vorgang lässt sich nicht zurücknehmen.
- */
-export function blockAddress(
-  input: { email: string; reason: BlockReason; justification: string },
-  evidence?: SecondFactorEvidence,
-): Promise<BlockResult> {
-  return apiFetch<BlockResult>('/api/consent/block', {
-    method: 'POST',
-    body: JSON.stringify({ ...input, ...(evidence ?? {}) }),
-  });
-}
-
 /**
  * Der Name, der nach der Kontaktdatenlöschung an einer Organisation
  * stehenbleibt (`NAME_NACH_LOESCHUNG` in `organisation.service.ts`).
@@ -2619,130 +2457,11 @@ export function blockAddress(
 export const NAME_AFTER_CONTACT_DATA_DELETION = t('common.api.nameAfterContactDataDeletion');
 
 // ---------------------------------------------------------------------------
-// Etappe 5 — Redaktion: Vorlagen, Vorschau, Empfängerauswahl, Versand
+// Mitteilungen je App
 //
-// Wieder die getippte Fassung dessen, was das Backend TATSÄCHLICH liefert
-// (`src/broadcast/vorlage.service.ts`, `warteschlange.service.ts`,
-// `rundmail.controller.ts`, `einwilligung.service.ts`). Vier Eigenheiten des
-// Vertrags formen die Oberfläche und stehen deshalb unten an Ort und Stelle
-// noch einmal:
-//
-// 1. ES GIBT KEIN HTML-FELD. `VorlageAnlegenDto` kennt genau `inhaltText`, und
-//    `WerbeMailService.versende` setzt ausschliesslich `text:`. Die Spalte
-//    `MailVorlage.inhaltHtml` existiert im Schema, wird aber von keiner Zeile
-//    gelesen oder geschrieben. Ein HTML-Feld in der Oberfläche wäre ein Feld,
-//    dessen Inhalt niemand verschickt.
-// 2. DER KANAL IST UNVERÄNDERLICH, und der NAME ebenfalls. `VorlageAendernDto`
-//    enthält beide nicht — sie lassen sich nur beim Anlegen setzen.
-// 3. DIE EMPFÄNGERAUSWAHL IST EINE VORHERSAGE. Der Server sagt das in seiner
-//    Antwort selbst (`hinweis`), und dieser Satz wird angezeigt, nicht durch
-//    einen eigenen ersetzt.
-// 4. VERSAND, TESTVERSAND UND VERSANDLAUF LIEGEN HINTER DEM ZweitfaktorGuard.
-//    Alle drei sind POST, alle drei nehmen den Nachweis im Body — und sonst
-//    NICHTS: Die globale ValidationPipe läuft mit `forbidNonWhitelisted`, ein
-//    zusätzliches Feld ergäbe eine 400.
+// Die Betreiberin wählt eine App und schreibt Betreff und Text. Wer sie bekommt, bestimmt allein der Server: die
+// bestätigten Kontaktadressen der Organisationen mit laufendem oder pausiertem Abo dieser App. Es gibt kein Empfängerfeld.
 // ---------------------------------------------------------------------------
-
-/** Die beiden Kanäle. Wortgleich mit `MAIL_KANAELE` in `rundmail.dto.ts`. */
-export const MAIL_CHANNELS = ['transactional', 'marketing'] as const;
-
-export type MailChannel = (typeof MAIL_CHANNELS)[number];
-
-// Die fünf Zustände einer Einwilligung stehen als `EinwilligungStatus` weiter
-// oben — sie kamen mit dem Organisationsformular aus Etappe 2 herein. Nur
-// `bestaetigt` erlaubt eine werbliche Mail.
-
-/** Eine Vorlage, wie `VorlageAntwort` sie liefert. */
-export interface Template {
-  id: string;
-  name: string;
-  channel: MailChannel;
-  subject: string;
-  contentText: string;
-  /**
-   * Der formatierte Rumpf — `null` bei Vorlagen aus der Zeit vor dem
-   * Redaktionsfeld. Dann steht der Wortlaut nur als Text da, und die
-   * Oberflaeche baut daraus Absaetze.
-   */
-  contentHtml: string | null;
-  /**
-   * ERLAUBTE Platzhalternamen, ohne Klammern — einschliesslich der beiden
-   * Standardplatzhalter, die der Server von sich aus voranstellt
-   * (`organisation`, `abmeldelink`). Es ist NICHT die Liste der im Text
-   * tatsächlich verwendeten.
-   */
-  placeholders: string[];
-  active: boolean;
-  /**
-   * Die vier Strukturfelder der Werbemail — Vorueberschrift, Ueberschrift und
-   * der Handlungsknopf.
-   *
-   * Sie stehen NICHT im Redaktionsfeld: Der Saeuberer laesst kein `<a>`
-   * durch, und eine Ueberschrift ist eine Rolle im Rahmen, keine
-   * Formatierung im Text. `null`, wo nichts steht.
-   */
-  eyebrow: string | null;
-  heading: string | null;
-  buttonText: string | null;
-  buttonTarget: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-/** Vorschau mit Beispielwerten (`VorschauAntwort`). */
-export interface Preview {
-  subject: string;
-  /**
-   * NUR DER RUMPF, als reiner Text und ohne Rahmen — die Fassung, die im
-   * Redaktionsfeld steht. Zum ANZEIGEN taugt sie nicht mehr: Sie lässt
-   * ausgerechnet den Teil weg, den die Redaktion nicht ändern kann.
-   */
-  body: string;
-  /**
-   * DAS VOLLSTÄNDIGE DOKUMENT als HTML, so wie es hinausgeht: Kopf, Rumpf und
-   * die kanalgerechte Fusszeile mit Abmeldelink und Anbieterkennung.
-   *
-   * Es wird SERVERSEITIG über denselben Weg gebaut wie beim Versand. Die
-   * Oberfläche zeigt es nur an und setzt hier nichts zusammen: Eine zweite
-   * Fassung der Anbieterkennung nach § 5 DDG im Browser liefe der Quelle
-   * davon, und ausgerechnet bei einer Pflichtangabe fiele die Abweichung
-   * niemandem auf.
-   */
-  html: string;
-  /**
-   * Dasselbe Dokument als reiner Text — der zweite Teil, der tatsächlich
-   * hinausgeht (`multipart/alternative`), samt Fusszeile.
-   */
-  text: string;
-  used: Record<string, string>;
-}
-
-/** Eine Zeile der Empfängerauswahl (`EmpfaengerZeile`). */
-export interface RecipientRow {
-  consentId: string;
-  email: string;
-  companyId: string | null;
-  companyName: string | null;
-  confirmedAt: string | null;
-  /** WO das Formular stand, z. B. „webseite-newsletter". */
-  origin: string | null;
-}
-
-/** Eine Zeile der Sperrliste. */
-export interface BlockRow {
-  consentId: string;
-  email: string;
-  status: 'unsubscribed' | 'hard_bounced' | 'spam_reported';
-  /**
-   * Der Anlass im Wortlaut — nur bei einer Sperre VON HAND.
-   *
-   * Leer, wenn sich jemand selbst ueber den Link abgemeldet hat: Wer das tut,
-   * nennt keinen Anlass. Leer auch nach einer Kontaktdatenloeschung — der
-   * Anlass ist ein Freitext ueber eine Person und geht mit ihren Daten.
-   */
-  reason: string | null;
-  registeredAt: string | null;
-}
 
 /** Ein Konto in der Nutzerverwaltung. */
 export interface UserRow {
@@ -2858,203 +2577,6 @@ export interface SecurityEvent {
   ip: string | null;
 }
 
-/** Die drei Zahlen der Reiterleiste im Rundmail-Bereich. */
-export interface BroadcastCounter {
-  templates: number;
-  confirmed: number;
-  blocked: number;
-}
-
-/**
- * Zahl und Liste — plus den Satz des Servers, dass beides eine Vorhersage ist.
- *
- * `hinweis` wird ANGEZEIGT und nicht durch eine eigene Formulierung ersetzt:
- * Der Server ist die Stelle, die weiss, wann die Prüfung wirklich stattfindet.
- */
-export interface RecipientSelect {
-  count: number;
-  recipient: RecipientRow[];
-  note: string;
-}
-
-/** Der vollständige Einwilligungsnachweis (`NachweisZeile`) — ohne die Token. */
-export interface Evidence {
-  consentId: string;
-  email: string;
-  status: ConsentStatus;
-  origin: string | null;
-  formText: string;
-  subscribedAt: string | null;
-  ipAtSubscription: string | null;
-  confirmedAt: string | null;
-  ipAtConfirmation: string | null;
-  unsubscribedAt: string | null;
-  deactivatedAt: string | null;
-  /** DASS es einen Token gibt, nicht welchen. */
-  confirmationTokenPresent: boolean;
-  unsubscribeTokenPresent: boolean;
-}
-
-/** Was das Einreihen in die Warteschlange ergeben hat. */
-export interface EnqueueResult {
-  enqueued: number;
-  template: string;
-}
-
-/** Was ein Versandlauf abgearbeitet hat (`VersandlaufErgebnis`). */
-export interface SendRunResult {
-  considered: number;
-  sent: number;
-  refused: number;
-  repeat: number;
-  failed: number;
-  /** Zeilen aus einem abgebrochenen Lauf, nach 30 Minuten vermerkt. */
-  cleanedUp: number;
-}
-
-/**
- * WIE WEIT DER VERSAND EINER VORLAGE IST (`VersandFortschritt`).
- *
- * Vier Zahlen, die zusammen `gesamt` ergeben. `abgewiesen` steht bewusst
- * neben `fehlgeschlagen` und nicht darin: Eine abgewiesene Zeile ist kein
- * Fehler, sondern die Prüfung beim Versand, die gegriffen hat — dort hat
- * jemand widerrufen.
- *
- * KEINE ADRESSEN. Die Antwort enthält ausschliesslich Zählwerte; sie entsteht
- * serverseitig über eine Gruppierung und kann gar keine Zeile herausgeben.
- */
-export interface SendProgress {
-  templateId: string;
-  total: number;
-  sent: number;
-  open: number;
-  failed: number;
-  refused: number;
-}
-
-/** Testversand an die EIGENE Adresse. `grund` trägt den Zustellstatus. */
-export interface TestSendResult {
-  sent: boolean;
-  reason?: string;
-}
-
-/** Höchstlänge des Vorlagennamens (`@MaxLength(120)`). */
-export const TEMPLATE_NAME_MAX_LENGTH = 120;
-
-/** Höchstlänge des Betreffs (`@MaxLength(300)`). */
-export const TEMPLATE_SUBJECT_MAX_LENGTH = 300;
-
-/** Mindestlänge des Inhalts (`@MinLength(20)`). */
-export const TEMPLATE_CONTENT_MIN_LENGTH = 20;
-
-/** Höchstlänge des Inhalts (`@MaxLength(20_000)`). */
-export const TEMPLATE_CONTENT_MAX_LENGTH = 20_000;
-
-/**
- * Obergrenze des formatierten Rumpfes. Groesszuegiger als beim Text, weil
- * Auszeichnungen Platz brauchen -- dieselbe Grenze wie im DTO. Die
- * INHALTLICHE Grenze prueft der Server auf der abgeleiteten Textfassung,
- * sonst scheiterte ein kurzer, stark formatierter Text am Markup statt am
- * Wortumfang.
- */
-export const TEMPLATE_HTML_MAX_LENGTH = 60_000;
-
-/** Höchstzahl selbstdeklarierter Platzhalter (`@ArrayMaxSize(30)`). */
-export const PLACEHOLDERS_MAX_COUNT = 30;
-
-/**
- * Platzhalter, die der Versand IMMER füllen kann — wortgleich mit
- * `STANDARD_PLATZHALTER` in `rundmail/platzhalter.ts`.
- *
- * Bewusst dupliziert statt importiert, wie `SPERRGRUND_TEXTE`: Die Oberfläche
- * zieht keine Symbole über die App-Grenze aus dem Nest-Teil.
- */
-export const STANDARD_PLACEHOLDERS = ['company', 'abmeldelink'] as const;
-
-export function fetchTemplates(): Promise<Template[]> {
-  return apiFetch<Template[]>('/api/broadcast/templates');
-}
-
-export function fetchTemplate(id: string): Promise<Template> {
-  return apiFetch<Template>(`/api/broadcast/templates/${encodeURIComponent(id)}`);
-}
-
-/**
- * Legt eine Vorlage an. NUR HIER lässt sich der Kanal setzen — danach nie
- * wieder (`VorlageAendernDto` kennt ihn nicht).
- */
-export function createTemplate(data: {
-  name: string;
-  channel: MailChannel;
-  subject: string;
-  /**
-   * Der formatierte Rumpf. Wird er mitgeschickt, hat er Vorrang und der
-   * Server leitet den Textteil selbst ab -- zwei unabhaengig gelieferte
-   * Fassungen liefen auseinander.
-   */
-  contentHtml: string;
-  placeholders: string[];
-}): Promise<Template> {
-  return apiFetch<Template>('/api/broadcast/templates', {
-    method: 'POST',
-    body: JSON.stringify(data),
-  });
-}
-
-/** Redigiert eine Vorlage. Kanal und Name bleiben, wie sie sind. */
-export function updateTemplate(
-  id: string,
-  data: {
-    subject?: string;
-    contentText?: string;
-    /** Hat Vorrang vor `inhaltText`; der Server leitet den Text daraus ab. */
-    contentHtml?: string;
-    placeholders?: string[];
-    active?: boolean;
-    /**
-     * Die vier Strukturfelder. Was FEHLT, bleibt stehen; ein LEERER Text
-     * loescht das Feld -- wer eine Ueberschrift herausnimmt, will sie weg
-     * haben.
-     */
-    eyebrow?: string;
-    heading?: string;
-    buttonText?: string;
-    buttonTarget?: string;
-  },
-): Promise<Template> {
-  return apiFetch<Template>(
-    `/api/broadcast/templates/${encodeURIComponent(id)}`,
-    { method: 'PATCH', body: JSON.stringify(data) },
-  );
-}
-
-/** Vorschau mit Beispielwerten. Verschickt nichts. */
-export function fetchPreview(id: string): Promise<Preview> {
-  return apiFetch<Preview>(
-    `/api/broadcast/templates/${encodeURIComponent(id)}/preview`,
-  );
-}
-
-/**
- * Der Stand einer eingestellten Rundmail. Zum wiederholten Abrufen gedacht,
- * solange `offen` grösser als null ist. Ändert nichts und stösst nichts an.
- */
-export function fetchSendProgress(id: string): Promise<SendProgress> {
-  return apiFetch<SendProgress>(
-    `/api/broadcast/templates/${encodeURIComponent(id)}/progress`,
-  );
-}
-
-/** Wer die Mail bekäme und wie viele es sind — eine Vorhersage, keine Zusage. */
-export function fetchRecipients(): Promise<RecipientSelect> {
-  return apiFetch<RecipientSelect>('/api/broadcast/recipients');
-}
-
-/** Jede Adresse, die nichts Werbliches mehr bekommt. Rein lesend. */
-export function fetchBlocklist(): Promise<BlockRow[]> {
-  return apiFetch<BlockRow[]>('/api/broadcast/blocklist');
-}
-
 /**
  * Das Sicherheitsprotokoll. Rein lesend; es gibt kein Gegenstueck zum
  * Loeschen oder Aendern -- ein Audit-Log, an dem sich etwas aendern laesst,
@@ -3068,71 +2590,49 @@ export function fetchSecurityLog(
   );
 }
 
-/** Die drei Zahlen der Reiterleiste — ohne eine einzige Adresse. */
-export function fetchBroadcastCounter(): Promise<BroadcastCounter> {
-  return apiFetch<BroadcastCounter>('/api/broadcast/counters');
+/** Die Vorschau einer Mitteilung (`NoticePreview`): Empfängerzahl und die Mail, wie sie hinausgeht. */
+export interface NoticePreview {
+  /** Wie viele Organisationen die Mitteilung bekämen — eine Vorhersage zum Zeitpunkt der Abfrage. */
+  count: number;
+  subject: string;
+  /** Der Text samt Fußzeile, so wie er hinausgeht. */
+  text: string;
+  /** Das vollständige Dokument im Design der App. Serverseitig gebaut, hier nur angezeigt. */
+  html: string;
+  /** Bindet das Absenden an genau diese Vorschau (30 Minuten gültig). */
+  previewToken: string;
 }
 
-/**
- * Der Nachweis zu einer Adresse. `null` heisst: zu dieser Adresse gibt es
- * keinen Eintrag — der Server antwortet auch bei leerer Anfrage mit `null`.
- */
-export function fetchEvidence(email: string): Promise<Evidence | null> {
-  return apiFetch<Evidence | null>(
-    `/api/broadcast/evidence?email=${encodeURIComponent(email)}`,
-  );
+/** Höchstlänge des Betreffs und des Textes (`SUBJECT_MAX`, `TEXT_MAX` in `app-mail-templates.ts`). */
+export const NOTICE_SUBJECT_MAX_LENGTH = 200;
+export const NOTICE_TEXT_MAX_LENGTH = 10_000;
+
+export interface NoticeInput {
+  appSlug: string;
+  subject: string;
+  text: string;
 }
 
-/**
- * Stellt die Rundmail für alle bestätigten Adressen in die Warteschlange.
- *
- * ES GEHT DABEI NOCH NICHTS HINAUS — und es gibt kein Empfängerfeld. Wer die
- * Mail bekommt, entscheidet ausschliesslich die Einwilligungstabelle; der
- * Aufrufer kann daran nichts drehen (R3).
- */
-export function arrangeBroadcast(
-  templateId: string,
-  evidence?: SecondFactorEvidence,
-): Promise<EnqueueResult> {
-  return apiFetch<EnqueueResult>(
-    `/api/broadcast/templates/${encodeURIComponent(templateId)}/send`,
-    { method: 'POST', body: JSON.stringify({ ...(evidence ?? {}) }) },
-  );
-}
-
-/**
- * Testversand an die EIGENE Adresse des angemeldeten Kontos.
- *
- * KEIN ADRESSFELD, und das ist keine Auslassung: Ein Testversand an eine frei
- * wählbare Adresse wäre der Weg, R3 „durch Fehlbedienung" zu umgehen. Für die
- * eigene Adresse gilt dieselbe Prüfung wie für jede andere — ohne bestätigte
- * Einwilligung antwortet der Server mit `keine_werbefreigabe`.
- */
-export function sendTestSend(
-  templateId: string,
-  evidence?: SecondFactorEvidence,
-): Promise<TestSendResult> {
-  return apiFetch<TestSendResult>(
-    `/api/broadcast/templates/${encodeURIComponent(templateId)}/test-send`,
-    { method: 'POST', body: JSON.stringify({ ...(evidence ?? {}) }) },
-  );
-}
-
-/**
- * Stösst einen Versandlauf von Hand an.
- *
- * Der Aufruf kann LANGE dauern: Der Lauf nimmt bis zu `CONTROL_RUNDMAIL_JE_LAUF`
- * Zeilen auf (Vorgabe 20) und lässt zwischen zwei Mails
- * `CONTROL_RUNDMAIL_ABSTAND_MS` verstreichen (Vorgabe 5 Sekunden) — in der
- * Vorgabe also bis zu anderthalb Minuten. Die Oberfläche muss das sagen,
- * sonst sieht es aus, als hinge sie.
- */
-export function startSendRun(
-  evidence?: SecondFactorEvidence,
-): Promise<SendRunResult> {
-  return apiFetch<SendRunResult>('/api/broadcast/queue/run', {
+/** Empfängerzahl und Aussehen. Verschickt nichts und schreibt nichts. */
+export function previewNotice(input: NoticeInput): Promise<NoticePreview> {
+  return apiFetch<NoticePreview>('/api/broadcast/notices/preview', {
     method: 'POST',
-    body: JSON.stringify({ ...(evidence ?? {}) }),
+    body: JSON.stringify(input),
+  });
+}
+
+/**
+ * Stellt die Mitteilung für alle Empfänger der App in die Warteschlange; verschickt wird danach einzeln mit Abstand.
+ * Hinter dem zweiten Faktor: Eine hinausgegangene Mail lässt sich nicht zurückholen.
+ */
+export function sendNotice(
+  input: NoticeInput,
+  previewToken: string,
+  evidence?: SecondFactorEvidence,
+): Promise<{ enqueued: number; alreadyEnqueued: boolean }> {
+  return apiFetch<{ enqueued: number; alreadyEnqueued: boolean }>('/api/broadcast/notices/send', {
+    method: 'POST',
+    body: JSON.stringify({ ...input, previewToken, ...(evidence ?? {}) }),
   });
 }
 

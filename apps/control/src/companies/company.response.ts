@@ -1,6 +1,5 @@
 import type {
   BuyerType,
-  ConsentStatus,
   Source,
   InstanceStatus,
   SubscriptionPhase,
@@ -82,7 +81,6 @@ export interface CompanyResponse {
    */
   paymentDetailsStored: boolean;
 
-  newsletterConsentStatus: ConsentStatus | null;
   source: Source | null;
   notes: string | null;
 
@@ -160,7 +158,6 @@ export interface CompanyRow {
   sepaMandateReference: string | null;
   sepaMandateDate: Date | null;
   iban: string | null;
-  newsletterConsentStatus: ConsentStatus | null;
   source: Source | null;
   notes: string | null;
   createdAt: Date;
@@ -211,7 +208,6 @@ export function asResponse(row: CompanyRow): CompanyResponse {
       row.iban !== null ||
       row.sepaMandateReference !== null ||
       row.subscriptions.some((s) => s.customAmount !== null),
-    newsletterConsentStatus: row.newsletterConsentStatus,
     source: row.source,
     notes: row.notes,
     createdAt: row.createdAt.toISOString(),

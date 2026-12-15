@@ -13,19 +13,15 @@ import {
   Menu,
   type MenuItem,
   Skeleton,
-  StatusPill,
   useToast,
-  ROW_LINK_CLASSES,
 } from '@saas-instant/ui';
 import { ContactPersonDialog } from '../components/ContactPersonDialog';
 import { DetailBlock, Field } from '../components/DetailBlock';
 import { HelpHint, SelectField, TextArea } from '../components/FormFields';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { hasOwnBillingAddress } from '../utils/recipient';
-import { IntakeCard } from '../components/IntakeCard';
 import { InstanceCard } from '../components/InstanceCard';
 import { SubscriptionsCard } from '../components/SubscriptionsCard';
-import { ConsentStatusBadge } from '../components/ConsentStatusBadge';
 import { CompanyStatusBadge } from '../components/CompanyStatusBadge';
 import { CompanyOverview } from '../components/CompanyOverview';
 import { CompanyHistory } from '../components/CompanyHistory';
@@ -254,7 +250,6 @@ export function CompanyDetailPage() {
   >('loading');
   /** Aufgeklappt per Link, obwohl die Karte nach der Regel verborgen wäre. */
   const [einvoiceShown, setEinvoiceShown] = useState(false);
-  const [intakeShown, setIntakeShown] = useState(false);
 
   /**
    * Der offene Reiter steht IN DER URL, nicht nur im Zustand.
@@ -323,7 +318,6 @@ export function CompanyDetailPage() {
     if (!companyLoaded) return;
     setInstanceState('loading');
     setEinvoiceShown(false);
-    setIntakeShown(false);
     void checkInstance();
   }, [checkInstance, companyLoaded]);
 
@@ -870,30 +864,6 @@ export function CompanyDetailPage() {
             </Field>
           </dl>
         </DetailBlock>
-
-        {/* -------------------------------------------------- Aufnahmeformular */}
-        {/* NUR IN DER AUFNAHMEPHASE UND NACH DEN STAMMDATEN. Das Formular
-            sammelt Anschrift, Ansprechperson, Zahlung und Mandat und wird
-            genau einmal gebraucht: Der Link geht beim Wechsel auf „Testphase"
-            hinaus. Davor gibt es keinen Anlass, danach steht die
-            Karte nicht mehr im Weg — wer ihren Nachweis oder den Link später
-            braucht, holt sie über den dezenten Link darunter zurück (ein
-            Wegblenden ohne Rückweg wäre ein verlorener Nachweis des Versands). */}
-        {o.status === 'trial' || intakeShown ? (
-          <ErrorBoundary area={t('organisationen.sectionIntakeForm')}>
-            <IntakeCard companyId={o.id} totpPossible={totpPossible} />
-          </ErrorBoundary>
-        ) : o.status !== 'inquiry' ? (
-          <p className="mt-4">
-            <button
-              type="button"
-              onClick={() => setIntakeShown(true)}
-              className="inline-flex min-h-11 items-center text-sm text-leise underline underline-offset-2 hover:text-text lg:min-h-0"
-            >
-              {t('organisationen.intakeShow')}
-            </button>
-          </p>
-        ) : null}
 
         {/* ------------------------------------------------ Rechnungsadresse */}
         <DetailBlock
@@ -1512,49 +1482,6 @@ export function CompanyDetailPage() {
       {/* ========================================== Reiter „Datenschutz" */}
       {tab.value === 'privacy' && (
         <div className="mt-4">
-          {/* ZWEI ZEILEN VOR DEM LÖSCHWEG: Wer über den Personenbezug
-              entscheidet, soll vorher sehen, worauf er sich stützt — ob
-              eingewilligt wurde und ob eine Sperre vorliegt. Beides steht
-              sonst nur im Rundmail-Bereich, also weit weg von der Handlung. */}
-          <Card className="mb-4 p-[18px]">
-            <h2 className="mb-3 text-lg font-semibold text-text">
-              {t('organisationen.consentAndBlock')}
-            </h2>
-            <div className="flex flex-wrap items-center gap-3 border-b border-rahmen-leise pb-3">
-              {o.newsletterConsentStatus ? (
-                <ConsentStatusBadge
-                  status={o.newsletterConsentStatus}
-                />
-              ) : (
-                <StatusPill kind="neutral">{t('organisationen.noConsent')}</StatusPill>
-              )}
-              <span className="min-w-0 flex-1 truncate text-sm text-leise">
-                {o.contactEmail ?? t('organisationen.noAddressStored')}
-              </span>
-              {o.contactEmail && (
-                <Link
-                  to={`/consents?email=${encodeURIComponent(o.contactEmail)}`}
-                  className={ROW_LINK_CLASSES}
-                >
-                  {t('organisationen.evidence')}
-                </Link>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-3 pt-3">
-              {/* DIE SPERRE STEHT NICHT AN DER ORGANISATION, sondern an der
-                  ADRESSE — wer widerspricht, muss bei uns gar nicht
-                  eingetragen sein. Deshalb steht hier keine Behauptung,
-                  sondern der Weg zur Auskunft. Eine Pille „Keine Sperre" wäre
-                  eine Aussage, für die diese Seite die Daten nicht hat. */}
-              <span className="min-w-0 flex-1 text-sm text-leise">
-                {t('organisationen.blocklistHint')}
-              </span>
-              <Link to="/broadcast/blocklist" className={ROW_LINK_CLASSES}>
-                {t('organisationen.blocklist')}
-              </Link>
-            </div>
-          </Card>
-
           {/* Die Sprungmarke ist das Ziel der Dashboard-Aufgabe „Löschung
               prüfen": Der Server kann in seiner Handlung nur eine Seite
               benennen, nicht den Abschnitt darin. Der unumkehrbare Dialog
@@ -1614,27 +1541,9 @@ export function CompanyDetailPage() {
         companyId={o.id}
         currentStatus={o.status}
         onClose={() => setStatusOpen(false)}
-        onChanged={(hint, send) => {
+        onChanged={(hint) => {
           setStatusOpen(false);
-          // EIN Hinweis, nicht zwei übereinander: Ging beim Wechsel der
-          // Aufnahmelink hinaus, ist DAS die Nachricht — sie sagt den
-          // Statuswechsel mit. Dauerhaft steht der Versand in der
-          // Aufnahmekarte; dieser Hinweis ist nur der Augenblick.
-          const message =
-            hint ??
-            (send === null
-              ? t('organisationen.statusChanged')
-              : send.sent
-                ? t('organisationen.statusChangedLinkSent', { email: send.email })
-                : send.reason === 'no_address'
-                  ? t('organisationen.statusChangedNoEmail')
-                  : t('organisationen.statusChangedLinkFailed'));
-          toast.show(
-            message,
-            hint !== null || (send !== null && !send.sent)
-              ? 'error'
-              : 'success',
-          );
+          toast.show(hint ?? t('organisationen.statusChanged'), hint !== null ? 'error' : 'success');
           void load();
           setHistoryState((n) => n + 1);
         }}
@@ -1673,18 +1582,11 @@ export function CompanyDetailPage() {
           // als Fehler — obwohl gerade alles geklappt hat.
           navigate('/companies');
           toast.show(
-            result.detachedBlockEntries > 0
-              ? t('organisationen.companyDeletedWithBlocklist', {
-                  name: result.name,
-                  notes: result.deletedNotes,
-                  rows: result.deletedSendRows,
-                  count: result.detachedBlockEntries,
-                })
-              : t('organisationen.companyDeleted', {
-                  name: result.name,
-                  notes: result.deletedNotes,
-                  rows: result.deletedSendRows,
-                }),
+            t('organisationen.companyDeleted', {
+              name: result.name,
+              notes: result.deletedNotes,
+              rows: result.deletedSendRows,
+            }),
           );
         }}
       />

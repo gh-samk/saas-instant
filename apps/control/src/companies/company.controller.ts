@@ -22,7 +22,6 @@ import type {
   CompanyResponse,
   CompanyShort,
 } from './company.response';
-import { IntakeManagementService } from '../intake/intake-send.service';
 import { CompanyService, type Actor } from './company.service';
 import type { InquiriesResponse } from './company.response';
 import {
@@ -58,7 +57,6 @@ import {
 export class CompanyController {
   constructor(
     private readonly companies: CompanyService,
-    private readonly intake: IntakeManagementService,
   ) {}
 
   @Get()
@@ -109,40 +107,6 @@ export class CompanyController {
   }
 
   /** Ersetzt die Ansprechpartnerin und schreibt die Wechselnotiz. */
-  /**
-   * Zustand des Aufnahmezugangs — OHNE zweiten Faktor.
-   *
-   * Er nennt NIE den Token, sondern nur, ob ein Zugang offen ist, bis wann
-   * und wie oft er hinausging. Das ist dasselbe, was ohnehin im Verlauf und
-   * im Audit-Log steht; ein zweiter Faktor davor schützte nichts.
-   */
-  @Get(':id/intake-access')
-  async intakeAccess(@Param('id') id: string) {
-    return this.intake.state(id);
-  }
-
-  /**
-   * Schickt den Aufnahmelink noch einmal an die HINTERLEGTE Adresse.
-   *
-   * KEIN zweiter Faktor: Die Betreiberin erfährt dabei nichts, was sie nicht
-   * schon weiss, und die Mail geht an eine Adresse, die bereits im Datensatz
-   * steht — sie lässt sich nicht umlenken. Wer den Link SEHEN will, braucht
-   * ihn (`/aufnahmelink/anzeigen`).
-   */
-  @Post(':id/intake-link/send')
-  @HttpCode(200)
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  async intakeLinkSend(
-    @LoggedInUser() user: SessionUser,
-    @Param('id') id: string,
-    @Query('app') app?: string | string[],
-  ) {
-    if (app !== undefined && typeof app !== 'string') {
-      throw new BadRequestException('Der Parameter app muss genau ein Kürzel sein.');
-    }
-    return this.intake.sendAgain(id, asActor(user), app);
-  }
-
   @Post(':id/contact-person')
   @HttpCode(200)
   async contactPersonChange(

@@ -28,8 +28,6 @@ export const LINE = {
   label: 'Quellenhof-Nutzung', description: 'Monatliche Nutzung Fledermausstollen', quantity: 1,
   unitPriceNetCent: 4900, taxRate: 19, unit: 'MON',
 };
-export const CONSENT_EMAIL = 'newsletter.hasenpfote@consent-vault.example.com';
-export const CONSENT_TEXT = 'Ich möchte den Hasenpfote-Rundbrief erhalten und kann ihn jederzeit abbestellen.';
 
 /** Alles, was in einem Dump nicht stehen darf (Beschriftung, Wert). Groß-/Kleinschreibung wird ignoriert. */
 export const NEEDLES = [
@@ -52,7 +50,4 @@ export const NEEDLES = [
   ['Notiztext', 'Kellerfest-Katalog'],
   ['Rechnungseinleitung', 'Wir berechnen Ihnen für den Leistungszeitraum'],
   ['Rechnungsposition', 'Fledermausstollen'],
-  ['Consent-E-Mail', CONSENT_EMAIL],
-  ['Consent-Domain', 'consent-vault.example.com'],
-  ['Consent-Text', 'Hasenpfote-Rundbrief'],
 ];

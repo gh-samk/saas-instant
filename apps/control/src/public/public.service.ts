@@ -18,7 +18,6 @@ import { detail } from './foreign-text';
 import type { DbClient } from '../prisma/db-client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { InquiryKind, PublicInquiryDto } from './dto/inquiry.dto';
-import { ConsentService } from '../consent/consent.service';
 
 /** Nach außen sieht JEDER Ausgang gleich aus. Siehe `anfrage()`. */
 export interface InquiryResponse {
@@ -61,7 +60,6 @@ export class PublicService {
     private readonly audit: AuditService,
     private readonly mail: MailService,
     private readonly config: ConfigService,
-    private readonly consents: ConsentService,
   ) {}
 
   /**
@@ -116,65 +114,7 @@ export class PublicService {
     const outcome = await this.triggerFrom(dto, email, result, app);
     await this.recordFixed(result.companyId, dto.inquiryKind, outcome);
     await this.notify(dto, email, result, outcome, app);
-    await this.carriesIfWanted(dto, email, result, source);
     return RESPONSE;
-  }
-
-  /**
-   * =====================================================================
-   * DIE EINWILLIGUNG AUS DEM ANFRAGEFORMULAR
-   * =====================================================================
-   *
-   * SIE LÄUFT NACH DER ANFRAGE UND UNABHÄNGIG VON IHR. Scheitert sie,
-   * bleibt die Anfrage bestehen — sie ist der Grund, aus dem jemand das
-   * Formular abgeschickt hat, und ein Fehler in der Kür darf die Pflicht
-   * nicht mitreissen.
-   *
-   * SIE ERZEUGT EINE UNBESTÄTIGTE EINWILLIGUNG plus eine
-   * Bestätigungsmail — nie eine bestätigte. Dass jemand seine eigene
-   * Adresse eingetragen hat, beweist erst der Klick im Postfach; alles
-   * davor ist eine Behauptung, die jeder über jede fremde Adresse
-   * aufstellen könnte.
-   *
-   * DER WORTLAUT KOMMT AUS DEM FORMULAR. Nur dort steht, was tatsächlich
-   * neben dem Häkchen zu lesen war.
-   *
-   * KEIN HÄKCHEN, KEIN EINTRAG — und auch keine Mail. Ein fehlendes Feld
-   * ist ein „nein", kein „vielleicht".
-   */
-  private async carriesIfWanted(
-    dto: PublicInquiryDto,
-    email: string,
-    result: { companyId: string | null },
-    source: InquirySource,
-  ): Promise<void> {
-    if (dto.newsletter !== true) return;
-    const wording = dto.newsletterWording?.trim() ?? '';
-    if (wording === '') return;
-
-    try {
-      await this.consents.subscribe(
-        {
-          email,
-          formText: wording,
-          origin: 'webseite-anfrageformular',
-          ...(result.companyId === null
-            ? {}
-            : { companyId: result.companyId }),
-        },
-        source,
-      );
-    } catch (error) {
-      // LAUT, ABER NICHT TÖDLICH. Die Anfrage steht; die Einwilligung
-      // fehlt. Das ist genau der Fall, in dem jemand später fragt, warum
-      // keine Rundmail ankommt — er gehört ins Log, nicht ins Schweigen.
-      this.logger.error(
-        `Einwilligung aus dem Anfrageformular scheiterte (Organisation ` +
-          `${result.companyId ?? 'ohne'}): ` +
-          `${error instanceof Error ? error.message : 'unknown'}. ` +
-          'Die Anfrage selbst ist gespeichert.',
-      );
-    }
   }
 
   /**

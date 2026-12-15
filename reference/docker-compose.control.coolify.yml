@@ -156,7 +156,7 @@ services:
       PORTAL_CLIENT_SECRET: ${PORTAL_CLIENT_SECRET:-}
       PORTAL_POST_LOGOUT_URI: ${PORTAL_POST_LOGOUT_URI:-}
 
-      # --- Postausgang DIESER Verwaltung (Anmeldecodes, Rechnungen, Rundmail) ---------
+      # --- Postausgang DIESER Verwaltung (Anmeldecodes, Rechnungen, Mitteilungen) ---------
       # PFLICHT: Ohne SMTP_HOST verschickt die Anwendung nichts (der Code landet nur im
       # Log). ALLES läuft über EINE Anmeldung (SMTP_USER/SMTP_PASS). Der Postausgang
       # (Froxlor) ist ein Postfix mit Absenderbindung: das angemeldete Konto darf nur unter
@@ -165,13 +165,11 @@ services:
       # BEVOR sie hier eingetragen wird:
       #   SMTP_FROM                Postfach = Anmeldekonto (z. B. noreply@example.com)
       #   MAIL_SENDER_INVOICE      optional, eigenes Postfach/Alias (Rechnungen)
-      #   MAIL_SENDER_BROADCAST    optional, eigenes Postfach/Alias (Rundmail)
       #   MAIL_RETURN_PATH         optional, Postfach/Alias, das GELESEN wird (Rückläufer)
       #   MAIL_REPLY_TO            kein Sender-Check, aber ein Mensch muss es lesen
-      #   MAIL_UNSUBSCRIBE_MAILTO  optional, wie Reply-To
       # SMTP_FROM, MAIL_SENDER_* und MAIL_RETURN_PATH MÜSSEN auf MAIL_DOMAIN liegen: in
       # Produktion bricht der Start sonst ab (strenge DMARC-Ausrichtung). Ohne eigene
-      # Werte fallen Rechnung, Rundmail und Rückweg auf SMTP_FROM zurück: ein Postfach
+      # Werte fallen Rechnung, Mitteilung und Rückweg auf SMTP_FROM zurück: ein Postfach
       # genügt zum Start. Die Verwaltung prüft die Anmeldung beim Start und stündlich.
       # Ein gestörter Postausgang zeigt sich als Aufgabe "Postausgang gestört" unter
       # "Heute", im Log ("Postausgang (<rolle>) gestört") und in GET /api/access/outbox
@@ -306,16 +304,13 @@ services:
       # PDF-Erzeugung ab, und wie Coolify diese Form (ohne Doppelpunkt) einträgt, ist offen.
       RECHNUNGSDIENST_URL: http://invoice-renderer:8080
 
-      # E-Mail: Absender, Zustellbarkeit, Rundmail (Postfächer siehe Block Postausgang).
+      # E-Mail: Absender, Zustellbarkeit, Mitteilungen (Postfächer siehe Block Postausgang).
       # Ungesetzt = Rückfall auf SMTP_FROM; erst setzen, wenn die Postfächer in Froxlor
       # existieren, nie umgekehrt.
       MAIL_SENDER_INVOICE:
-      MAIL_SENDER_BROADCAST:
       MAIL_REPLY_TO:
       MAIL_RETURN_PATH:
-      MAIL_UNSUBSCRIBE_MAILTO:
       CONTROL_MAIL_BASE_URL:
-      CONTROL_CONSENT_CLEANUP:
       CONTROL_BROADCAST_ENABLED:
       CONTROL_BROADCAST_PER_RUN:
       CONTROL_BROADCAST_INTERVAL_MS:

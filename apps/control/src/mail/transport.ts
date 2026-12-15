@@ -4,9 +4,9 @@ import * as nodemailer from 'nodemailer';
 /**
  * DER SMTP-UNTERBAU — und ausdrücklich NICHT der Versandweg.
  *
- * R3 verlangt getrennte Codepfade für Transaktions- und Werbemails. Getrennt
- * sein müssen die ENTSCHEIDUNGEN: wer etwas bekommt, unter welcher
- * Einwilligung, mit welchen Kopfzeilen, mit welcher Fußzeile. Was hier steht,
+ * Getrennt
+ * sein müssen die ENTSCHEIDUNGEN: wer etwas bekommt,
+ * mit welchen Kopfzeilen, mit welcher Fußzeile. Was hier steht,
  * entscheidet nichts davon — es baut eine Verbindung auf.
  *
  * Diese eine Stelle gemeinsam zu benutzen ist nicht die Bequemlichkeit, gegen

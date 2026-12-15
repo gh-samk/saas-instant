@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { afterEach } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { renderWithI18n as render } from './test-support/render-with-i18n';
 import App from './App';
 import { axe } from 'vitest-axe';
@@ -55,8 +55,8 @@ describe('Die Bausteine des Redesigns sind zugänglich', () => {
           kind="attention"
           onClick={() => {}}
         />
-        <NoticeBar kind="confirmed" action={<Button variant="secondary">Einwilligungen</Button>}>
-          Versand nur an bestätigte Einwilligungen — geprüft vor jeder Mail.
+        <NoticeBar kind="confirmed" action={<Button variant="secondary">Mail-Protokoll</Button>}>
+          Die Mitteilung steht in der Warteschlange.
         </NoticeBar>
       </main>,
     );
@@ -470,15 +470,9 @@ describe('Etappe 4 — der zweispaltige Bearbeiten-Schirm', () => {
   });
 });
 
-describe('Etappe 5 — der Rundmail-Bereich', () => {
+describe('Mitteilungen je App', () => {
   const STATE = {
-    user: {
-      id: 'b1',
-      name: 'Testbetreiberin',
-      username: 'test',
-      email: 'test@example.com',
-      role: 'inhaber',
-    },
+    user: { id: 'b1', name: 'Testbetreiberin', username: 'test', email: 'test@example.com', role: 'inhaber' },
     passwordSet: true,
     passkeyCount: 0,
     totpSetUp: true,
@@ -488,99 +482,24 @@ describe('Etappe 5 — der Rundmail-Bereich', () => {
     openRecoveryCodes: 8,
   };
 
-  const TEMPLATES = [
-    {
-      id: '33333333-3333-4333-8333-333333333333',
-      name: 'Neuigkeiten Herbst',
-      channel: 'marketing',
-      subject: 'Neues aus dem Produkt',
-      contentText: 'Hallo {{organisation}}, hier ist die Herbstausgabe.',
-      contentHtml: null,
-      placeholders: ['company', 'abmeldelink'],
-      active: true,
-      eyebrow: null,
-      heading: null,
-      buttonText: null,
-      buttonTarget: null,
-      createdAt: '2026-08-01T10:00:00.000Z',
-      updatedAt: '2026-08-20T10:00:00.000Z',
-    },
-    {
-      id: '44444444-4444-4444-8444-444444444444',
-      name: 'Zahlungserinnerung',
-      channel: 'transactional',
-      subject: 'Ihre Rechnung',
-      contentText: 'Guten Tag, hier die Erinnerung zu Ihrer Rechnung.',
-      contentHtml: null,
-      placeholders: ['company'],
-      active: true,
-      eyebrow: null,
-      heading: null,
-      buttonText: null,
-      buttonTarget: null,
-      createdAt: '2026-07-02T10:00:00.000Z',
-      updatedAt: '2026-07-02T10:00:00.000Z',
-    },
-  ];
-
-  const BLOCK = [
-    {
-      consentId: 's1',
-      email: 'alt@example.com',
-      status: 'unsubscribed',
-      reason: 'telefonisch am 30.08.',
-      registeredAt: '2026-08-30T10:00:00.000Z',
-    },
-    {
-      consentId: 's2',
-      email: 'selbst@example.com',
-      status: 'spam_reported',
-      reason: null,
-      registeredAt: '2026-07-03T10:00:00.000Z',
-    },
-  ];
-
   function arrange() {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: unknown) => {
         const path = String(input);
-        if (path.includes('/api/auth/csrf'))
-          return new Response(JSON.stringify({ csrfToken: 'abc' }), { status: 200 });
-        if (path.includes('/api/auth/me'))
-          return new Response(JSON.stringify(STATE), { status: 200 });
-        if (path.includes('/api/broadcast/counters'))
+        if (path.includes('/api/auth/csrf')) return new Response(JSON.stringify({ csrfToken: 'abc' }), { status: 200 });
+        if (path.includes('/api/auth/me')) return new Response(JSON.stringify(STATE), { status: 200 });
+        if (path.includes('/api/settings/apps'))
           return new Response(
-            JSON.stringify({ templates: 2, confirmed: 128, blocked: 2 }),
+            JSON.stringify([{ id: 'a1', slug: 'termind', name: 'Termind', demoEnabled: true, trialDays: 14, iconUrl: null, subscriptionCount: 1, subscriptionsByPhase: {} }]),
             { status: 200 },
           );
-        if (path.includes('/api/broadcast/blocklist'))
-          return new Response(JSON.stringify(BLOCK), { status: 200 });
-        if (path.includes('/api/broadcast/templates'))
-          return new Response(JSON.stringify(TEMPLATES), { status: 200 });
-        if (path.includes('/api/broadcast/recipients'))
+        if (path.includes('/api/broadcast/notices/preview'))
           return new Response(
-            JSON.stringify({
-              count: 1,
-              notice: 'Stand jetzt.',
-              recipient: [
-                {
-                  consentId: 'e1',
-                  email: 'm.kessler@example.com',
-                  companyId: '11111111-1111-4111-8111-111111111111',
-                  companyName: 'Solawi Nordost',
-                  confirmedAt: '2026-08-31T10:00:00.000Z',
-                  origin: 'Formular',
-                },
-              ],
-            }),
+            JSON.stringify({ count: 3, subject: 'Wartung', text: 'Text', html: '<html><body><p>Text</p></body></html>' }),
             { status: 200 },
           );
-        if (path.includes('/api/navigation/counters'))
-          return new Response(
-            JSON.stringify({ tasksUrgent: 0, invoicesOpen: 0 }),
-            { status: 200 },
-          );
+        if (path.includes('/api/navigation/counters')) return new Response(JSON.stringify({ tasksUrgent: 0, invoicesOpen: 0 }), { status: 200 });
         return new Response('{}', { status: 200 });
       }),
     );
@@ -591,30 +510,26 @@ describe('Etappe 5 — der Rundmail-Bereich', () => {
     window.history.pushState({}, '', '/');
   });
 
-  it('Vorlagentabelle mit Kanalpille und gesperrtem Sendeknopf', async () => {
+  it('Formular mit App-Auswahl, Betreff und Text', async () => {
     arrange();
     window.history.pushState({}, '', '/broadcast');
     const { container } = render(<App />);
-    await screen.findByRole('table');
+    await screen.findByRole('option', { name: 'Termind' });
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it('Sperrliste — Formular in einer Zeile über der Tabelle', async () => {
-    // DER HEIKLE TEIL: Das Formular hat vier Bedienelemente nebeneinander,
-    // und der Knopf steht ohne eigene Beschriftung in derselben Zeile.
+  it('Vorschau mit Empfängerzahl und eingebetteter Mail', async () => {
     arrange();
-    window.history.pushState({}, '', '/broadcast/blocklist');
+    window.history.pushState({}, '', '/broadcast');
     const { container } = render(<App />);
-    await screen.findByRole('table');
-    expect(await axe(container)).toHaveNoViolations();
-  });
-
-  it('Einwilligungen — Suche, Kennzahl und Nachweistabelle', async () => {
-    arrange();
-    window.history.pushState({}, '', '/broadcast/consents');
-    const { container } = render(<App />);
-    await screen.findByRole('table');
-    expect(await axe(container)).toHaveNoViolations();
+    await screen.findByRole('option', { name: 'Termind' });
+    fireEvent.change(screen.getByLabelText('App'), { target: { value: 'termind' } });
+    fireEvent.change(screen.getByLabelText('Betreff'), { target: { value: 'Wartung' } });
+    fireEvent.change(screen.getByLabelText('Text'), { target: { value: 'Text' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Vorschau' }));
+    await screen.findByRole('button', { name: 'Mitteilung versenden …' });
+    // Der eingebettete Rahmen (srcDoc) ist in jsdom nicht prüfbar; er wird vom Server gebaut und ist abgeschottet.
+    expect(await axe(container, { iframes: false })).toHaveNoViolations();
   });
 });
 

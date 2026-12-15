@@ -1,5 +1,8 @@
 # Rename-Glossar: Deutsch -> Englisch (verbindlich)
 
+> Stand der Umbenennung. Stufe 5 hat Aufnahmeformular (`intake`), Newsletter und Einwilligungen (`consent`) sowie die Rundmail-Vorlagen
+> (`template`) entfernt; ihre Zeilen unten sind nur noch Geschichte. Die Mitteilungen je App heissen `broadcast/notice`.
+
 Dieses Dokument ist die einzige Quelle der Wahrheit fuer die Umbenennung von saas-instant
 (`apps/control`, `packages/shared`, `packages/ui`). Alle Agenten halten sich daran. Fehlt ein Begriff,
 waehlt der Agent einen naheliegenden englischen Begriff, haelt ihn im ganzen eigenen Bereich einheitlich

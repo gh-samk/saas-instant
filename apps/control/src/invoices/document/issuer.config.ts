@@ -238,7 +238,7 @@ export interface IssuerProfileSource {
  *
  * `read()` liefert die STARTWERTE (Umgebung > Manifest > neutrale Vorgabe) und
  * wird nur noch gebraucht, um das Firmenprofil beim ersten Zugriff einmalig zu
- * befüllen. Alles andere — Festschreiben, Dokumente, Aufnahmeformular — liest
+ * befüllen. Alles andere — Festschreiben, Dokumente — liest
  * `current()`: das in den Einstellungen gepflegte Profil.
  */
 @Injectable()

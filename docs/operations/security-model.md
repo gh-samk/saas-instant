@@ -15,7 +15,7 @@ Erinnerung oder ein Versprechen zu verlassen. Dazu gehört auch Prüfcode in
 |---|---|---|
 | **R1** | **Kein Löschpfad für Instanzen, außer der automatischen Löschung 14 Tage nach der Archivierung.** Auf Kundeninstanzen gibt es zwei Schreibvorgänge nach ausdrücklicher Bestätigung (anlegen und stoppen/archivieren) und einen automatischen: `PurgeService` löscht eine **archivierte** Instanz 14 Tage nach `archivedAt` (Coolify-Anwendung samt Volumes, `instances/<subdomain>/` im Sicherungsziel, die Zeilen in der Verwaltung; Rechnungen bleiben). Sonst gibt es keinen Codepfad, der ein Deployment oder eine Datenbank löscht, weder in der Oberfläche noch in der API noch in einem Skript. Der Backup-Agent löscht alte Sicherungsdateien nach der Aufbewahrung und auf Anweisung des Plans (`purge`) genau das Präfix `instances/<subdomain>/` (streng validierte Subdomain, nie `invoices/`), sonst nichts, nie eine Instanz und nie eine Datenbank. Die Verwaltung hat genau **eine** Datenbank (die eigene), keine zweite `DATABASE_URL` und keinen SQL-Zugang zu Kundeninstanzen. Ein Update einer Instanz (Schreibvorgang `deploy`, nur Admin mit zweitem Faktor, nur Status `active`, nur nach gelungener Sicherung) rollt einen anderen Release-Tag derselben Anwendung aus und löscht nichts; scheitert die Gesundheitsprüfung, rollt es den alten Stand wieder aus. Die Wiederherstellung einer Sicherung legt eine **neue** Instanz an und überschreibt nie eine bestehende; die Übernahme **stoppt** die alte und benennt deren Domain um (`<subdomain>-alt-<Datum>`), löscht sie aber nie. Das Datenvolumen einer Instanz überlebt jedes Stoppen. | `coolify/no-delete-path.spec.ts` prüft die abschließende Methodenliste der Schnittstelle, lässt genau ein HTTP-DELETE (`deleteApplication`) und genau einen Aufrufer (`PurgeService`) zu und sucht sonst Löschaufrufe gegen Instanz, Kennzahl, Sicherung und Audit-Log; `backup-settings/no-delete-backup.spec.ts` prüft dasselbe für den Sicherungsweg und dass der Plan Löschkandidaten nur nach Ablauf der Frist und nach der Coolify-Löschung nennt; Agent-Tests zu `purge` (Präfixgrenze, Pfadausbruch, nie `invoices/`); `build-content.spec.ts` hält Prüfcode aus dem Produktionsartefakt; im Agent hält ein Löschwächter (`storage/guard.ts`) Rechnungsarchive (`invoices/`) vom Löschen aus |
 | **R2** | **Festgeschriebene Rechnungen sind unveränderlich.** Nach dem Festschreiben existiert kein Lösch- und kein Änderungsbefehl. Der Nummernkreis ist lückenlos. Zusätzlich sperren **Datenbank-Trigger** jede Änderung und Löschung festgeschriebener Rechnungen und des Audit-Logs, unabhängig vom Anwendungscode ([gobd.md](gobd.md)). | `invoices/invoice-immutable.spec.ts` (Quellbaum), `invoice.integration.spec.ts` und `gobd.integration.spec.ts` (laufender Nachweis gegen eine echte Datenbank) |
-| **R3** | **Transaktions- und Werbemails laufen über getrennte Codepfade.** Eine Abmeldung vom Newsletter darf keine Rechnung und keinen Anmeldecode verhindern, und werbliche Mails nutzen keine Einstellung der Transaktionswege. | getrennte Dienste im Modul `mail`, Tests dazu |
+| **R3** | **Es gibt keine werbliche Mail.** Newsletter, Einwilligungen und Abmeldelinks sind entfernt; Mitteilungen je App sind Servicemails, deren Empfängerkreis allein der Server aus den Abos bestimmt. | `broadcast/notice.service.ts`, Test `broadcast/notice.integration.spec.ts` |
 | **R4** | **Nichts wird automatisch gelöscht, was Nachweise trägt; Kundendaten nur 14 Tage nach der Archivierung.** Aufgaben wie „Löschung prüfen“ sind Vorschläge, keine Handlung. Die automatische Löschung archivierter Instanzen (R1) läuft nachts bei entsperrtem Tresor, warnt die Admins 7 und 1 Tag vorher, ist mit `CONTROL_PURGE_ENABLED=nein` abschaltbar, lässt bei einem Fehler den Rest stehen (Aufgabe „Löschung fehlgeschlagen“) und lässt Rechnungen, Rechnungsarchiv und Audit-Log unangetastet; die Organisation wird ohne Rechnungen ganz, mit Rechnungen nur anonymisiert (`contactDataDelete`). Sonst einzige maschinelle Löschung im Sicherungsweg: der Agent räumt **alte Sicherungsdateien** der Instanzen und der Verwaltung nach der eingestellten Aufbewahrung auf, **nur nach einem gelungenen Lauf**, nie den neuesten Satz und **nie** Rechnungsarchive. | Aufgabenquellen im Modul `tasks` lesen nur und schreiben nichts; Agent-Tests zur Aufbewahrung und zum Löschwächter |
 | **R5** | **Kein automatischer Schreibvorgang mit Geldfolge.** Zeitgesteuerte Läufe wechseln nur Zustände ohne Geldfolge. Überfälligkeit wird abgeleitet statt geschrieben, Preisvorschläge werden nie ungefragt übernommen. | Modul `schedule` (nur Zustandswechsel ohne Geldfolge) und `tasks` |
 | **R6** | **Alles Relevante steht im Audit-Log**, auch gescheiterte Versuche. Schreiben und Protokollieren geschehen in derselben Transaktion: Was nicht protokolliert werden konnte, gilt nicht. | `audit/audit.service.spec.ts` |
@@ -140,7 +140,7 @@ Im Repository liegen nur Beispieldateien mit Platzhaltern (`.env.example`).
 | `AGENT_STATE_KEY` | verschlüsselt (AES-256-GCM) die Zugangsdaten zum Sicherungsziel im State-Volume des Agents | nur der Agent kennt ihn; die Verwaltung nicht |
 | `BACKUP_REPORT_KEY` | Umgebungsvariable des Agents für denselben Wert wie `CONTROL_BACKUP_KEY` | siehe oben |
 | `BACKUP_DB_PASSWORD` | Passwort der schreibgeschützten Datenbankrolle `backup_agent` (nur `pg_dump`) | von `install.sh` erzeugt; die Rolle legt der Einmaldienst `control-db-roles` an |
-| `CONTROL_INQUIRY_KEY` | Ausweis des Webserver-Proxys für das Newsletter-Formular (`/api/consent/subscription`) | derselbe Wert im Proxy der Webseite, mindestens 32 Zeichen; ungesetzt existiert die Route nicht (404). Die Anfrage je App (`/api/public/apps/:slug/inquiry`) nutzt den Schlüssel der App (siehe architecture.md), nicht diesen |
+| `CONTROL_INQUIRY_KEY` | Ausweis des Webserver-Proxys: nur mit ihm gilt die vom Proxy gemeldete Herkunft des öffentlichen Anfrageweges | derselbe Wert im Proxy der Webseite, mindestens 32 Zeichen. Die Anfrage je App (`/api/public/apps/:slug/inquiry`) nutzt den Schlüssel der App (siehe architecture.md), nicht diesen |
 | `CONTROL_COOLIFY_TOKEN` | Zugriff auf Coolify | eigenes Token, siehe [coolify-setup.md](coolify-setup.md) |
 | `SMTP_PASS`, `CONTROL_INSTANCE_SMTP_PASS` | Postausgang | je Rolle getrennt |
 | `PORTAL_KEY_SECRET`, `PORTAL_DB_PASSWORD` (`portal/portal.env`, nur Modus portal) | Anmeldedienst: Schlüsselmaterial und Datenbank | nicht wechseln, siehe [sso.md](sso.md) |
@@ -173,7 +173,7 @@ Grundsätze:
   (`x-inquiry-key`) und des Sicherungswegs (`x-backup-key`); der Agent
   schwärzt seine Zugangsdaten und den privaten Schlüssel in jeder Meldung und jedem Log. Ein Test schickt eine
   echte Anfrage durch den echten Logger und prüft, dass das Geheimnis nicht in der
-  Logzeile steht. Tokens in URLs (Bestätigungs- und Abmeldelinks) werden maskiert.
+  Logzeile steht. Tokens in URLs (Bestätigungslinks) werden maskiert.
   Container-Logs sind über Coolify einsehbar, ein Geheimnis darin ist kein
   Geheimnis mehr.
 - **Nicht ins Audit-Log:** Codes, Passwörter, Wiederherstellungscodes, IBAN. Es wird
@@ -199,7 +199,7 @@ eingerichtet werden, Instanz-Tokens müssen neu gesetzt werden.
 
 **Kundendaten: Feldverschlüsselung mit Tresor.** Personenbezogene und
 geschäftliche Felder der Datenbank (Organisationen, Notizen, Rechnungsinhalte und
--dokumente, Postausgang, Einwilligungen, Details im Audit-Log; die Liste steht an
+-dokumente, Postausgang, Details im Audit-Log; die Liste steht an
 einer Stelle in `crypto/encrypted-fields.ts`) werden anwendungsseitig mit
 **AES-256-GCM** verschlüsselt (`enc:v1:…` bzw. `ENC1…`). Die Kennung der Zeile und
 des Felds gehen als zusätzliche authentisierte Daten ein: ein Chiffretext lässt sich
@@ -221,11 +221,7 @@ gesperrt. Bewusst erreichbar bleiben nur Routen, die nachweislich keine
 verschlüsselten Felder lesen oder schreiben: Health und Version, `public-config` und
 das öffentliche Logo, Anmeldung und Sitzung (`auth`, `access`, `auth/sso`), der Tresor
 selbst (Status, Entsperren, Einrichten), `GET /api/internal/backup-plan` und
-`POST /api/backups` (Meldung des Backup-Agents), `GET /api/flags` und die
-Ein-Klick-Abmeldung vom Newsletter (`GET`/`POST /api/consent/unsubscribe/:token`; sie
-schreibt nur Status und Zeitstempel und trägt bei gesperrtem Tresor weder IP noch
-User-Agent ins Audit-Log ein). Gesperrt bleiben die öffentlichen Formulare (Anfrage,
-Newsletter-Eintragung, Aufnahme, Bestätigung): sie schreiben Kundendaten, und die
+`POST /api/backups` (Meldung des Backup-Agents), `GET /api/flags`. Gesperrt bleiben die öffentlichen Wege (Anfrage, Bestätigung): sie schreiben Kundendaten, und die
 gehören nicht unverschlüsselt in die Datenbank; die Webseite sieht dort 423/503.
 Der Archivweg des Agents (`/api/internal/invoice-archive`) braucht den Schlüssel
 und ist gesperrt. Beim Start mit gesperrtem Tresor geht eine Mail an alle aktiven

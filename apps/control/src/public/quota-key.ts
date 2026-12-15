@@ -1,7 +1,7 @@
 /**
  * Der Schlüssel, gegen den das Demo-Kontingent zählt.
  *
- * ABSICHTLICH ETWAS ANDERES ALS `normalisiereAdresse` (einwilligung/adresse.ts),
+ * ABSICHTLICH ETWAS ANDERES ALS `normalizeAddress` (common/address.ts),
  * und die Begründung ist die umgekehrte Richtung des Schadens:
  *
  * - Dort geht es um IDENTITÄT (Sperrliste). Zwei Adressen zusammenzulegen, die

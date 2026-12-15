@@ -8,7 +8,7 @@ import { ManifestService } from '../manifest/manifest.service';
 import { addressFrom, senderAddresses } from './sender';
 import { appMailBrand, displayName } from './mail-brand';
 import { baseUrl } from '../common/base-url';
-import { htmlFromLines, htmlFromText, linesFromFixedText, plainFromLines, transactionalLayout, type MailLine } from './layout';
+import { htmlFromLines, htmlFromText, linesFromFixedText, plainFromLines, transactionalLayout, type FramedMail, type MailLine } from './layout';
 import { buildTransport, transportEnvironment } from './transport';
 import { APP_MAIL, checkAppMail, renderAppMail, SECRET_PLACEHOLDERS } from './app-mail-templates';
 import type { AppMailKind } from '.prisma/control-client';
@@ -53,9 +53,8 @@ export type ErrorClass =
    *
    * Eigene Klasse, weil nodemailer für Absender- und Empfängerabsage denselben
    * Code `EENVELOPE` benutzt. Vorher wurde beides als Empfängerabsage gewertet
-   * — ein falsch gesetzter Envelope-From hätte nach drei Rundmails den
-   * gesamten Verteiler stillgelegt, obwohl die Empfänger nichts damit zu tun
-   * hatten.
+   * — ein falsch gesetzter Envelope-From hätte Mails an Empfänger scheitern
+   * lassen, obwohl die Empfänger nichts damit zu tun hatten.
    */
   | 'absender_abgewiesen'
   /** Der Gegenüber hat DIESE EMPFÄNGERADRESSE abgelehnt (`RCPT TO`). */
@@ -148,9 +147,8 @@ const SENDER_REJECTION = [
  *
  * WARUM DAS MEHR IST ALS EINE FALSCHE ANZEIGE: `empfaenger_abgewiesen` ist
  * die einzige Klasse auf der Whitelist, die gegen die Empfängeradresse
- * zählt — und nach drei Fehlversuchen legt die Rundmail-Warteschlange eine
- * Adresse still, aus `hart_abgewiesen` ohne Rückweg. Ein falsch gesetzter
- * Rückweg hätte so nach drei Rundmails den gesamten Verteiler gelöscht,
+ * zählt — und nach drei Fehlversuchen gibt die Mitteilungs-Warteschlange die Mail auf. Ein falsch gesetzter
+ * Rückweg hätte so bei jeder Mitteilung alle Zeilen scheitern lassen,
  * obwohl kein einziger Empfänger je abgelehnt worden war. Genau dieser
  * Schaden ist unter [K1] schon einmal beschrieben worden; die damalige
  * Lehre — im Zweifel auf UNSERE Seite — wird hier zu Ende geführt.
@@ -212,13 +210,7 @@ interface Transport {
   sender: string;
 }
 
-/**
- * Welche Absenderadresse eine Transaktionsmail trägt.
- *
- * Bewusst nur zwei Werte und KEIN Wert für den werblichen Kanal: Der liegt in
- * einem eigenen Dienst (`rundmail/werbemail.service.ts`). Ein dritter Wert
- * hier wäre der Schalter, den R3 ausschliesst.
- */
+/** Welche Absenderadresse eine Mail trägt. */
 type SenderKind = 'admin' | 'invoice';
 
 /**
@@ -239,7 +231,8 @@ type SenderKind = 'admin' | 'invoice';
  * zu verbergen, und die Betreiberin soll erfahren, dass nichts hinausging.
  */
 export class MailSendError extends BusinessError {
-  constructor() {
+  /** Die Fehlerklasse des Versuchs; fehlt sie, ist sie nicht bekannt (Prüfdoppel). */
+  constructor(readonly errorClass: ErrorClass = 'unknown') {
     super(
       'mail_versand_fehlgeschlagen',
       'Die E-Mail konnte nicht versendet werden. Bitte später erneut versuchen.',
@@ -263,15 +256,6 @@ export class MailSendError extends BusinessError {
  */
 export const PREHEADER_LOGIN_CODE =
   'Der angeforderte Anmeldecode steht in dieser Nachricht.';
-
-/**
- * Vorschautext der Mail mit dem Aufnahmelink — OHNE den Link.
- *
- * Dieselbe Überlegung wie beim Anmeldecode: Der Vorschautext ist das, was ein
- * Telefon auf dem Sperrbildschirm anzeigt, und der Link ist ein Zugang.
- */
-export const PREHEADER_INTAKE =
-  'Ein Link zum Ergänzen eurer Angaben steht in dieser Nachricht.';
 
 /**
  * Vorschautext der Mail mit dem Einrichtungslink — OHNE den Link.
@@ -315,31 +299,12 @@ export const CONFIRMATION_SUBJECT = 'Bitte bestätigt eure Anfrage';
 export const REJECTION_SUBJECT = 'Zu eurer Buchung';
 
 /**
- * Betreff der Mail mit dem Aufnahmelink.
- *
- * Konstante, weil die Karte in der Verwaltung an ihr ablesen können soll,
- * dass diese Mail hinausging — und weil zwei Wortlaute an zwei Stellen
- * auseinanderlaufen.
- */
-export const INTAKE_SUBJECT =
-  'Bitte ergänzt noch ein paar Angaben';
-
-/**
  * Betreff der Mail mit dem Einrichtungslink einer Kundeninstanz.
  *
  * Konstante, weil die Versandzeile ihn trägt und die Verwaltung daran
  * erkennt, dass diese Mail hinausging.
  */
 export const SETUP_SUBJECT = 'Eure Instanz ist bereit';
-
-/**
- * Betreff der Bestätigungsmail des Double-Opt-in.
- *
- * Als Konstante, weil `kanaltrennung.spec.ts` prüft, dass genau diese Mail
- * über den Transaktionskanal geht und keine Abmeldefusszeile trägt.
- */
-export const CONSENT_SUBJECT =
-  'Bitte bestätige deine E-Mail-Adresse';
 
 /**
  * Die Zugangsdaten der öffentlichen Demo sind nicht eingerichtet.
@@ -456,6 +421,12 @@ export class MailService {
     }
   }
 
+  /** Die Rechtslinks der App (Manifest `mail.legalLinks`), sonst die des Hauses. */
+  legalLinksOf(appSlug: string): { text: string; url: string }[] {
+    const own = this.manifest.app(appSlug)?.mail.legalLinks ?? [];
+    return own.length > 0 ? own : [...mailBrand().links];
+  }
+
   /** Produktname (`{appName}` in den Texten) und Absendername der App; ohne bekannte App die Marke der Verwaltung (Betreibername). */
   private appBrand(appSlug?: string): { name: string; senderName: string | null } {
     const app = appSlug ? this.manifest.app(appSlug) : undefined;
@@ -516,7 +487,7 @@ export class MailService {
     const addresses = senderAddresses(this.config);
     // SMTP_FROM bleibt der Vorrang für den allgemeinen Verwaltungsversand;
     // Rechnungen gehen von einer EIGENEN Adresse hinaus, damit sich ihre
-    // Zustellbarkeit von der der Rundmails trennen lässt.
+    // Zustellbarkeit von der der übrigen Mails trennen lässt.
     const sender =
       senderKind === 'invoice' ? addresses.invoice : addresses.admin;
 
@@ -820,7 +791,7 @@ export class MailService {
    * Schickt den Bestätigungslink einer Testphase- oder Buchungsanfrage (Double-Opt-in). Gibt den tatsächlich versendeten Betreff zurück.
    *
    * SIE IST EINE TRANSAKTIONSMAIL und keine Werbung (R3): Sie beantwortet eine Handlung der Empfängerin,
-   * wirbt für nichts und trägt keine Abmeldefusszeile. Erst der Klick darauf führt zum Erfassungsbogen;
+   * wirbt für nichts und trägt keine Abmeldefusszeile. Erst der Klick darauf führt weiter;
    * bis dahin entsteht keine Instanz.
    *
    * SIE ENTHÄLT KEINE ANGABEN AUS DEM FORMULAR: Wer eine fremde Adresse einträgt, soll dieser Adresse nicht
@@ -878,48 +849,6 @@ export class MailService {
     );
     if (!this.config.get<string>('SMTP_HOST')) {
       this.logger.log(`[DEV-MAIL] Absage Buchung an ${email}`);
-    }
-    return { subject: content.subject, snapshot: content.snapshot };
-  }
-
-  /**
-   * Schickt den Link zum Aufnahmeformular.
-   *
-   * =======================================================================
-   * DIE EINZIGE MAIL DIESES HAUSES, DIE EINEN ZUGANG TRÄGT
-   * =======================================================================
-   *
-   * Der Link führt zu einem Formular, in das eine IBAN eingetragen wird. Er
-   * geht deshalb ausschliesslich an `ansprechpartnerinEmail` — also an die
-   * Adresse, die bereits im Datensatz steht und die die Betreiberin bewusst
-   * dort eingetragen hat. Er wird NIE an eine Adresse geschickt, die aus einem
-   * Formular kommt.
-   *
-   * KEIN VORSCHAUTEXT MIT DEM LINK. Er steht im Mailtext, wo er hingehört,
-   * aber nicht in der Zeile, die ein Telefon auf dem Sperrbildschirm anzeigt —
-   * dieselbe Überlegung wie beim Anmeldecode und beim Demo-Passwort.
-   */
-  async sendIntakeLink(
-    email: string,
-    companyName: string,
-    link: string,
-    validDays: number,
-    appSlug: string,
-  ): Promise<SentMail> {
-    const content = await this.content('intake', appSlug, { organisation: companyName, link, tage: String(validDays) });
-    await this.send(
-      email,
-      content.subject,
-      content.text,
-      'Aufnahmelink',
-      undefined,
-      'admin',
-      PREHEADER_INTAKE,
-      appSlug,
-      content.lines,
-    );
-    if (!this.config.get<string>('SMTP_HOST')) {
-      this.logger.log(`[DEV-MAIL] Aufnahmelink an ${email}`);
     }
     return { subject: content.subject, snapshot: content.snapshot };
   }
@@ -1063,7 +992,7 @@ export class MailService {
   /**
    * Verschickt eine RECHNUNG als Transaktionsmail — mit dem PDF im Anhang.
    *
-   * Transaktionsmail und nicht werblich: Sie ist die Erfüllung eines
+   * Transaktionsmail: Sie ist die Erfüllung eines
    * Vertrages und braucht keine Einwilligung. Der Kanal steht so auch auf dem
    * `MailVersand`-Nachweis, den der Aufrufer schreibt.
    *
@@ -1116,47 +1045,26 @@ export class MailService {
   }
 
   /**
-   * DIE BESTÄTIGUNGSMAIL DES DOUBLE-OPT-IN — und warum sie hier steht.
-   *
-   * Sie geht über den TRANSAKTIONSKANAL, obwohl es um einen Newsletter geht.
-   * Das ist kein Schlupfloch, sondern die einzige mögliche Einordnung: Sie
-   * enthält keine Werbung, sondern genau eine Frage („warst du das?") und den
-   * Link, mit dem sich die Frage beantworten lässt. Ohne sie gäbe es kein
-   * bestätigtes Opt-in — sie wäre also die Voraussetzung ihrer eigenen
-   * Voraussetzung. Der BGH sieht das genauso: die reine Anforderung einer
-   * Bestätigung ist keine Werbung.
-   *
-   * WAS SIE DESHALB NICHT ENTHALTEN DARF: kein Produkthinweis, kein
-   * „übrigens", kein Angebot. Der Wortlaut steht hier im Code und nicht in
-   * `MailVorlage`, damit niemand ihn im Redaktionsbereich in eine Werbemail
-   * verwandeln kann.
-   *
-   * KEIN `MailVersand`-EINTRAG. Das ist Absicht: Eine unbestätigte Eintragung
-   * wird nach 72 Stunden gelöscht. Stünde die Adresse zusätzlich in einer
-   * Versandzeile, überlebte sie die Löschung, und die Löschung wäre eine
-   * Behauptung. Der Nachweis dieser Mail ist der Token in der
-   * Einwilligungszeile — und der verschwindet mit ihr.
+   * Der Wortlaut einer Mitteilung der Betreiberin an die Kontaktadresse einer Organisation: ihr Text plus fester Fußtext,
+   * der sagt, warum die Mail kommt. Eine Servicemitteilung, keine Werbung: kein Abmeldelink. Betreff und Text sind
+   * Freitext der Betreiberin und bleiben reiner Text (ohne Struktur und Knöpfe). Der Rückgabewert ist zugleich der
+   * Nachweis im Mail-Protokoll und der Text, der hinausgeht.
    */
-  async sendConsentConfirmation(
-    email: string,
-    confirmationLink: string,
-    validHours: number,
-  ): Promise<void> {
-    // Der Newsletter gehört zu keiner App; die Bestätigung entfällt in Stufe 5. Bis dahin geht ohne App nichts hinaus.
-    this.requireApp(undefined);
-    const text =
-      `Hallo,\n\n` +
-      `für diese Adresse wurde der ${mailBrand().name}-Newsletter angefordert. Damit ` +
-      `wir dir schreiben dürfen, brauchen wir eine Bestätigung von dir:\n\n` +
-      `[[Newsletter bestätigen|${confirmationLink}]]\n\n` +
-      `Der Link ist ${validHours} Stunden gültig. Wird er nicht benutzt, ` +
-      `löschen wir die Eintragung wieder — vollständig und ohne Rückfrage.\n\n` +
-      `Warst du das nicht, musst du nichts tun. Ohne deinen Klick geht von ` +
-      `uns keine einzige Mail an diese Adresse.\n`;
-    await this.send(email, CONSENT_SUBJECT, text, 'Einwilligung', undefined, 'admin', undefined, undefined, linesFromFixedText(text));
-    if (!this.config.get<string>('SMTP_HOST')) {
-      this.logger.log(`[DEV-MAIL] Bestätigungslink an ${email}`);
-    }
+  noticeText(text: string, appSlug: string): string {
+    this.requireApp(appSlug);
+    return `${text.trimEnd()}\n\nDu bekommst diese Mitteilung, weil deine Organisation ${this.appBrand(appSlug).name} nutzt.\n`;
+  }
+
+  /** Die Mitteilung, wie sie ankäme (Design der App), für die Vorschau. `text` kommt aus `noticeText`. */
+  noticePreview(subject: string, text: string, appSlug: string): FramedMail {
+    this.requireApp(appSlug);
+    return transactionalLayout({ subject, html: htmlFromText(text), text, brand: this.frameBrand(appSlug) });
+  }
+
+  /** Verschickt eine Mitteilung im Design und mit dem Absendernamen der App. `text` kommt aus `noticeText`. */
+  async sendAppNotice(email: string, subject: string, text: string, appSlug: string): Promise<void> {
+    this.requireApp(appSlug);
+    await this.send(email, subject, text, 'Mitteilung', undefined, 'admin', undefined, appSlug);
   }
 
   /**
@@ -1233,11 +1141,9 @@ export class MailService {
       this.logger.error(
         `${subjectKind} an ${email} konnte nicht versendet werden: ${reason}`,
       );
-      this.lastError = {
-        timestamp: new Date(),
-        errorClass: classify(error, reason),
-      };
-      throw new MailSendError();
+      const errorClass = classify(error, reason);
+      this.lastError = { timestamp: new Date(), errorClass };
+      throw new MailSendError(errorClass);
     }
     this.lastError = null;
   }

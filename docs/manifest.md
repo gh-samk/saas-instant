@@ -49,7 +49,7 @@ Startwerte für den Ablauf dieser App. Alles optional.
 
 ## `mail`
 
-Absender und Rahmen aller Mails der Verwaltung (Anmeldecodes, Rechnungen, Rundmails, Instanz-Einladungen). Alle Felder unten stehen in `admin.yaml`. **Im App-Manifest** stehen unter `mail` `senderName` (Absendername der App, Vorgabe `product.name`; er ersetzt den `senderName` der Verwaltung, soweit eine App gemeint ist) und die Markenwerte aus dem Abschnitt „App-Rahmen“ unten. Die Mailtexte selbst sind in v1 deutsch und nicht über das Manifest änderbar.
+Absender und Rahmen aller Mails der Verwaltung (Anmeldecodes, Rechnungen, Instanz-Einladungen). Alle Felder unten stehen in `admin.yaml`. **Im App-Manifest** stehen unter `mail` `senderName` (Absendername der App, Vorgabe `product.name`; er ersetzt den `senderName` der Verwaltung, soweit eine App gemeint ist) und die Markenwerte aus dem Abschnitt „App-Rahmen“ unten. Die Mailtexte selbst sind in v1 deutsch und nicht über das Manifest änderbar.
 
 | Feld | Typ | Vorgabe | Bedeutung |
 |---|---|---|---|
@@ -65,7 +65,7 @@ Absender und Rahmen aller Mails der Verwaltung (Anmeldecodes, Rechnungen, Rundma
 
 ### App-Rahmen der Kundenmails (`apps/<slug>.yaml`, Abschnitt `mail`)
 
-Jede Mail, die im Namen einer App an Interessierte und Kundinnen und Kunden geht (Bestätigung, Demo-Zugang, Absage, Aufnahmelink, Einrichtungslink, Testphase, Pause), hat überall denselben Aufbau, erscheint aber in der Gestaltung der App. Alle Felder sind optional. Setzt eine App **keinen** dieser Werte (und hat kein PNG-Icon), bleibt es beim Rahmen der Verwaltung. Mails ohne App (Anmeldecodes, Rechnungen, Zahlungserinnerungen, Newsletter-Bestätigung, Rundmails) tragen immer den Rahmen der Verwaltung, denn sie gehören keiner App.
+Jede Mail, die im Namen einer App an Interessierte und Kundinnen und Kunden geht (Bestätigung, Demo-Zugang, Absage, Einrichtungslink, Testphase, Pause, Mitteilungen je App), hat überall denselben Aufbau, erscheint aber in der Gestaltung der App. Alle Felder sind optional. Setzt eine App **keinen** dieser Werte (und hat kein PNG-Icon), bleibt es beim Rahmen der Verwaltung. Mails ohne App (Anmeldecodes, Rechnungen, Zahlungserinnerungen) tragen immer den Rahmen der Verwaltung, denn sie gehören keiner App.
 
 | Feld | Typ | Bedeutung |
 |---|---|---|
@@ -78,7 +78,7 @@ Jede Mail, die im Namen einer App an Interessierte und Kundinnen und Kunden geht
 
 Das **Icon** ist `product.icon`. Es erscheint im Mailkopf nur, wenn es ein **PNG** ist (SVG zeigen viele Mailprogramme nicht, WebP nicht überall) und die Verwaltung unter einer `https`-Adresse erreichbar ist (`CONTROL_MAIL_BASE_URL` bzw. `CONTROL_APP_URL`). Die Mail verweist auf `GET /api/apps/<slug>/mail-icon.png`; die Route ist öffentlich, liefert nur dieses Markenbild und kennt keine Empfängerkennung. Der Abruf steht im Zugriffslog der Verwaltung. Die Route verrät über 200/404, welche App-Slugs mit PNG-Icon existieren; das ist gewollt, denn Slugs sind nicht geheim (sie stehen in den öffentlichen Anfrage-Adressen `/api/public/apps/<slug>/inquiry` der Webseiten). Alle Werte werden beim Einsetzen in die Mail escaped.
 
-Die Umgebung hat bei Absendern Vorrang: `SMTP_FROM`, `MAIL_SENDER_INVOICE`, `MAIL_SENDER_BROADCAST`, `MAIL_RETURN_PATH`. **Achtung:** Das mitgelieferte `docker-compose.yml` gibt `SMTP_FROM` immer an den Container weiter, bei fehlendem Wert in der `.env` als leeren Text, und ein leerer Wert gilt als gesetzt. Dann greifen `senderName` und `senderAddress` nicht. Tragen Sie `SMTP_FROM` deshalb in der `.env` ein.
+Die Umgebung hat bei Absendern Vorrang: `SMTP_FROM`, `MAIL_SENDER_INVOICE`, `MAIL_RETURN_PATH`. **Achtung:** Das mitgelieferte `docker-compose.yml` gibt `SMTP_FROM` immer an den Container weiter, bei fehlendem Wert in der `.env` als leeren Text, und ein leerer Wert gilt als gesetzt. Dann greifen `senderName` und `senderAddress` nicht. Tragen Sie `SMTP_FROM` deshalb in der `.env` ein.
 
 ## `billing`
 

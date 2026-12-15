@@ -11,7 +11,7 @@ import { FlagPublicController } from '../feature-flags/flag-public.controller';
 import { BackupController } from '../instances/backup.controller';
 import { InternalBackupPlanController } from '../instances/internal-backup-plan.controller';
 import { PublicConfigController } from '../manifest/public-config.controller';
-import { ConsentPublicController } from '../consent/consent-public.controller';
+import { RegistrationPublicController } from '../registration/registration-public.controller';
 import { PublicController } from '../public/public.controller';
 import { CompanyController } from '../companies/company.controller';
 import { SsoController } from '../sso/sso.controller';
@@ -137,8 +137,6 @@ describe('Ausnahmen von der Tresor-Sperre (Bestandsliste)', () => {
     ['InternalBackupPlanController.get', InternalBackupPlanController.prototype.get],
     ['BackupController.report', BackupController.prototype.report],
     ['FlagPublicController.state', FlagPublicController.prototype.state],
-    ['ConsentPublicController.unsubscribeClick', ConsentPublicController.prototype.unsubscribeClick],
-    ['ConsentPublicController.unsubscribeOneClick', ConsentPublicController.prototype.unsubscribeOneClick],
   ])('%s ist mit Begründung markiert', (_name, handler) => {
     expect(typeof reason(handler)).toBe('string');
     expect((reason(handler) as string).length).toBeGreaterThan(20);
@@ -205,8 +203,8 @@ describe('Ausnahmen von der Tresor-Sperre (Bestandsliste)', () => {
   it.each([
     ['VaultController.addPassphrase', VaultController.prototype.addPassphrase],
     ['VaultController.entries', VaultController.prototype.entries],
-    ['ConsentPublicController.confirmation', ConsentPublicController.prototype.confirmation],
-    ['ConsentPublicController.confirmationPage', ConsentPublicController.prototype.confirmationPage],
+    ['RegistrationPublicController.confirmation', RegistrationPublicController.prototype.confirmation],
+    ['RegistrationPublicController.confirmationPage', RegistrationPublicController.prototype.confirmationPage],
     ['PublicController (Anfrage)', PublicController],
     ['CompanyController', CompanyController],
   ])('%s bleibt gesperrt', (_name, target) => {

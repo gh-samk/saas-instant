@@ -93,11 +93,8 @@ describe('`null` geht als JSON über die Leitung', () => {
     };
     scan(root);
 
-    // Beide bekannt, beide gedeckt. Kommt eine dritte dazu, fällt der Test
+    // Bekannt und gedeckt. Kommt eine weitere dazu, fällt der Test
     // auf — und wer ihn liest, weiss sofort, warum es ihn gibt.
-    expect(found.sort()).toEqual([
-      'broadcast.controller.ts',
-      'instance.controller.ts',
-    ]);
+    expect(found.sort()).toEqual(['instance.controller.ts']);
   });
 });

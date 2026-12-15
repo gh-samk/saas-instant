@@ -63,15 +63,6 @@ describe('Der gemeinsame Mailrahmen', () => {
     expect(html).toContain(houseFooter().html);
   });
 
-  it('stellt einen Zusatz ÜBER die Hausangaben, in HTML und Text', () => {
-    applyBrand();
-    const html = mailDocument({ ...PARTS, extraFooterHtml: '<p>ZUSATZ</p>' });
-    expect(html.indexOf('ZUSATZ')).toBeLessThan(html.indexOf(escapeMailText(HOUSE_DETAILS[0])));
-
-    const text = mailText('Rumpf', 'ZUSATZ');
-    expect(text.indexOf('ZUSATZ')).toBeLessThan(text.indexOf(HOUSE_DETAILS[0]));
-  });
-
   it('hängt die Hausangaben an den Textteil — mit ausgeschriebenen Adressen', () => {
     applyBrand();
     const text = mailText('Hallo,\n\nRumpf.\n\n\n');
@@ -112,7 +103,7 @@ describe('Der Mailrahmen mit der Marke einer App', () => {
     expect(html).toContain('App-Anbieter&nbsp;&amp;&nbsp;Co');
     expect(html).toContain('href="https://app.example/impressum/"');
     expect(html).not.toContain('Beispiel GmbH');
-    expect(mailText('Rumpf', undefined, APP)).toBe('Rumpf\n\nApp-Anbieter & Co\n\nhttps://app.example/impressum/');
+    expect(mailText('Rumpf', APP)).toBe('Rumpf\n\nApp-Anbieter & Co\n\nhttps://app.example/impressum/');
   });
 
   it('lässt die Mail ohne App-Marke unverändert im Rahmen des Hauses', () => {

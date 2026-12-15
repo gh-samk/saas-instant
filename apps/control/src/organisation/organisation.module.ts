@@ -10,13 +10,13 @@ import { OrganisationSyncService } from './organisation-sync.service';
 
 /**
  * Instanz-Vertrag 2: die Drehscheibe für die Organisationsdaten, die Kontaktadresse als Schlüssel und die Vertragsprüfung.
- * Hängt von keinem Fachmodul ab (nur Mail), damit Organisation, Instanzen, Aufnahme und Einstellungen es importieren können.
+ * Hängt von keinem Fachmodul ab (nur Mail), damit Organisation, Instanzen und Einstellungen es importieren können.
  */
 @Module({
   imports: [MailModule],
   controllers: [OrganisationController],
   providers: [
-    // Der Mandatswortlaut und die Gläubigerdaten der Betreiberin, dieselben wie auf der Rechnung (wie im Aufnahmemodul).
+    // Der Mandatswortlaut und die Gläubigerdaten der Betreiberin, dieselben wie auf der Rechnung.
     IssuerConfigService,
     OrganisationSyncService,
     ContactEmailService,

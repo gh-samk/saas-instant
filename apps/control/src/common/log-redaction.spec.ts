@@ -94,28 +94,6 @@ describe('Redaktion des Anwendungslogs', () => {
     expect(line).toContain('POST');
   });
 
-  it('schreibt den Abmelde-Token aus dem Pfad NICHT ins Log', () => {
-    const line = logLineFor({
-      method: 'POST',
-      url: `/api/consent/unsubscribe/${LOGOUT_TOKEN}`,
-      headers: { 'user-agent': 'Mozilla/5.0' },
-    });
-
-    expect(line).not.toContain(LOGOUT_TOKEN);
-    expect(line).toContain(MASK);
-  });
-
-  it('schreibt den Bestätigungs-Token aus dem Pfad NICHT ins Log', () => {
-    const line = logLineFor({
-      method: 'GET',
-      url: `/api/consent/confirmation/${LOGOUT_TOKEN}`,
-      headers: { 'user-agent': 'Mozilla/5.0' },
-    });
-
-    expect(line).not.toContain(LOGOUT_TOKEN);
-    expect(line).toContain(MASK);
-  });
-
   it('schreibt den Token aus dem Referer NICHT ins Log', () => {
     const line = logLineFor({
       method: 'POST',
@@ -141,7 +119,7 @@ describe('Redaktion des Anwendungslogs', () => {
 
 describe('Redaktion der Registrierungs-Token', () => {
   const CONFIRM_TOKEN = 'GEHEIM-bestaetigungstoken';
-  const INTAKE_TOKEN = 'GEHEIM-bogentoken';
+  const REDIRECT_TOKEN = 'GEHEIM-weiterleitungstoken';
 
   it('schreibt den Bestätigungs-Token aus Pfad und Referer NICHT ins Log', () => {
     const line = logLineFor({
@@ -153,7 +131,7 @@ describe('Redaktion der Registrierungs-Token', () => {
     expect(line).toContain(`/api/registration/confirm/${MASK}`);
   });
 
-  it('schreibt den Bogen-Token der 303-Weiterleitung (Location) NICHT ins Log', async () => {
+  it('schreibt den Token der 303-Weiterleitung (Location) NICHT ins Log', async () => {
     let output = '';
     const stream = new Writable({
       write(piece, _encoding, done) {
@@ -168,7 +146,7 @@ describe('Redaktion der Registrierungs-Token', () => {
     const server = createServer((req, res) => {
       logger(req, res);
       res.statusCode = 303;
-      res.setHeader('Location', `/api/intake/${INTAKE_TOKEN}`);
+      res.setHeader('Location', `/api/registration/confirm/${REDIRECT_TOKEN}`);
       res.end();
     });
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -181,8 +159,8 @@ describe('Redaktion der Registrierungs-Token', () => {
 
     expect(response.status).toBe(303);
     expect(output).toContain('"statusCode":303');
-    expect(output).not.toContain(INTAKE_TOKEN);
+    expect(output).not.toContain(REDIRECT_TOKEN);
     expect(output).not.toContain(CONFIRM_TOKEN);
-    expect(output).toContain(`/api/intake/${MASK}`);
+    expect(output).toContain(`/api/registration/confirm/${MASK}`);
   });
 });

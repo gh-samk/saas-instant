@@ -16,6 +16,9 @@ only its masked form. An admin runs "Vertrag prüfen" against a probe instance b
 - Abgeglichen wird je Feld gegen den Stand, den die Verwaltung dieser Instanz zuletzt geschickt hat. Ändern zwei Stellen
   dasselbe Feld, gewinnt die **spätere** Änderung (`meta.changedAt`); der überschriebene Wert steht im Verlauf der Organisation
   („Abgleich …"), nicht im Audit-Log.
+- **Startstand:** Beim ersten Abgleich einer Instanz (Verwaltung kennt noch keinen Stand von ihr) schreibt die Verwaltung ihre Werte in
+  die Instanz und füllt leere Felder. Weicht ein Wert ab und hat keine Seite einen Zeitpunkt, gewinnt die Verwaltung; spätere
+  Änderungen gewinnen nach Zeitpunkt. Der Änderungszeitpunkt der Organisation läuft nie rückwärts.
 - Die Verwaltung holt **zuerst** (`GET`), führt zusammen und schreibt (`PUT`) nur, wenn sich der Stand der Instanz vom
   Ergebnis unterscheidet. Eine Änderung, die gerade in der Instanz geschieht, wird deshalb nicht blind überschrieben, und die
   Quelle bekommt ihre eigene Änderung nicht zurück.
@@ -236,5 +239,4 @@ export async function notifyHub() {
 - Scheitert die erste Übergabe an eine neue Instanz, geht die Einrichtungsmail trotzdem hinaus. Die Übergabe wird im Hintergrund wiederholt. Ist sie bis zur Einrichtung nicht angekommen, fragt die App die Daten selbst ab.
 - Eine Registrierung mit bereits bekannter Adresse verlangt bei allen Apps eine Bestätigung per Link, auch bei Apps ohne Vertrag 2.
 - Die Wiederholungen laufen über eine eigene Warteschlange (`OrganisationSync`), nicht über den Postausgang für Mails.
-- Die erste Kontaktadresse einer Organisation aus dem Aufnahmeformular gilt ohne Bestätigung. Das Formular entfällt in Stufe 5.
 - Eine Meldung bei gesperrtem Tresor wird ohne Signatur vorgemerkt. Sie kann nur einen Abgleich anstoßen, und dieser holt mit dem eigenen Token.

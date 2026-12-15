@@ -1,7 +1,7 @@
 import { Controller, Get, Headers, HttpCode, HttpException, HttpStatus, Param, Post, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
-import { page } from '../consent/pages';
+import { page } from '../common/pages';
 import { WithoutCsrf } from '../common/decorators/without-csrf.decorator';
 import { AllowWhileLocked } from '../vault/allow-while-locked.decorator';
 import { ContactEmailService } from './contact-email.service';

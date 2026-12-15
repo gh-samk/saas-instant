@@ -4,7 +4,6 @@ import { errorText } from '../lib/api-client';
 import {
   changeCompanyStatus,
   addNote,
-  type IntakeLinkSend,
   type CompanyStatus,
 } from '../lib/api';
 import { COMPANY_STATUS, STATUS_ORDER } from '../lib/company-status';
@@ -41,15 +40,8 @@ export function StatusChangeDialog({
   companyId: string;
   currentStatus: CompanyStatus;
   onClose: () => void;
-  /**
-   * `versand` ist das Ergebnis des automatischen Aufnahmelink-Versands —
-   * `null`, wenn bei diesem Wechsel nichts zu versenden war. Die Seite macht
-   * daraus EINEN Hinweis, keinen Dauerzustand.
-   */
-  onChanged: (
-    notice: string | null,
-    send: IntakeLinkSend | null,
-  ) => void;
+  /** `notice` ist ein Hinweis, der den Erfolg ersetzt (z. B. die Begründung ließ sich nicht als Notiz speichern); sonst `null`. */
+  onChanged: (notice: string | null) => void;
 }) {
   const t = useT();
   const [newStatus, setNewStatus] = useState<CompanyStatus>(currentStatus);
@@ -76,10 +68,7 @@ export function StatusChangeDialog({
     setLoading(true);
     setError(null);
     try {
-      const changed = await changeCompanyStatus(
-        companyId,
-        newStatus,
-      );
+      await changeCompanyStatus(companyId, newStatus);
       let notice: string | null = null;
       if (reason.trim() !== '') {
         try {
@@ -92,7 +81,7 @@ export function StatusChangeDialog({
             t('components.statusChangeDialog.text');
         }
       }
-      onChanged(notice, changed.intakeLink);
+      onChanged(notice);
     } catch (f) {
       setError(errorText(f, t('components.statusChangeDialog.text2')));
     } finally {

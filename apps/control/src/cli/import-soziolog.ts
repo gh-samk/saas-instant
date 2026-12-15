@@ -3,7 +3,6 @@ import { userInfo } from 'os';
 import { createInterface } from 'readline';
 import { HttpException } from '@nestjs/common';
 import {
-  ConsentStatus,
   InquiryKind,
   InquiryOutcome,
   PaymentInterval,
@@ -20,7 +19,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { VaultService } from '../vault/vault.service';
 
 /**
- * Übernimmt Organisation, Anfrage, Notiz und Einwilligung aus einer
+ * Übernimmt Organisation, Anfrage und Notiz aus einer
  * wiederhergestellten alten SozioLog-Verwaltungsdatenbank (SOURCE_DATABASE_URL)
  * in diese Verwaltung (DATABASE_URL), im laufenden control-Container:
  *
@@ -74,13 +73,6 @@ const SOURCE: Record<string, Source> = {
   empfehlung: 'referral',
   veranstaltung: 'event',
 };
-const CONSENT_STATUS: Record<string, ConsentStatus> = {
-  unbestaetigt: 'unconfirmed',
-  bestaetigt: 'confirmed',
-  abgemeldet: 'unsubscribed',
-  hart_abgewiesen: 'hard_bounced',
-  spam_gemeldet: 'spam_reported',
-};
 const INQUIRY_KIND: Record<string, InquiryKind> = { demo: 'demo', pilot: 'trial' };
 const INQUIRY_OUTCOME: Record<string, InquiryOutcome> = {
   zugangsdaten_gesendet: 'credentials_sent',
@@ -131,13 +123,10 @@ interface OrganisationRow {
   sepaMandatTextImWortlaut: string | null;
   sepaMandatErteiltAm: Date | null;
   sepaMandatIp: string | null;
-  aufnahmeAbgeschlossenAm: Date | null;
-  aufnahmelinkVersendetAm: Date | null;
   beschlussdatumPilot: Date | null;
   ueberpruefungsterminAm: Date | null;
   ueberpruefungErledigtAm: Date | null;
   instanzStartAm: Date | null;
-  newsletterEinwilligungStatus: string | null;
   herkunft: string | null;
   notizen: string | null;
   erstelltAm: Date;
@@ -159,26 +148,6 @@ interface NotizRow {
   erstelltAm: Date;
   folge: bigint;
 }
-interface EinwilligungRow {
-  id: string;
-  email: string;
-  organisationId: string | null;
-  status: string;
-  angemeldetAm: Date | null;
-  ipBeiAnmeldung: string | null;
-  formulartextImWortlaut: string;
-  bestaetigtAm: Date | null;
-  bestaetigungsToken: string | null;
-  abgemeldetAm: Date | null;
-  abmeldeToken: string | null;
-  ipBeiBestaetigung: string | null;
-  quelle: string | null;
-  bestaetigungsmailAm: Date | null;
-  bestaetigungsmailZaehler: number;
-  stillgelegtAm: Date | null;
-  sperrAnlass: string | null;
-}
-
 /** Die Schlüssel erzwingt tsc: genau die Felder der Zeilenform, keins mehr, keins weniger. */
 const columnsOf = <T>(columns: { [K in keyof T]-?: true }): string[] => Object.keys(columns);
 
@@ -194,11 +163,11 @@ const TABLES = {
       stellvertretungFunktion: true, status: true, letzterStatuswechselAm: true, preisstufe: true,
       abweichenderBetrag: true, zahlungsweise: true, zahlungsart: true, sepaMandatsreferenz: true,
       sepaMandatsdatum: true, iban: true, bic: true, kontoinhaberin: true, sepaMandatTextImWortlaut: true,
-      sepaMandatErteiltAm: true, sepaMandatIp: true, aufnahmeAbgeschlossenAm: true, aufnahmelinkVersendetAm: true,
+      sepaMandatErteiltAm: true, sepaMandatIp: true,
       beschlussdatumPilot: true, ueberpruefungsterminAm: true, ueberpruefungErledigtAm: true, instanzStartAm: true,
-      newsletterEinwilligungStatus: true, herkunft: true, notizen: true, erstelltAm: true, aktualisiertAm: true,
+      herkunft: true, notizen: true, erstelltAm: true, aktualisiertAm: true,
     }),
-    enums: ['status', 'zahlungsweise', 'zahlungsart', 'newsletterEinwilligungStatus', 'herkunft'],
+    enums: ['status', 'zahlungsweise', 'zahlungsart', 'herkunft'],
   },
   Anfrage: {
     columns: columnsOf<AnfrageRow>({ id: true, organisationId: true, art: true, folge: true, eingegangenAm: true }),
@@ -209,15 +178,6 @@ const TABLES = {
       id: true, organisationId: true, datum: true, text: true, vomSystem: true, erstelltAm: true, folge: true,
     }),
     enums: [] as string[],
-  },
-  Einwilligung: {
-    columns: columnsOf<EinwilligungRow>({
-      id: true, email: true, organisationId: true, status: true, angemeldetAm: true, ipBeiAnmeldung: true,
-      formulartextImWortlaut: true, bestaetigtAm: true, bestaetigungsToken: true, abgemeldetAm: true,
-      abmeldeToken: true, ipBeiBestaetigung: true, quelle: true, bestaetigungsmailAm: true,
-      bestaetigungsmailZaehler: true, stillgelegtAm: true, sperrAnlass: true,
-    }),
-    enums: ['status'],
   },
 };
 type SourceTable = keyof typeof TABLES;
@@ -237,6 +197,7 @@ const NOT_IMPORTED = [
   'Instanz',
   'InstanzVorschau',
   'AufnahmeZugang',
+  'Einwilligung',
   'Rechnung',
 ] as const;
 
@@ -250,7 +211,7 @@ export interface TableCount {
 
 export interface ImportResult {
   applied: boolean;
-  tables: Record<'Company' | 'Subscription' | 'Inquiry' | 'Note' | 'Consent', TableCount>;
+  tables: Record<'Company' | 'Subscription' | 'Inquiry' | 'Note', TableCount>;
   notImported: { table: string; rows: number }[];
   unmappedFields: { table: string; field: string; rows: number }[];
   lossyStatus: { id: string; from: string; to: string }[];
@@ -369,12 +330,9 @@ const companyData = (o: OrganisationRow): Prisma.CompanyUncheckedCreateInput => 
   sepaMandateText: o.sepaMandatTextImWortlaut,
   sepaMandateGrantedAt: o.sepaMandatErteiltAm,
   sepaMandateIp: o.sepaMandatIp,
-  intakeCompletedAt: o.aufnahmeAbgeschlossenAm,
-  intakeLinkSentAt: o.aufnahmelinkVersendetAm,
   pilotDecisionDate: o.beschlussdatumPilot,
   reviewDueDate: o.ueberpruefungsterminAm,
   reviewDoneAt: o.ueberpruefungErledigtAm,
-  newsletterConsentStatus: mappedOrNull('Organisation', o.id, CONSENT_STATUS, o.newsletterEinwilligungStatus),
   source: mappedOrNull('Organisation', o.id, SOURCE, o.herkunft),
   notes: o.notizen,
   createdAt: o.erstelltAm,
@@ -392,26 +350,6 @@ const subscriptionData = (o: OrganisationRow, appId: string): Prisma.Subscriptio
   lastPhaseChangeAt: o.letzterStatuswechselAm,
   createdAt: o.erstelltAm,
   updatedAt: o.aktualisiertAm,
-});
-
-const consentData = (e: EinwilligungRow): Prisma.ConsentUncheckedCreateInput => ({
-  id: e.id,
-  email: e.email,
-  companyId: e.organisationId,
-  status: mapped('Einwilligung', e.id, CONSENT_STATUS, e.status),
-  subscribedAt: e.angemeldetAm,
-  ipAtSubscription: e.ipBeiAnmeldung,
-  formText: e.formulartextImWortlaut,
-  confirmedAt: e.bestaetigtAm,
-  confirmationToken: e.bestaetigungsToken,
-  unsubscribedAt: e.abgemeldetAm,
-  unsubscribeToken: e.abmeldeToken,
-  ipAtConfirmation: e.ipBeiBestaetigung,
-  origin: e.quelle,
-  confirmationMailAt: e.bestaetigungsmailAm,
-  confirmationMailCount: e.bestaetigungsmailZaehler,
-  deactivatedAt: e.stillgelegtAm,
-  blockReason: e.sperrAnlass,
 });
 
 const noteData = (n: NotizRow): Prisma.NoteUncheckedCreateInput => ({
@@ -450,7 +388,7 @@ async function existingIds(find: (ids: string[]) => Promise<{ id: string }[]>, r
 }
 
 /** Nur die Tabellen, die der Import liest und schreibt; der Transaktionsclient hat sie ebenso. */
-type ImportDb = Pick<PrismaService, 'app' | 'company' | 'subscription' | 'inquiry' | 'note' | 'consent'>;
+type ImportDb = Pick<PrismaService, 'app' | 'company' | 'subscription' | 'inquiry' | 'note'>;
 
 const cliActor = () => `cli:${userInfo().username}`;
 
@@ -468,29 +406,17 @@ async function importAll(
   const orgs = await readTable<OrganisationRow>(source, 'Organisation');
   const inquiries = await readTable<AnfrageRow>(source, 'Anfrage');
   const notes = await readTable<NotizRow>(source, 'Notiz');
-  const consents = await readTable<EinwilligungRow>(source, 'Einwilligung');
 
   // Quell-Prüfungen in BEIDEN Modi, damit der Trockenlauf hält, was der echte Lauf einhält. Abbruch statt
-  // Überspringen: Einwilligungen sind Nachweise. Nur alte IDs in der Meldung. Token (bestaetigungsToken/abmeldeToken)
-  // sind in der alten Verwaltung @unique, Dubletten sind in der Quelle also nicht möglich und werden nicht geprüft.
+  // Überspringen. Nur alte IDs in der Meldung.
   const orgIds = new Set(orgs.map((o) => o.id));
-  for (const [table, rows] of [['Anfrage', inquiries], ['Notiz', notes], ['Einwilligung', consents]] as const) {
+  for (const [table, rows] of [['Anfrage', inquiries], ['Notiz', notes]] as const) {
     for (const r of rows) {
       if (r.organisationId !== null && !orgIds.has(r.organisationId)) {
         throw new ImportError(`${table} ${r.id}: verweist auf eine Organisation, die in der Quelle fehlt.`);
       }
     }
   }
-  const firstByEmail = new Map<string, string>();
-  for (const c of consents) {
-    const key = normalizeForIndex(c.email);
-    const first = firstByEmail.get(key);
-    if (first !== undefined) {
-      throw new ImportError(`Einwilligung ${c.id}: dieselbe E-Mail-Adresse wie Einwilligung ${first} in der Quelle (nach Normalisierung).`);
-    }
-    firstByEmail.set(key, c.id);
-  }
-
   // Eine Kontaktadresse gehört in dieser Verwaltung zu genau einer Organisation (eindeutiger Index). Dubletten werden vorab
   // gemeldet, in BEIDEN Modi und mit alten IDs, statt mitten im Schreiben an der Eindeutigkeit zu scheitern.
   const orgByEmail = new Map<string, string>();
@@ -524,7 +450,6 @@ async function importAll(
     Company: await existingIds((id) => db.company.findMany({ where: { id: { in: id } }, select: { id: true } }), orgs),
     Inquiry: await existingIds((id) => db.inquiry.findMany({ where: { id: { in: id } }, select: { id: true } }), inquiries),
     Note: await existingIds((id) => db.note.findMany({ where: { id: { in: id } }, select: { id: true } }), notes),
-    Consent: await existingIds((id) => db.consent.findMany({ where: { id: { in: id } }, select: { id: true } }), consents),
   };
   const subscriptions = new Map(
     (
@@ -540,7 +465,6 @@ async function importAll(
     Subscription: orgs.filter((r) => !subscriptions.has(r.id)),
     Inquiry: inquiries.filter((r) => !have.Inquiry.has(r.id)),
     Note: notes.filter((r) => !have.Note.has(r.id)),
-    Consent: consents.filter((r) => !have.Consent.has(r.id)),
   };
 
   // Abbildung in BEIDEN Modi: ein unbekannter Wert in der Quelle bricht auch den Trockenlauf ab (ImportError mit
@@ -551,7 +475,6 @@ async function importAll(
     Subscription: todo.Subscription.map((r) => ({ id: r.id, data: subscriptionData(r, app.id) })),
     Inquiry: todo.Inquiry.map((r) => ({ id: r.id, data: inquiryData(r) })),
     Note: todo.Note.map((r) => ({ id: r.id, data: noteData(r) })),
-    Consent: todo.Consent.map((r) => ({ id: r.id, data: consentData(r) })),
   };
 
   // Nichts ableiten: trialEndsAt/endedAt bleiben null. Der Bericht nennt aus dem ZIELZUSTAND, was dadurch nicht
@@ -575,7 +498,6 @@ async function importAll(
     for (const r of data.Subscription) await put('Organisation', r.id, () => db.subscription.create({ data: r.data }));
     for (const r of data.Inquiry) await put('Anfrage', r.id, () => db.inquiry.create({ data: r.data }));
     for (const r of data.Note) await put('Notiz', r.id, () => db.note.create({ data: r.data }));
-    for (const r of data.Consent) await put('Einwilligung', r.id, () => db.consent.create({ data: r.data }));
     // Ein Eintrag je Lauf mit Zählern, in der Transaktion; ohne neue Zeilen (Wiederholung) kein Eintrag. Zählernamen
     // meiden die Schwärzungsliste des Audit-Logs (z. B. "notes").
     const created = {
@@ -583,7 +505,6 @@ async function importAll(
       subscriptions: data.Subscription.length,
       inquiries: data.Inquiry.length,
       noteEntries: data.Note.length,
-      consents: data.Consent.length,
     };
     if (Object.values(created).some((n) => n > 0)) {
       await audit(created);
@@ -601,7 +522,6 @@ async function importAll(
       Subscription: count(orgs, todo.Subscription),
       Inquiry: count(inquiries, todo.Inquiry),
       Note: count(notes, todo.Note),
-      Consent: count(consents, todo.Consent),
     },
     lossyStatus,
     missingDates,
@@ -674,9 +594,6 @@ export function formatResult(result: ImportResult): string {
   if (!missing.length) lines.push('  (keine)');
   lines.push('', 'Konflikt "monatlich ohne Lastschrift" (Wert unverändert übernommen; die Verwaltung lehnt diese Kombination beim Speichern ab):');
   lines.push(...(result.paymentConflicts.length ? result.paymentConflicts.map((id) => `  ${id}`) : ['  (keine)']));
-  if (!result.applied) {
-    lines.push('', 'Hinweis: E-Mail-Konflikte bei Einwilligungen (Adresse im Ziel schon unter anderer ID) erkennt erst der echte Lauf; er bricht dann ab und rollt zurück.');
-  }
   return lines.join('\n') + '\n';
 }
 

@@ -1,7 +1,6 @@
 # Import der alten SozioLog-Verwaltung
 
-Dieses Dokument beschreibt, wie Organisationen, Anfragen, Notizen und
-Einwilligungen aus einer Sicherung der alten SozioLog-Verwaltung in diese
+Dieses Dokument beschreibt, wie Organisationen, Anfragen und Notizen aus einer Sicherung der alten SozioLog-Verwaltung in diese
 Verwaltung übernommen werden. Das Kommando liest eine **wiederhergestellte Kopie**
 der alten Datenbank und schreibt in die Datenbank der Verwaltung; es öffnet selbst
 keine Dump-Datei.
@@ -18,11 +17,10 @@ Lauf mit dem **Trockenlauf** durch und lesen Sie den Bericht.
 | `Organisation` | `Company` **und** `Subscription` für die App `soziolog` | Status, Preisstufe, Betrag, Zahlungsweise und Instanzstart wandern in das Abo |
 | `Anfrage` | `Inquiry` | Art `pilot` wird `trial`, die Folge bleibt 1:1 |
 | `Notiz` | `Note` | Reihenfolge nach der alten `folge` beim ersten vollständigen Lauf; später nachgelieferte Notizen werden hinten einsortiert |
-| `Einwilligung` | `Consent` | Status 1:1, alle Zeitpunkte und Nachweise |
 
 Die alte UUID wird zur ID im Ziel. Zeitstempel (`erstelltAm`, `aktualisiertAm`,
 `eingegangenAm`) und Datumsangaben bleiben erhalten. Verschlüsselte Felder
-(Namen, Adressen, Notiztexte, E-Mail-Adressen der Einwilligungen) werden beim
+(Namen, Adressen, Notiztexte) werden beim
 Schreiben wie im Betrieb verschlüsselt.
 
 ### Statusabbildung
@@ -39,7 +37,7 @@ Diese Tabellen übernimmt das Kommando nicht (der Bericht nennt die Zeilenzahl d
 Tabelle existiert): `Benutzer`, `AuditLog`, `AbgleichLauf`, `MailVersand`,
 `Geraet`, `Passkey`, `Wiederherstellungscode`, `EmailAnmeldecode`,
 `NotfallRegistrierung`, `Funktionsschalter`, `Instanz`, `InstanzVorschau`,
-`AufnahmeZugang`, `Rechnung`. Spalten der vier Quelltabellen, die das Kommando
+`AufnahmeZugang`, `Einwilligung`, `Rechnung`. Eine Einwilligung zu übernehmen gibt es nicht mehr: Newsletter und Einwilligungen sind aus der Verwaltung entfernt. Spalten der drei Quelltabellen, die das Kommando
 nicht kennt, erscheinen im Bericht mit der Zahl der Zeilen mit Wert. Der Bericht
 enthält nie Namen, Adressen oder Texte, nur alte IDs und Zahlen.
 
@@ -165,7 +163,7 @@ docker exec <container> sh -c '
 ```
 
 Ohne `--apply` wird **nichts geschrieben**. Die Ausgabe zeigt je Tabelle (`Company`,
-`Subscription`, `Inquiry`, `Note`, `Consent`) die Zahl in der Quelle, wie viele neu
+`Subscription`, `Inquiry`, `Note`) die Zahl in der Quelle, wie viele neu
 angelegt würden und wie viele schon vorhanden sind, dazu den Bericht aus
 Abschnitt 1. Prüfen Sie vor allem:
 
@@ -175,17 +173,9 @@ Abschnitt 1. Prüfen Sie vor allem:
 - Welche Abos haben kein Testende/Abrechnungsbeginn bzw. kein Ende (Abschnitt 1), und
   welche Organisationen stehen als Konflikt „monatlich ohne Lastschrift" im Bericht?
 
-**Grenzen des Trockenlaufs:** E-Mail-Konflikte bei Einwilligungen (dieselbe Adresse
-steht im Ziel schon unter anderer ID) erkennt er **nicht**, weil der Blind-Index den
-entsperrten Tresor braucht. Er meldet dann „neu" und der echte Lauf bricht ab und
-rollt zurück. Die Zeile steht auch im Bericht.
-
 Fehler **in der Quelle** bricht dagegen schon der Trockenlauf ab (mit alter ID, ohne
-Adresse): zwei Einwilligungen, deren E-Mail-Adressen nach Normalisierung (Leerraum,
-Groß-/Kleinschreibung) gleich sind, und Anfragen, Notizen oder Einwilligungen mit einer
-`organisationId`, die in der Quelle keine Organisation hat. Das Überspringen wäre bei
-Einwilligungen (Nachweisen) falsch; bereinigen Sie die Quelle und starten Sie neu.
-Doppelte Token sind in der alten Verwaltung nicht möglich (`@unique`).
+Adresse): Anfragen oder Notizen mit einer
+`organisationId`, die in der Quelle keine Organisation hat; bereinigen Sie die Quelle und starten Sie neu.
 
 **Audit:** Ein echter Lauf, der Zeilen anlegt, schreibt genau einen Audit-Eintrag
 (`data.imported`, Akteur `cli:<Benutzer>`) mit den Zählern je Tabelle, in derselben
@@ -228,8 +218,7 @@ unset PASSPHRASE
 In einem Terminal mit `docker exec -it` fragt das Kommando die Passphrase
 stattdessen verdeckt ab. Es entsperrt den Tresor im eigenen Prozess (Audit-Log:
 Akteur `cli:<OS-Benutzer>`) und schreibt dann alles in **einer Transaktion**. Ein
-Fehler in einer Zeile, etwa dieselbe E-Mail-Adresse einer Einwilligung, die es im
-Ziel schon unter anderer ID gibt, rollt alles zurück; die Meldung nennt Tabelle,
+Fehler in einer Zeile rollt alles zurück; die Meldung nennt Tabelle,
 alte ID und Fehlercode, nie die Daten.
 
 Der Lauf ist **wiederholbar**: Was die alte ID schon im Ziel hat, wird übersprungen,

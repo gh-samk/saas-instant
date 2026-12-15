@@ -110,9 +110,8 @@ describe('Vertrag Frontend <-> Backend', () => {
     // Der Test muss die bekannten Links tatsächlich gesehen haben.
     expect(found).toEqual(
       expect.arrayContaining([
-        '/api/intake/:p',
-        '/api/consent/confirmation/:p',
-        '/api/consent/unsubscribe/:p',
+        '/api/registration/confirm/:p',
+        '/api/organisation/confirm/:p',
       ]),
     );
     expect(bad).toEqual([]);

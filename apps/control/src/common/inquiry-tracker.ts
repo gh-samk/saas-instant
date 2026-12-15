@@ -28,7 +28,7 @@ import { KEY_HEADER, appKeyKnown, keyMatches } from '../public/key';
  *
  * SEIT 15.09.2026 AUCH FÜR DIE HERKUNFT IM NACHWEIS (`herkunftAusAnfrage`).
  * Vorher stand hier „niemals für das Audit-Log" – mit der Folge, dass bei
- * Anfrage, AGB-Zustimmung und Newsletter-Eintragung ausnahmslos die Adresse
+ * Anfrage und AGB-Zustimmung ausnahmslos die Adresse
  * eines Proxys gespeichert wurde (gemessen: nur private Adressen). Der
  * Nachweis war damit wertlos. Der gelesene Eintrag stammt aber nicht vom
  * Absender, sondern von UNSEREM ersten Traefik: Es ist die Gegenstelle der
@@ -62,27 +62,11 @@ import { KEY_HEADER, appKeyKnown, keyMatches } from '../public/key';
  * GENAU DIE PFADE, DIE ÜBER DAS NGINX DER WEBSEITE HEREINKOMMEN
  * ===========================================================================
  *
- * EINE LISTE UND KEINE KONSTANTE — das war [K2]. Als mit Etappe 5 der zweite
- * öffentliche Schreibweg dazukam (`/api/consent/subscription`), fiel er auf
- * `req.ip` zurück; bei `CONTROL_TRUST_PROXY=2` teilten sich damit alle
- * Besucher der Webseite weltweit ein Kontingent von fünf Anfragen je Minute.
- *
- * DIE LISTE WAR DANACH ZU BREIT — das war [W7]. `/api/consent` als
- * PRÄFIX deckte auch Bestätigung, Abmeldung und die Sperrroute ab. Die kommen
- * NICHT über das Webseiten-nginx: Ein Bestätigungslink wird direkt aus dem
- * Postfach angeklickt, die Ein-Klick-Abmeldung ruft der Mailclient selbst auf,
- * und die Sperrroute liegt hinter einer Sitzung. Ihre echte Kette ist kürzer
- * als `CONTROL_INQUIRY_TRUST_PROXY`, und dann greift `ausWeiterleitung` in die
- * Einträge hinein, die der CLIENT selbst geschrieben hat. Gemessen:
- *
- * ```
- * A) echte Kette (2 Einträge), ein Client         -> 10 von 30 mit 429
- * B) zwei vorangestellte Fantasiewerte je Anfrage ->  0 von 30 mit 429
- * C) Gegenprobe echter Anfrageweg (6 Einträge)    -> 25 von 30 mit 429
- * ```
- *
- * Mit zwei erfundenen Einträgen bekam jede Anfrage ein frisches Kontingent —
- * das Rate-Limit war auf diesen Routen wirkungslos.
+ * EINE LISTE UND KEINE KONSTANTE: Jeder öffentliche Schreibweg, der über das Webseiten-nginx hereinkommt, muss hier stehen.
+ * Fiele einer auf `req.ip` zurück, teilten sich bei `CONTROL_TRUST_PROXY=2` alle Besucher der Webseite weltweit ein
+ * Kontingent von fünf Anfragen je Minute. Wege, die NICHT über das Webseiten-nginx kommen (Links aus dem Postfach, Routen
+ * hinter einer Sitzung), gehören nicht hierher: ihre echte Kette ist kürzer als `CONTROL_INQUIRY_TRUST_PROXY`, und dann
+ * griffe `ausWeiterleitung` in Einträge, die der Client selbst geschrieben hat.
  *
  * DESHALB STEHEN HIER VOLLSTÄNDIGE ROUTENPFADE und keine Modulpräfixe. Die
  * Begründung „die einzige Route, die einen SCHLÜSSEL verlangt" gilt genau für
@@ -99,9 +83,6 @@ export const INQUIRY_PATHS = [
   // Der Anfrageweg der Webseite (Demo/Testphase). Ganzes Modul, weil jede Route
   // darin am `AnfrageSchluesselGuard` hängt.
   '/api/public',
-  // NUR die Eintragung. Bestätigung, Abmeldung und Sperre kommen nicht über
-  // das Webseiten-nginx — siehe oben.
-  '/api/consent/subscription',
 ] as const;
 
 /** Kommt die Anfrage über einen der öffentlichen Wege herein? */

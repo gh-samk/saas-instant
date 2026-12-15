@@ -193,7 +193,7 @@ describe('Phase paused', () => {
     await new ScheduleService(prisma, audit, config, pauseService()).runFrom(actor);
     expect(await phaseOf(a.subscription.id)).toBe('paused');
 
-    const subscriptions = new SubscriptionService(prisma, audit, {} as never, {} as never, undefined, undefined, pauseService());
+    const subscriptions = new SubscriptionService(prisma, audit, {} as never, undefined, undefined, pauseService());
     const staff = { userId: null, name: 'test' };
     const source = { ip: null, userAgent: null };
     await expect(subscriptions.update(a.subscription.id, { phase: 'paying' }, staff, source)).rejects.toMatchObject({ errorCode: 'phase_transition_invalid', status: 422 });

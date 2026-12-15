@@ -125,10 +125,9 @@ in Schritt 9.
    Optional, nur wenn Sie getrennte Absender wollen. Jede dieser Adressen muss in Froxlor
    existieren (Postfach, oder Alias, das dem Konto zugeordnet ist), **bevor** Sie sie in
    Schritt 7 eintragen, und liegt auf `MAIL_DOMAIN`:
-   `MAIL_SENDER_INVOICE` (Rechnungen), `MAIL_SENDER_BROADCAST` (Rundmail),
-   `MAIL_RETURN_PATH` (Rückläufer; muss **gelesen** werden), dazu `MAIL_REPLY_TO` und
-   `MAIL_UNSUBSCRIBE_MAILTO` (kein Sender-Check, aber ein Mensch muss mitlesen).
-   Ohne diese Werte nutzen Rechnung, Rundmail und Rückweg `SMTP_FROM`. Beim Start bricht
+   `MAIL_SENDER_INVOICE` (Rechnungen),
+   `MAIL_RETURN_PATH` (Rückläufer; muss **gelesen** werden), dazu `MAIL_REPLY_TO`.
+   Ohne diese Werte nutzen Rechnung und Rückweg `SMTP_FROM`. Beim Start bricht
    die Verwaltung ab, wenn `SMTP_FROM`, `MAIL_SENDER_*` oder `MAIL_RETURN_PATH` nicht auf
    `MAIL_DOMAIN` liegen. SPF, DMARC und DKIM der Domain: [billing.md](billing.md), Abschnitt 6.
 
@@ -214,7 +213,7 @@ in Schritt 9.
    | `RESTORE_DENY_PROJECTS` | optional, **vor der ersten Sicherung prüfen** | Vorgabe `coolify*,proxy,source`; echte Namen in Schritt 9.6 prüfen |
    | `SOURCE_COMMIT` | optional | Commit, der ausgerollt wird; erscheint in `/api/version` |
    | `CONTROL_INQUIRY_KEY`, `CONTROL_INQUIRY_RECIPIENT` | optional | Nur für den öffentlichen Anfrageweg der Webseite. Leer: der Weg antwortet 404 |
-   | `MAIL_SENDER_INVOICE`, `_BROADCAST`, `MAIL_RETURN_PATH`, `MAIL_REPLY_TO`, `MAIL_UNSUBSCRIBE_MAILTO`, `CONTROL_COOLIFY_OWN_APPLICATIONS`, `CONTROL_INVOICE_*` und weitere | optional, **von Hand hinzufügen** | Die Vorlage reicht sie nur durch (ungesetzt = Vorgabe des Codes oder Manifest). Coolify legt dafür keinen Eintrag an; wer einen Wert braucht, fügt die Variable mit genau diesem Namen hinzu. **Nie leer anlegen:** ein leerer Wert überstimmt das Manifest (etwa ein leerer Absender). Beschreibung: `apps/control/.env.example` |
+   | `MAIL_SENDER_INVOICE`, `MAIL_RETURN_PATH`, `MAIL_REPLY_TO`, `CONTROL_COOLIFY_OWN_APPLICATIONS`, `CONTROL_INVOICE_*` und weitere | optional, **von Hand hinzufügen** | Die Vorlage reicht sie nur durch (ungesetzt = Vorgabe des Codes oder Manifest). Coolify legt dafür keinen Eintrag an; wer einen Wert braucht, fügt die Variable mit genau diesem Namen hinzu. **Nie leer anlegen:** ein leerer Wert überstimmt das Manifest (etwa ein leerer Absender). Beschreibung: `apps/control/.env.example` |
 
    Danach prüfen: kein Pflichtwert ist leer, keiner enthält einen Satz (etwa „muss gesetzt
    sein“), jedes Geheimnis ist ein eigener Zufallswert.
@@ -551,7 +550,7 @@ der Rest dieser Tabelle ist Handarbeit.
 | control-api: `CONTROL_INQUIRY_TRUST_PROXY` | Vorgabe `2` | Vorgabe `4` | in der Coolify-Kette zwei Traefik; siehe `apps/control/.env.example` |
 | control-api: `JWT_SECRET`, `CONTROL_CONFIG_KEY`, `BACKUP_AGENT_SECRET`, `BACKUP_REPORT_KEY`, `CONTROL_BACKUP_KEY` | `:?Meldung` | `${…:-}` (leer; `CONTROL_BACKUP_KEY` aus `BACKUP_REPORT_KEY`) | wie `control-db`: kein Klartext-Satz als Geheimnis. Leer bricht den Start ab oder schaltet den Weg ab |
 | control-api: `SMTP_*`, `MAIL_DOMAIN` | `SMTP_HOST/USER/PASS/FROM` leer (`${…:-}`) bzw. durchgereicht, Port `587`, TLS `1` | `SMTP_HOST/USER/PASS`, Port, TLS gleich; `SMTP_FROM` und `MAIL_DOMAIN` nur durchgereicht | eine Vorgabe überstimmte `mail.*` im Admin-Manifest dauerhaft. Wert entweder im Manifest oder von Hand in Coolify (Schritt 7) |
-| control-api: `MAIL_SENDER_*`, `MAIL_RETURN_PATH`, `MAIL_REPLY_TO`, `MAIL_UNSUBSCRIBE_MAILTO` | durchgereicht | durchgereicht | gleich; leer überstimmt Manifest und Rückfall, deshalb nie leer |
+| control-api: `MAIL_SENDER_*`, `MAIL_RETURN_PATH`, `MAIL_REPLY_TO` | durchgereicht | durchgereicht | gleich; leer überstimmt Manifest und Rückfall, deshalb nie leer |
 | control-api: `CONTROL_COOLIFY_*`, `CONTROL_INSTANCE_SMTP_*`, `CONTROL_INSTANCE_BASE_DOMAIN` | durchgereicht | `${…:-}`, `API_URL`, `BRANCH`, `UMGEBUNG`, `SMTP_PORT` mit Vorgabe | in der Coolify-Oberfläche sichtbar; der Code behandelt leer wie ungesetzt |
 | control-api: `CONTROL_COOLIFY_OWN_APPLICATIONS` und übrige optionale Werte | durchgereicht | durchgereicht | gleich. Leer wäre schädlich: der Wert ersetzt die Liste im Manifest |
 | control-api: `RECHNUNGSDIENST_URL` | `${…-http://invoice-renderer:8080}` | fester Wert `http://invoice-renderer:8080` | leer schaltet die PDF-Erzeugung ab; Coolifys Umgang mit der Form ohne Doppelpunkt ist offen |

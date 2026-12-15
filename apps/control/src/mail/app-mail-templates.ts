@@ -35,8 +35,8 @@ export const APP_MAIL: Record<AppMailKind, AppMailDefinition> = {
       'Hallo,\n\nfür diese Adresse wurde {{anfrage}} angefragt. Bitte bestätigt kurz, dass die Anfrage von euch ' +
       'kommt:\n\n' +
       '[[Anfrage bestätigen|{{link}}]]\n\n' +
-      'Der Link ist {{tage}} Tage gültig und lässt sich einmal verwenden. Danach geht es mit ein paar ' +
-      'Angaben zu eurer Organisation weiter.\n\n' +
+      'Der Link ist {{tage}} Tage gültig und lässt sich einmal verwenden. Danach geht es weiter: Eine Testphase ' +
+      'richten wir direkt ein, eine Buchung prüfen wir zuerst und melden uns dann bei euch.\n\n' +
       'Wart ihr das nicht, müsst ihr nichts tun: Ohne euren Klick wird nichts eingerichtet.\n',
     placeholders: ['app', 'anfrage', 'link', 'tage'],
     required: ['link'],
@@ -53,21 +53,6 @@ export const APP_MAIL: Record<AppMailKind, AppMailDefinition> = {
       '[[Zur Demo|{{adresse}}]]\n',
     placeholders: ['app', 'adresse', 'nutzername', 'passwort'],
     required: ['adresse', 'nutzername', 'passwort'],
-  },
-  intake: {
-    label: 'Aufnahmelink',
-    subject: 'Bitte ergänzt noch ein paar Angaben',
-    text:
-      'Hallo,\n\nschön, dass {{organisation}} bei der Testphase von ' +
-      '{{app}} dabei ist. Damit wir eure Instanz einrichten und euch ' +
-      'Rechnungen schicken können, brauchen wir noch ein paar Angaben.\n\n' +
-      'Über diesen Link könnt ihr sie selbst eintragen — das dauert ein paar ' +
-      'Minuten und ihr könnt zwischendurch abbrechen:\n\n' +
-      '[[Angaben ergänzen|{{link}}]]\n\n' +
-      'Der Link ist {{tage}} Tage gültig und lässt sich einmal ' +
-      'ausfüllen. Wenn die Frist abläuft, schicken wir gern einen neuen.\n',
-    placeholders: ['app', 'organisation', 'link', 'tage'],
-    required: ['link'],
   },
   setup: {
     label: 'Einrichtungslink',

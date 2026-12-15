@@ -35,10 +35,10 @@ describe('Absender und Produktname je App', () => {
     });
   });
 
-  it('Aufnahmelink und Einrichtungslink tragen Absendername und Produktname der App', async () => {
+  it('Bestätigungs- und Einrichtungslink tragen Absendername und Produktname der App', async () => {
     const mail = service();
-    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, 'alpha');
-    await mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, 'beta');
+    await mail.sendRegistrationConfirmation('a@example.com', 'https://x/l', 14, 'trial', 'alpha');
+    await mail.sendRegistrationConfirmation('a@example.com', 'https://x/l', 14, 'trial', 'beta');
     await mail.sendSetupLink('a@example.com', 'Verein', 'https://x/s', 'https://i.example.com', 'beta');
 
     expect(mailbox.map((m) => m['from'])).toEqual([
@@ -54,15 +54,15 @@ describe('Absender und Produktname je App', () => {
 
   it('ein Absendername mit Sonderzeichen bleibt Anzeigename und ändert nie die Adresse', async () => {
     APPS['evil'] = { product: { name: 'Evil' }, mail: noAppBrand('Foo <spy@evil.example>') };
-    await service().sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, 'evil');
+    await service().sendRegistrationConfirmation('a@example.com', 'https://x/l', 14, 'trial', 'evil');
     expect(mailbox[0]!['from']).toEqual({ name: 'Foo <spy@evil.example>', address: 'noreply@example.com' });
     delete APPS['evil'];
   });
 
   it('ohne App oder mit unbekannter App geht nichts hinaus, statt auf die Marke der Verwaltung zu fallen', async () => {
     const mail = service();
-    await expect(mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, undefined as never)).rejects.toBeInstanceOf(MailAppUnknownError);
-    await expect(mail.sendIntakeLink('a@example.com', 'Verein', 'https://x/l', 14, 'gibt-es-nicht')).rejects.toBeInstanceOf(MailAppUnknownError);
+    await expect(mail.sendRegistrationConfirmation('a@example.com', 'https://x/l', 14, 'trial', undefined as never)).rejects.toBeInstanceOf(MailAppUnknownError);
+    await expect(mail.sendRegistrationConfirmation('a@example.com', 'https://x/l', 14, 'trial', 'gibt-es-nicht')).rejects.toBeInstanceOf(MailAppUnknownError);
     await expect(mail.sendTrialReminder('a@example.com', { subject: 's', text: 't' }, 'gibt-es-nicht')).rejects.toBeInstanceOf(MailAppUnknownError);
     expect(mailbox).toEqual([]);
   });

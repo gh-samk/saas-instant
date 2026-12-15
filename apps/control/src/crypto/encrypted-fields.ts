@@ -99,13 +99,6 @@ export const ENCRYPTED_FIELDS: Record<string, Record<string, FieldKind>> = {
     'contentSnapshot',
     'contentSnapshotHtml',
   ),
-  Consent: text(
-    'email',
-    'ipAtSubscription',
-    'ipAtConfirmation',
-    'formText',
-    'blockReason',
-  ),
   AuditLog: {
     beforeValue: 'json',
     afterValue: 'json',
@@ -130,7 +123,6 @@ export const BLIND_INDEXES: Record<string, BlindIndexSpec[]> = {
       label: 'Company.contactEmail',
     },
   ],
-  Consent: [{ source: 'email', index: 'emailIdx', label: 'Consent.email' }],
   MailDelivery: [
     {
       source: 'recipientAddress',

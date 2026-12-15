@@ -145,7 +145,6 @@ export function CompanyDeleteDialog({
                 <li>
                   {t('components.companyDeleteDialog.item5')}<span className="text-leise"> {t('components.companyDeleteDialog.label')}</span>
                 </li>
-                <li>{t('components.companyDeleteDialog.item6')}</li>
               </ul>
             </div>
 
@@ -153,8 +152,6 @@ export function CompanyDeleteDialog({
               <h3 className="mb-2 text-sm font-semibold text-text">
                 {t('components.companyDeleteDialog.heading2')}</h3>
               <ul className="list-inside list-disc text-sm text-leise">
-                <li>
-                  <span className="font-medium text-text">{t('components.companyDeleteDialog.label2')}</span> {t('components.companyDeleteDialog.item7')}</li>
                 <li>
                   {t('components.companyDeleteDialog.item8')}</li>
               </ul>

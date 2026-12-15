@@ -6,6 +6,8 @@ import {
   METHOD_METADATA,
   PATH_METADATA,
 } from '@nestjs/common/constants';
+import { BroadcastSendController } from '../../broadcast/broadcast-send.controller';
+import { EVIDENCE_ALWAYS } from '../decorators/evidence-always.decorator';
 import { WITHOUT_CSRF } from '../decorators/without-csrf.decorator';
 import { SessionGuard } from './session.guard';
 import { SecondFactorGuard } from './second-factor.guard';
@@ -48,20 +50,6 @@ const WITHOUT_SESSION: Record<string, string> = {
     'Der öffentliche Anfrageweg. An die Stelle der Sitzung tritt der ' +
     'Schlüssel im Header (AnfrageSchluesselGuard), ein eigenes Rate-Limit und ' +
     'der Honeypot.',
-  ConsentSubscriptionController:
-    'Das Anmeldeformular des Newsletters. Wer sich einträgt, hat kein Konto ' +
-    'und soll keines bekommen. An die Stelle der Sitzung tritt derselbe ' +
-    'Schlüssel im Header wie beim Anfrageweg (AnfrageSchluesselGuard), ein ' +
-    'eigenes Rate-Limit und der Honeypot.',
-  IntakePublicController:
-    'Das Aufnahmeformular der Pilotphase. Wer es ausfüllt, hat kein Konto in ' +
-    'der Verwaltung und soll keines bekommen — er füllt einmal ein Formular ' +
-    'aus und ist fertig. An die Stelle der Sitzung tritt der Zugangstoken in ' +
-    'der Adresse: 256 Bit aus randomBytes, gehasht gespeichert, an genau eine ' +
-    'Organisation gebunden, formatvorgeprüft und mit einem eigenen ' +
-    'Rate-Limit begrenzt. Was er kann, ist eng: die Angaben genau dieser ' +
-    'einen Organisation setzen. Lesen kann er nichts — die Seite zeigt ' +
-    'ausser dem Organisationsnamen keinen gespeicherten Wert.',
   RegistrationPublicController:
     'Der Bestätigungslink einer Anfrage (Double-Opt-in) aus dem Postfach. Wer ' +
     'klickt, hat kein Konto und soll keines bekommen. An die Stelle der ' +
@@ -76,12 +64,6 @@ const WITHOUT_SESSION: Record<string, string> = {
     '(Wiederholung wird abgewiesen), beim Link ein 256-Bit-Token, gehasht ' +
     'gespeichert, einmal einlösbar und befristet; beide mit eigenem Rate-Limit. ' +
     'Die GET-Seite schreibt nichts.',
-  ConsentPublicController:
-    'Bestätigungs- und Abmeldelink aus dem Postfach. Eine Abmeldung, die eine ' +
-    'Anmeldung verlangt, ist keine — der Auftrag verlangt ausdrücklich „kein ' +
-    'Login, keine Rückfrage, sofort wirksam". An die Stelle der Sitzung tritt ' +
-    'ein 256-Bit-Token je Empfänger, der nichts kann ausser die eigene ' +
-    'Adresse bestätigen oder abmelden.',
   AppMailIconController:
     'Das App-Icon im Kopf der Kundenmails: Das Mailprogramm der Empfängerin ' +
     'lädt es ohne Sitzung. Nur PNG aus dem Manifest, ohne Personenbezug und ' +
@@ -198,13 +180,6 @@ const WITHOUT_SECOND_FACTOR_CONTROLLER: Record<string, string> = {
     '2); es gibt nichts preis und ändert keine Phase, kein Geld und keine ' +
     'Instanz. Der Aufruf braucht die Sitzung und ist rate-begrenzt; ein zweiter ' +
     'Faktor wäre hier Reibung ohne Gewinn.',
-  IntakePublicController:
-    'Kein Benutzer, kein Faktor — die Absenderin hat kein Konto. An seine ' +
-    'Stelle tritt der Einmal-Token in der Adresse, gehasht gespeichert und an ' +
-    'genau eine Organisation gebunden, dazu ein enges Rate-Limit auf dem ' +
-    'schreibenden Weg. Das ERZEUGEN des Links liegt dagegen sehr wohl hinter ' +
-    'dem zweiten Faktor (OrganisationConfidentialController): Er führt zur ' +
-    'IBAN-Erfassung.',
   CompanyController:
     'Stammdaten, Status und Notizen. Sie zu ändern ist innerhalb der Sitzung ' +
     'folgenlos für den ZUGANG, vollständig im Audit-Log nachvollziehbar und ' +
@@ -247,27 +222,16 @@ const WITHOUT_SECOND_FACTOR_CONTROLLER: Record<string, string> = {
     'Für Entwurfsarbeit alle zehn Minuten das Passwort zu verlangen machte ' +
     'die Rechnungsstellung unmöglich und gewöhnte die Betreiberin daran, es ' +
     'auf Zuruf einzutippen ([W6]).',
-  ConsentSubscriptionController:
-    'Kein Benutzer, kein Faktor. An seine Stelle tritt der Schlüssel im ' +
-    'Header, das Rate-Limit und der Honeypot — dieselbe Abwägung wie beim ' +
-    'OeffentlichController.',
-  ConsentPublicController:
-    'Kein Benutzer, kein Faktor. Der Aufrufer ist eine Empfängerin mit einem ' +
-    'Link aus ihrem Postfach oder ihr Mailclient (RFC 8058). Einen zweiten ' +
-    'Faktor zu verlangen hiesse, die Abmeldung unmöglich zu machen.',
   AppMailIconController:
     'Kein Benutzer, kein Faktor. Der Aufrufer ist das Mailprogramm der ' +
     'Empfängerin; ausgeliefert wird ein öffentliches Markenbild.',
   BroadcastController:
-    'Der REDAKTIONSBEREICH: Vorlagen schreiben, Vorschau ansehen, ' +
-    'Empfängerauswahl abfragen und den Fortschritt eines Versands ablesen. ' +
-    'Auf keiner dieser Routen geht eine Mail hinaus — wer Texte redigiert, ' +
-    'erreicht damit niemanden, und jede Änderung steht im Audit-Log. Der ' +
-    'Fortschritt ist reines Zählen: keine Adresse, keine Kennung, kein ' +
-    'Schreibvorgang, und er stösst keinen Lauf an. Ihn zu schützen hiesse, ' +
-    'während eines laufenden Versands alle paar Sekunden das Passwort zu ' +
+    'Die VORSCHAU einer Mitteilung: Empfängerzahl und Aussehen. Auf dieser ' +
+    'Route geht keine Mail hinaus und nichts wird geschrieben — wer einen ' +
+    'Text ansieht, erreicht damit niemanden. Ihr einen zweiten Faktor ' +
+    'vorzuschalten hiesse, bei jeder Änderung des Textes das Passwort zu ' +
     'verlangen ([W6]). Das VERSCHICKEN liegt ausdrücklich NICHT hier, ' +
-    'sondern am RundmailVersandController.',
+    'sondern am BroadcastSendController.',
   InternalBackupPlanController:
     'Kein Benutzer, kein Faktor. An seine Stelle tritt der Schlüssel im ' +
     'Header und das Rate-Limit — dieselbe Abwägung wie beim BackupController; ' +
@@ -294,26 +258,9 @@ const WITHOUT_SECOND_FACTOR_CONTROLLER: Record<string, string> = {
 const CSRF_EXCEPTIONS = [
   'PublicController.inquiry',
   'BackupController.report',
-  'ConsentSubscriptionController.subscription',
-  'ConsentPublicController.unsubscribeOneClick',
-  // [A.13] Die Bestaetigung ist von GET auf POST gewandert, damit sie nicht
-  // mehr von einem Mailscanner ausgeloest werden kann. Der Aufrufer ist ein
-  // Mensch aus seinem Postfach, ohne Konto und ohne Sitzung — dieselbe
-  // Abwaegung wie bei der Ein-Klick-Abmeldung darueber.
-  'ConsentPublicController.confirmation',
-  // [A.35] Das Aufnahmeformular. Der Aufrufer ist ein Mensch aus seinem
-  // Postfach, ohne Konto und ohne Sitzung — es gibt nichts, wogegen ein
-  // Double-Submit pruefen koennte. Anders als bei der Abmeldung ist das
-  // Restrisiko nicht null; was stattdessen schuetzt, steht in der Begruendung
-  // an der Route.
-  'IntakePublicController.step',
-  // Dieselbe Route, nur getrennt wegen des engeren Ratenlimits fuer das
-  // Schreiben. Die Begruendung an ihr verweist ausdruecklich auf die der
-  // Schrittroute — zwei Ausnahmen, EIN Argument.
-  'IntakePublicController.submit',
-  // Die Bestätigung einer Anfrage (Double-Opt-in): Aufrufer ist ein Mensch aus
-  // seinem Postfach, ohne Konto und Sitzung — dieselbe Abwägung wie bei
-  // ConsentPublicController.confirmation. Schutz: Einmal-Token, GET schreibt nicht.
+  // [A.13] Die Bestätigung einer Anfrage (Double-Opt-in) ist von GET auf POST gewandert, damit sie nicht mehr von einem
+  // Mailscanner ausgelöst werden kann. Aufrufer ist ein Mensch aus seinem Postfach, ohne Konto und Sitzung.
+  // Schutz: Einmal-Token, GET schreibt nicht.
   'RegistrationPublicController.confirmation',
   // Instanz-Vertrag 2: die signierte Meldung einer Kundeninstanz (Server-zu-Server) und der Klick der neuen
   // Kontaktadresse aus dem Postfach. Statt des CSRF-Tokens schützen die HMAC-Signatur bzw. der Einmal-Token.
@@ -618,65 +565,23 @@ describe('Jeder Controller ist entschieden', () => {
   });
 
   /**
-   * [W4] — DIE SPERRE IST NICHT ZURÜCKNEHMBAR.
-   *
-   * Dasselbe Kriterium wie bei [K3]: Wer eine Adresse irrtümlich sperrt, kann
-   * es nicht rückgängig machen; die Person bekommt bis zu einer neuen eigenen
-   * Eintragung nichts mehr, und aus `spam_gemeldet` gibt es gar keinen Weg
-   * zurück.
+   * STUFE 5. Aufnahmeformular, Newsletter und Einwilligungen sind entfernt. Es darf keinen Controller mehr geben, der
+   * eine öffentliche Route dafür anböte — die Listen der Ausnahmen oben enthalten sie ebenfalls nicht mehr.
    */
-  it('hält das Sperren einer Adresse hinter dem zweiten Faktor', () => {
-    const byName = Object.fromEntries(
-      allController().map((c) => [c.name, c.guards]),
-    );
-    expect(byName['ConsentBlockController']).toEqual([
-      SessionGuard,
-      SecondFactorGuard,
-    ]);
-    expect(WITHOUT_SECOND_FACTOR_CONTROLLER['ConsentBlockController'])
-      .toBeUndefined();
+  it('kennt keinen Controller für Aufnahme, Newsletter oder Einwilligung mehr', () => {
+    const names = allController().map((c) => c.name);
+    expect(names.filter((n) => /Consent|Intake|Newsletter|Einwilligung|Aufnahme/i.test(n))).toEqual([]);
+    for (const table of [WITHOUT_SESSION, WITHOUT_SECOND_FACTOR_CONTROLLER]) {
+      expect(Object.keys(table).filter((n) => /Consent|Intake|Newsletter/i.test(n))).toEqual([]);
+    }
   });
 
   /**
-   * UND ES GIBT KEIN GEGENSTÜCK — aber dieser Test allein beweist das NICHT.
-   *
-   * ===================================================================
-   * WAS ER KANN UND WAS ER NICHT KANN ([K4])
-   * ===================================================================
-   *
-   * Er prüft die ROUTENOBERFLÄCHE: dass niemand einen Endpunkt namens
-   * „entsperren" anlegt. Das ist nützlich und billig.
-   *
-   * ER HAT ABER FALSCHE SICHERHEIT GEGEBEN. Der eigentliche Weg zurück lief
-   * nicht über eine zweite Route, sondern über die SPERRROUTE SELBST: Sie
-   * schrieb den gemeldeten Zustand bedingungslos, und damit liess sich
-   * `spam_gemeldet` auf `abgemeldet` herunterstufen. Ein Test über Namen kann
-   * das grundsätzlich nicht sehen.
-   *
-   * DIE TRAGENDE AUSSAGE STEHT DESHALB WOANDERS: `sperrrang.spec.ts` prüft die
-   * Regel, `einwilligung.integration.spec.ts` die vollständige
-   * Übergangsmatrix gegen die Datenbank. Dieser Test hier ist die Zugabe, nicht
-   * der Beleg.
+   * Dasselbe Kriterium noch einmal, und es fällt hier am deutlichsten aus: Eine verschickte Mitteilung lässt sich nicht
+   * zurückholen. Es gibt keinen Storno und keine Korrekturbuchung — anders als bei einer Rechnung. Wer mit einem
+   * erbeuteten Cookie eine Mitteilung einstellt, schreibt im Namen des Hauses an alle Kontaktadressen einer App.
    */
-  it('kennt nirgends eine Route, die eine Sperre aufheben könnte', () => {
-    const suspicious = allController()
-      .flatMap((c) => routes(c.class))
-      .filter((r) =>
-        /(entsperr|freigeb|reaktivier|zuruecksetz|opt_?in_?setz)/i.test(
-          r.key,
-        ),
-      );
-    expect(suspicious.map((r) => r.key)).toEqual([]);
-  });
-
-  /**
-   * ETAPPE 5. Dasselbe Kriterium noch einmal, und es fällt hier am
-   * deutlichsten aus: Eine verschickte Rundmail lässt sich nicht zurückholen.
-   * Es gibt keinen Storno und keine Korrekturbuchung — anders als bei einer
-   * Rechnung. Wer mit einem erbeuteten Cookie eine Rundmail einstellt,
-   * schreibt im Namen des Hauses an jede Adresse, die je eingewilligt hat.
-   */
-  it('hält den Rundmail-Versand hinter dem zweiten Faktor', () => {
+  it('hält den Versand von Mitteilungen hinter dem zweiten Faktor', () => {
     const byName = Object.fromEntries(
       allController().map((c) => [c.name, c.guards]),
     );
@@ -706,12 +611,28 @@ describe('Jeder Controller ist entschieden', () => {
       'InvoiceController',
       'InvoiceCompletionController',
       'InvoicePaymentController',
-      // Etappe 5: Redaktion und Versand der Rundmails.
+      // Mitteilungen je App: Vorschau und Versand.
       'BroadcastController',
       'BroadcastSendController',
     ]) {
       expect(byName[name]).toContain(SessionGuard);
     }
+  });
+
+  /**
+   * Mit dem Newsletter ist die Sperrliste entfallen, und mit ihr jede Route zum Entsperren. Dieser Test prüft die
+   * Routenoberfläche (Namen); die Regeln selbst gehören an die Dienste. Er verhindert, dass nebenbei ein Weg entsteht,
+   * der etwas Gesperrtes wieder freigibt oder eine Einwilligung von Hand setzt.
+   */
+  it('kennt nirgends eine Route, die eine Sperre aufheben oder eine Einwilligung setzen könnte', () => {
+    const suspicious = allController()
+      .flatMap((c) => routes(c.class))
+      .filter((r) => /(entsperr|freigeb|reaktivier|zuruecksetz|opt_?in_?setz)/i.test(r.key));
+    expect(suspicious.map((r) => r.key)).toEqual([]);
+  });
+
+  it('hält den Versand einer Mitteilung hinter dem zweiten Faktor bei JEDEM Aufruf (kein Frischefenster)', () => {
+    expect(Reflect.getMetadata(EVIDENCE_ALWAYS, BroadcastSendController.prototype.send)).toEqual(expect.any(String));
   });
 });
 

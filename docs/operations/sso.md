@@ -134,7 +134,7 @@ beendet alle eigenen Sitzungen mit dieser Portal-Sitzung.
 | Rolle | Darf |
 |---|---|
 | `admin` | alles, auch Einstellungen, Tresor (Einrichten und Entsperren), Wiederherstellung und Übernahme |
-| `staff` | Tagesgeschäft: Organisationen, Rechnungen, Zahlungen, Rundmail |
+| `staff` | Tagesgeschäft: Organisationen, Rechnungen, Zahlungen, Mitteilungen |
 
 `staff` bekommt `403 forbidden_role` auf den schreibenden Wegen von Firmendaten,
 Preisen, Sicherung, Nutzern und Funktionen sowie auf den ganzen Tresor und die

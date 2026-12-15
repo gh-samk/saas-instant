@@ -1,121 +1,66 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import App from '../App';
 import { renderWithI18n } from '../test-support/render-with-i18n';
 
 /**
- * Schreibt in das Redaktionsfeld.
+ * Mitteilungen je App.
  *
- * Ein `contentEditable` ist kein Formularfeld: `fireEvent.change` loest dort
- * nichts aus. Geschrieben wird ins DOM, gemeldet wird per `input` -- genau der
- * Weg, den auch eine Tastatur nimmt.
- */
-function writeWording(text: string): void {
-  const field = screen.getByLabelText('Inhalt');
-  field.innerHTML = text
-    .split(/\n{2,}/)
-    .map((paragraph) => `<p>${paragraph}</p>`)
-    .join('');
-  fireEvent.input(field);
-}
-
-
-/**
- * Der Redaktionsbereich, Übersicht.
- *
- * Geprüft wird, was die Seite ausmacht: Die beiden Kanäle stehen getrennt, der
- * Kanal fällt beim Anlegen und nirgends sonst, und ein Platzhalter ohne
- * Erklärung kommt gar nicht erst bis zum Server.
+ * Geprüft wird, was die Seite ausmacht: Es gibt kein Empfängerfeld, die Vorschau nennt die Zahl, versendet wird nur der
+ * zuletzt angesehene Stand, und der Versand verlangt das Wort und den zweiten Faktor.
  */
 
 const STATE = {
-  user: {
-    id: 'b1',
-    name: 'Testbetreiberin',
-    username: 'test',
-    email: 'test@example.com',
-    role: 'owner',
-  },
+  user: { id: 'b1', name: 'Testbetreiberin', username: 'test', email: 'test@example.com', role: 'owner' },
   passwordSet: true,
   passkeyCount: 0,
-  totpConfigured: true,
-  emailCodeConfigured: true,
+  totpSetUp: true,
+  emailCodeSetUp: true,
   loginCodeEmail: 'test@example.com',
   setUpFactors: ['totp'],
   openRecoveryCodes: 8,
 };
 
-const MARKETING = {
-  id: '11111111-1111-4111-8111-111111111111',
-  name: 'Neuigkeiten Herbst',
-  channel: 'marketing',
-  subject: 'Neues aus dem Produkt',
-  contentText: 'Hallo {{company}}, hier ist die Herbstausgabe.',
-  placeholders: ['company', 'unsubscribeLink'],
-  active: true,
-  createdAt: '2026-08-01T10:00:00.000Z',
-  updatedAt: '2026-08-20T10:00:00.000Z',
-};
+const APPS = [
+  { id: 'a1', slug: 'termind', name: 'Termind', demoEnabled: true, trialDays: 14, iconUrl: null, subscriptionCount: 3, subscriptionsByPhase: {} },
+  { id: 'a2', slug: 'solawi', name: 'Solawi', demoEnabled: true, trialDays: 14, iconUrl: null, subscriptionCount: 1, subscriptionsByPhase: {} },
+];
 
-const TRANSACTIONAL = {
-  ...MARKETING,
-  id: '22222222-2222-4222-8222-222222222222',
-  name: 'Zahlungserinnerung',
-  channel: 'transactional',
-  subject: 'Erinnerung an die offene Rechnung',
-  active: false,
-};
+function preview(count: number) {
+  return {
+    count,
+    subject: 'Wartung am Sonntag',
+    text: 'Am Sonntag gibt es eine Wartung.\n\nDu bekommst diese Mitteilung, weil deine Organisation Termind nutzt.',
+    html: '<html><body><p>Am Sonntag gibt es eine Wartung.</p></body></html>',
+    previewToken: '1.' + 'a'.repeat(64),
+  };
+}
 
-function mockFetch(
-  options: { templates?: unknown; createError?: boolean } = {},
-) {
-  const called = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = String(input);
-      const method = (init?.method ?? 'GET').toUpperCase();
-
-      if (path.includes('/api/auth/csrf')) {
-        return new Response(JSON.stringify({ csrfToken: 'abc' }), {
-          status: 200,
-        });
+function mockFetch(options: { count?: number; appsFail?: boolean; sendNeedsEvidence?: boolean; already?: boolean } = {}) {
+  const called = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (path.includes('/api/auth/csrf')) return new Response(JSON.stringify({ csrfToken: 'abc' }), { status: 200 });
+    if (path.includes('/api/auth/me')) return new Response(JSON.stringify(STATE), { status: 200 });
+    if (path.includes('/api/settings/apps')) {
+      return options.appsFail === true
+        ? new Response(JSON.stringify({ error: { code: 'x', message: 'kaputt' } }), { status: 500 })
+        : new Response(JSON.stringify(APPS), { status: 200 });
+    }
+    if (path.endsWith('/api/broadcast/notices/preview') && method === 'POST') {
+      return new Response(JSON.stringify(preview(options.count ?? 4)), { status: 200 });
+    }
+    if (path.endsWith('/api/broadcast/notices/send') && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      if (options.sendNeedsEvidence === true && body['currentPassword'] === undefined) {
+        return new Response(JSON.stringify({ error: { code: 'login_failed', message: 'Nachweis nötig' } }), { status: 401 });
       }
-      if (path.includes('/api/auth/me')) {
-        return new Response(JSON.stringify(STATE), { status: 200 });
-      }
-      if (path.includes('/api/broadcast/counters')) {
-        return new Response(
-          JSON.stringify({ templates: 2, confirmed: 128, disabled: 3 }),
-          { status: 200 },
-        );
-      }
-      if (path.includes('/api/broadcast/templates') && method === 'POST') {
-        if (options.createError === true) {
-          return new Response(
-            JSON.stringify({
-              error: {
-                code: 'unknown_placeholders',
-                message: 'Unbekannte Platzhalter: {{name}}.',
-              },
-            }),
-            { status: 422 },
-          );
-        }
-        return new Response(JSON.stringify(MARKETING), { status: 201 });
-      }
-      if (path.includes('/api/broadcast/templates')) {
-        return new Response(
-          JSON.stringify(options.templates ?? [MARKETING, TRANSACTIONAL]),
-          { status: 200 },
-        );
-      }
-      return new Response('{}', { status: 200 });
-    },
-  );
+      // Das Absenden trägt das Vorschau-Token; den Versandschlüssel leitet der Server daraus ab.
+      expect(body['previewToken']).toBe('1.' + 'a'.repeat(64));
+      return new Response(JSON.stringify({ enqueued: options.count ?? 4, alreadyEnqueued: options.already === true }), { status: 201 });
+    }
+    return new Response('{}', { status: 200 });
+  });
   vi.stubGlobal('fetch', called);
   return called;
 }
@@ -125,281 +70,168 @@ function openPage() {
   renderWithI18n(<App />);
 }
 
+async function fill(subject = 'Wartung am Sonntag', text = 'Am Sonntag gibt es eine Wartung.') {
+  await screen.findByRole('option', { name: 'Termind' });
+  fireEvent.change(screen.getByLabelText('App'), { target: { value: 'termind' } });
+  fireEvent.change(screen.getByLabelText('Betreff'), { target: { value: subject } });
+  fireEvent.change(screen.getByLabelText('Text'), { target: { value: text } });
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   window.history.pushState({}, '', '/');
 });
 
-describe('Rundmail — Übersicht der Vorlagen', () => {
-  it('führt beide Kanäle in EINER Tabelle, mit dem Kanal als Spalte', async () => {
-    // Bis zum Redesign standen sie in zwei Abschnitten. Der Einwand dagegen
-    // war das Vergreifen beim Versenden — und genau das verhindert jetzt die
-    // Aktionsspalte, nicht die Gliederung.
+describe('Mitteilungen je App', () => {
+  it('zeigt App, Betreff und Text — aber kein Empfänger- und kein Adressfeld', async () => {
     mockFetch();
     openPage();
 
-    const table = await screen.findByRole('table');
-    expect(within(table).getByText('Neuigkeiten Herbst')).toBeInTheDocument();
-    expect(within(table).getByText('Zahlungserinnerung')).toBeInTheDocument();
-    expect(within(table).getByText('Werblich')).toBeInTheDocument();
-    expect(within(table).getByText('Transaktion')).toBeInTheDocument();
-    expect(within(table).getByText('Stillgelegt')).toBeInTheDocument();
+    await fill();
+    expect(screen.getByRole('heading', { name: 'Mitteilungen' })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Empfänger|Adresse|E-Mail/i)).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
   });
 
-  it('SPERRT DEN SENDEKNOPF AN EINER TRANSAKTIONSVORLAGE', async () => {
-    // Sie geht je Vorgang hinaus, nicht auf Zuruf. Ein aktiver Knopf
-    // verspräche etwas, das der Server abweist.
+  it('hat zwei Reiter: Mitteilungen und Mail-Protokoll', async () => {
     mockFetch();
     openPage();
 
-    const rows = (await screen.findByRole('table')).querySelectorAll('tbody tr');
-    const marketing = within(rows[0] as HTMLElement);
-    const transactional = within(rows[1] as HTMLElement);
-
-    expect(marketing.getByRole('button', { name: 'Senden …' })).toBeEnabled();
-    const disabled = transactional.getByRole('button', { name: 'Senden' });
-    expect(disabled).toBeDisabled();
-    expect(disabled).toHaveAttribute(
-      'title',
-      'Wird automatisch je Vorgang versendet',
-    );
+    const nav = await screen.findByRole('navigation', { name: 'Bereiche der Mitteilungen' });
+    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['Mitteilungen', 'Mail-Protokoll']);
+    expect(within(nav).getByRole('link', { name: 'Mitteilungen' })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('sagt je Zeile, WER die Mail bekommt', async () => {
+  it('sperrt die Vorschau, bis App, Betreff und Text da sind', async () => {
     mockFetch();
     openPage();
 
-    const rows = (await screen.findByRole('table')).querySelectorAll('tbody tr');
-    expect(within(rows[0] as HTMLElement).getByText('128')).toBeInTheDocument();
-    expect(
-      within(rows[1] as HTMLElement).getByText('je Vorgang'),
-    ).toBeInTheDocument();
+    await screen.findByRole('option', { name: 'Termind' });
+    expect(screen.getByRole('button', { name: 'Vorschau' })).toBeDisabled();
+    await fill();
+    expect(screen.getByRole('button', { name: 'Vorschau' })).toBeEnabled();
   });
 
-  it('zeigt Datumsangaben als dd.mm.yyyy, nie als ISO', async () => {
-    mockFetch();
+  it('nennt in der Vorschau die Empfängerzahl und zeigt die Mail im Rahmen', async () => {
+    const called = mockFetch({ count: 4 });
     openPage();
 
-    await screen.findByRole('table');
-    expect(screen.getAllByText('20.08.2026').length).toBeGreaterThan(0);
-    expect(screen.queryByText(/2026-08-20/)).toBeNull();
-  });
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Vorschau' }));
 
-  it('hat kein Dauerband mehr: Der Hinweis steht im Versanddialog', async () => {
-    mockFetch();
-    openPage();
-
-    await screen.findByRole('table');
-    expect(screen.queryByText(/Versand nur an bestätigte Einwilligungen/)).toBeNull();
-  });
-
-  it('nennt die Reiter Vorlagen, Einwilligungen, Sperrliste, Mail-Protokoll und blendet „0“ aus', async () => {
-    mockFetch();
-    openPage();
-
-    await screen.findByRole('table');
-    const nav = screen.getByRole('navigation', { name: 'Bereiche der Rundmail' });
-    const labels = within(nav)
-      .getAllByRole('link')
-      .map((link) => link.textContent?.replace(/\d+$/, ''));
-    expect(labels).toEqual(['Vorlagen', 'Einwilligungen', 'Sperrliste', 'Mail-Protokoll']);
-    expect(nav.textContent).not.toMatch(/(^|\D)0(\D|$)/);
-  });
-
-  it('bietet nirgends einen Import oder ein freies Adressfeld an (Abwesenheit)', async () => {
-    mockFetch();
-    openPage();
-
-    await screen.findByRole('table');
-    for (const forbidden of [/import/i, /an alle/i, /empfänger hinzufügen/i]) {
-      expect(screen.queryByRole('button', { name: forbidden })).toBeNull();
-    }
-  });
-
-  it('lässt den Kanal beim Anlegen setzen — und sagt, dass er danach feststeht', async () => {
-    mockFetch();
-    openPage();
-
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Vorlage anlegen' }),
-    );
-
-    const channel = await screen.findByLabelText('Kanal');
-    expect(channel).toBeInTheDocument();
-    expect(
-      screen.getByText(/Kanal steht danach fest und lässt sich nicht mehr/),
-    ).toBeInTheDocument();
-  });
-
-  it('hält den Anlegen-Knopf gesperrt, solange ein Platzhalter unerklärt ist', async () => {
-    const called = mockFetch();
-    openPage();
-
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Vorlage anlegen' }),
-    );
-    fireEvent.change(await screen.findByLabelText('Name'), {
-      target: { value: 'Testvorlage' },
+    expect(await screen.findByText('Die Mitteilung ginge an 4 Organisationen.')).toBeInTheDocument();
+    const frame = document.querySelector('iframe');
+    expect(frame).not.toBeNull();
+    // Nie ausführbar: der Rahmen ist abgeschottet (leeres sandbox-Attribut).
+    expect(frame?.getAttribute('sandbox')).toBe('');
+    const sent = called.mock.calls.find(([u]) => String(u).endsWith('/notices/preview'));
+    expect(JSON.parse(String((sent?.[1] as RequestInit).body))).toEqual({
+      appSlug: 'termind',
+      subject: 'Wartung am Sonntag',
+      text: 'Am Sonntag gibt es eine Wartung.',
     });
-    fireEvent.change(screen.getByLabelText('Betreff'), {
-      target: { value: 'Ein Betreff' },
-    });
-    writeWording('Hallo {{name}}, das hier ist lang genug.');
-
-    // Der letzte Knopf mit diesem Namen ist der in der Fussleiste des Dialogs.
-    const dialogButton = screen
-      .getAllByRole('button', { name: /^Vorlage anlegen$/ })
-      .at(-1);
-    expect(dialogButton).toBeDisabled();
-    expect(screen.getByText(/sind aber nirgends erklärt/)).toBeInTheDocument();
-
-    // Nichts ist an den Server gegangen.
-    expect(
-      called.mock.calls.filter(
-        ([, init]) => (init?.method ?? 'GET').toUpperCase() === 'POST',
-      ),
-    ).toHaveLength(0);
-
-    // Sobald der Platzhalter deklariert ist, trägt der Entwurf.
-    fireEvent.change(screen.getByLabelText('Eigene Platzhalter'), {
-      target: { value: 'name' },
-    });
-    expect(
-      screen.getAllByRole('button', { name: /^Vorlage anlegen$/ }).at(-1),
-    ).toBeEnabled();
   });
 
-  it('zeigt den Fehler des Servers im Wortlaut, statt still zu scheitern', async () => {
-    mockFetch({ createError: true });
+  it('sagt bei null Empfängern, dass es nichts zu versenden gibt, und sperrt den Versand', async () => {
+    mockFetch({ count: 0 });
     openPage();
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Vorlage anlegen' }),
-    );
-    fireEvent.change(await screen.findByLabelText('Name'), {
-      target: { value: 'Testvorlage' },
-    });
-    fireEvent.change(screen.getByLabelText('Betreff'), {
-      target: { value: 'Ein Betreff' },
-    });
-    writeWording('Ein Text, der lang genug für eine Vorlage ist.');
-    fireEvent.click(
-      screen.getAllByRole('button', { name: /^Vorlage anlegen$/ }).at(-1)!,
-    );
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Vorschau' }));
 
-    expect(
-      await screen.findByText('Unbekannte Platzhalter: {{name}}.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/Es gibt nichts zu versenden/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mitteilung versenden …' })).toBeDisabled();
   });
 
-  it('meldet einen Ladefehler sichtbar und bietet einen zweiten Versuch an', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const path = String(input);
-        if (path.includes('/api/auth/csrf'))
-          return new Response(JSON.stringify({ csrfToken: 'abc' }), {
-            status: 200,
-          });
-        if (path.includes('/api/auth/me'))
-          return new Response(JSON.stringify(STATE), { status: 200 });
-        if (path.includes('/api/broadcast/templates'))
-          return new Response(
-            JSON.stringify({
-              error: {
-                code: 'HTTP_500',
-                message: 'Die Datenbank antwortet gerade nicht.',
-              },
-            }),
-            { status: 500 },
-          );
-        return new Response('{}', { status: 200 });
-      }),
-    );
-    openPage();
-
-    expect(
-      await screen.findByText('Die Datenbank antwortet gerade nicht.'),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Erneut versuchen' }),
-    ).toBeInTheDocument();
-  });
-
-  it('überlebt eine Antwort, die gar keine Liste ist', async () => {
-    mockFetch({ templates: { unerwartet: true } });
-    openPage();
-
-    expect(
-      await screen.findByText('Die Vorlagenliste kam in einer unerwarteten Form.'),
-    ).toBeInTheDocument();
-  });
-
-  it('zeigt einen Leerzustand, wenn es noch keine Vorlage gibt', async () => {
-    mockFetch({ templates: [] });
-    openPage();
-
-    expect(await screen.findByText('Noch keine Vorlagen')).toBeInTheDocument();
-  });
-
-  it('führt nach dem Anlegen direkt in die neue Vorlage', async () => {
+  it('gilt die Vorschau nach einer Änderung als überholt und verlangt eine neue', async () => {
     mockFetch();
     openPage();
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Vorlage anlegen' }),
-    );
-    fireEvent.change(await screen.findByLabelText('Name'), {
-      target: { value: 'Neuigkeiten Herbst' },
-    });
-    fireEvent.change(screen.getByLabelText('Betreff'), {
-      target: { value: 'Neues aus dem Produkt' },
-    });
-    writeWording('Ein Text, der lang genug für eine Vorlage ist.');
-    fireEvent.click(
-      screen.getAllByRole('button', { name: /^Vorlage anlegen$/ }).at(-1)!,
-    );
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Vorschau' }));
+    await screen.findByRole('button', { name: 'Mitteilung versenden …' });
 
-    await waitFor(() => {
-      expect(window.location.pathname).toBe(`/broadcast/${MARKETING.id}`);
+    fireEvent.change(screen.getByLabelText('Text'), { target: { value: 'Ein anderer Text.' } });
+    expect(screen.queryByRole('button', { name: 'Mitteilung versenden …' })).toBeNull();
+    expect(screen.getByText(/gehört zu einem früheren Stand/)).toBeInTheDocument();
+  });
+
+  it('verlangt zum Versand das Wort „versenden" und stellt dann ein', async () => {
+    const called = mockFetch({ count: 4 });
+    openPage();
+
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Vorschau' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mitteilung versenden …' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Mitteilung versenden' });
+    const submit = within(dialog).getByRole('button', { name: 'Mitteilung endgültig versenden' });
+    expect(submit).toBeDisabled();
+    expect(within(dialog).getByText('Termind')).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText(/Zur Bestätigung/), { target: { value: 'falsch' } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText(/Zur Bestätigung/), { target: { value: 'versenden' } });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+
+    expect(await screen.findByText(/4 Mails stehen in der Warteschlange/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Zum Mail-Protokoll' })).toHaveAttribute('href', '/broadcast/mail-log');
+    const send = called.mock.calls.find(([u]) => String(u).endsWith('/notices/send'));
+    // Das Bestätigungswort geht nicht mit: Der Server lehnt unbekannte Felder ab.
+    expect(JSON.parse(String((send?.[1] as RequestInit).body))).toEqual({
+      appSlug: 'termind',
+      subject: 'Wartung am Sonntag',
+      text: 'Am Sonntag gibt es eine Wartung.',
+      previewToken: '1.' + 'a'.repeat(64),
     });
+  });
+
+  it('sagt bei einer bereits eingestellten Mitteilung, dass nicht erneut versendet wird', async () => {
+    mockFetch({ already: true });
+    openPage();
+
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Vorschau' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mitteilung versenden …' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mitteilung versenden' });
+    fireEvent.change(within(dialog).getByLabelText(/Zur Bestätigung/), { target: { value: 'versenden' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mitteilung endgültig versenden' }));
+
+    expect(await screen.findByText(/Diese Mitteilung ist bereits eingestellt, sie wird nicht erneut versendet\./)).toBeInTheDocument();
+  });
+
+  it('fragt den zweiten Faktor ab, wenn der Server ihn verlangt, und stellt nichts ohne ihn ein', async () => {
+    mockFetch({ sendNeedsEvidence: true });
+    openPage();
+
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Vorschau' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mitteilung versenden …' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mitteilung versenden' });
+    fireEvent.change(within(dialog).getByLabelText(/Zur Bestätigung/), { target: { value: 'versenden' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mitteilung endgültig versenden' }));
+
+    await waitFor(() => expect(screen.getAllByRole('dialog').length).toBeGreaterThan(1));
+    expect(screen.queryByText(/stehen in der Warteschlange/)).toBeNull();
+  });
+
+  it('meldet einen Ladefehler der Apps sichtbar und bietet einen zweiten Versuch an', async () => {
+    mockFetch({ appsFail: true });
+    openPage();
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Erneut versuchen' })).toBeInTheDocument();
   });
 });
 
-/**
- * DIE ALTEN ADRESSEN DES BEREICHS.
- *
- * `/consents` und `/newsletter-block` waren eigene Menüpunkte und
- * stehen in Lesezeichen. Ohne Weiterleitung fielen sie auf die Auffangroute
- * — und die schickt STILL auf die Startseite. Ein Klick auf ein Lesezeichen
- * landete auf „Heute", ohne dass irgendetwas nach Fehler aussähe.
- */
-describe('Die alten Rundmail-Adressen leiten weiter', () => {
-  it.each([
-    ['/consents', '/broadcast/consents'],
-    ['/newsletter-block', '/broadcast/blocklist'],
-  ])('führt von %s auf %s', async (old, next) => {
+describe('Die entfernten Adressen', () => {
+  it.each(['/consents', '/newsletter-block', '/broadcast/consents', '/broadcast/blocklist'])('%s zeigt keine Einwilligungs- oder Sperrseite mehr', async (path) => {
     mockFetch();
-    window.history.pushState({}, '', old);
+    window.history.pushState({}, '', path);
     renderWithI18n(<App />);
 
-    await waitFor(() => expect(window.location.pathname).toBe(next));
-  });
-
-  it('MARKIERT DEN GEWÄHLTEN REITER, nicht zwei gleichzeitig', async () => {
-    // `/broadcast` ist Präfix von `/broadcast/blocklist`. Mit `startsWith`
-    // wären beide Reiter aktiv, und die Leiste sagte nicht mehr, wo man ist.
-    mockFetch();
-    window.history.pushState({}, '', '/broadcast/blocklist');
-    renderWithI18n(<App />);
-
-    const bar = await screen.findByRole('navigation', {
-      name: 'Bereiche der Rundmail',
-    });
-    const marked = within(bar)
-      .getAllByRole('link')
-      .filter((a) => a.getAttribute('aria-current') === 'page');
-    expect(marked).toHaveLength(1);
-    expect(marked[0]).toHaveTextContent('Sperrliste');
+    await screen.findByRole('navigation', { name: 'Hauptnavigation' });
+    expect(screen.queryByRole('heading', { name: /Einwilligungen|Sperrliste/ })).toBeNull();
   });
 });

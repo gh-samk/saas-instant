@@ -44,7 +44,7 @@ export function schemaCatalog(source: string): Catalog {
   return { tables };
 }
 
-/** Tabellen und Spalten aus allen Migrationen (CREATE TABLE, ADD COLUMN, RENAME COLUMN, DROP COLUMN). */
+/** Tabellen und Spalten aus allen Migrationen (CREATE TABLE, ADD COLUMN, RENAME COLUMN, DROP COLUMN, DROP TABLE). */
 export function migrationCatalog(sql: string): Catalog {
   const tables = new Map<string, Set<string>>();
   for (const m of sql.matchAll(/CREATE TABLE "(\w+)" \(([\s\S]*?)\n\);/g)) {
@@ -62,9 +62,11 @@ export function migrationCatalog(sql: string): Catalog {
     tables.get(m[1]!)?.delete(m[2]!);
     tables.get(m[1]!)?.add(m[3]!);
   }
-  for (const m of sql.matchAll(/ALTER TABLE "(\w+)"\s+DROP COLUMN\s+"(\w+)"/g)) {
-    tables.get(m[1]!)?.delete(m[2]!);
+  // Eine Anweisung darf mehrere Spalten fallen lassen (`DROP COLUMN "a",\nDROP COLUMN "b"`).
+  for (const statement of sql.matchAll(/ALTER TABLE "(\w+)"([^;]*);/g)) {
+    for (const m of statement[2]!.matchAll(/DROP COLUMN\s+"(\w+)"/g)) tables.get(statement[1]!)?.delete(m[1]!);
   }
+  for (const m of sql.matchAll(/^DROP TABLE "(\w+)";/gm)) tables.delete(m[1]!);
   return { tables };
 }
 
