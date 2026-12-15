@@ -4,7 +4,7 @@ import * as nodemailer from 'nodemailer';
 import { CODE_MAX_FAILED_ATTEMPTS } from '../auth/email-login-code.service';
 import { BusinessError } from '../common/errors/business-error';
 import { mailBrand, type MailBrand } from '@saas-instant/shared';
-import type { ManifestService } from '../manifest/manifest.service';
+import { ManifestService } from '../manifest/manifest.service';
 import { addressFrom, senderAddresses } from './sender';
 import { appMailBrand, displayName } from './mail-brand';
 import { baseUrl } from '../common/base-url';
@@ -416,8 +416,8 @@ export class MailService {
 
   constructor(
     private readonly config: ConfigService,
-    /** Liefert Produktname und Absendername je App; ohne ihn gilt überall die Marke der Verwaltung. */
-    @Optional() private readonly manifest?: ManifestService,
+    /** Liefert Produktname und Absendername je App. Wert-Import und Pflicht: ein Typ-Import ließe Nest still `undefined` einsetzen. */
+    private readonly manifest: ManifestService,
     /** Liefert die angepassten Kundenmail-Texte je App; ohne ihn (Prüfläufe) gilt immer der Standardtext. */
     @Optional() private readonly prisma?: PrismaService,
   ) {}
@@ -449,17 +449,16 @@ export class MailService {
 
   /**
    * Jede Kundenmail braucht eine App, die das Manifest kennt; sonst gälte still die Marke der Standard-App.
-   * shortcut: ohne ManifestService (nur Prüfläufe) entfällt die Prüfung; in Betrieb ist er immer da.
    */
   private requireApp(appSlug: string | undefined): asserts appSlug is string {
-    if (this.manifest !== undefined && (appSlug === undefined || this.manifest.app(appSlug) === undefined)) {
+    if (appSlug === undefined || this.manifest.app(appSlug) === undefined) {
       throw new MailAppUnknownError(appSlug);
     }
   }
 
   /** Produktname (`{appName}` in den Texten) und Absendername der App; ohne bekannte App die Marke der Verwaltung. */
   private appBrand(appSlug?: string): { name: string; senderName: string | null } {
-    const app = appSlug ? this.manifest?.app(appSlug) : undefined;
+    const app = appSlug ? this.manifest.app(appSlug) : undefined;
     return app
       ? { name: app.product.name, senderName: app.mail.senderName }
       : { name: mailBrand().name, senderName: null };
@@ -471,10 +470,10 @@ export class MailService {
    * und nur, wenn die Verwaltung unter einer https-Adresse erreichbar ist.
    */
   private frameBrand(appSlug?: string): MailBrand | undefined {
-    const app = appSlug ? this.manifest?.app(appSlug) : undefined;
+    const app = appSlug ? this.manifest.app(appSlug) : undefined;
     if (!app || !appSlug) return undefined;
     const base = baseUrl(this.config);
-    const png = this.manifest?.icon(appSlug)?.mime === 'image/png' && base.startsWith('https://');
+    const png = this.manifest.icon(appSlug)?.mime === 'image/png' && base.startsWith('https://');
     return appMailBrand(app, png ? `${base}/api/apps/${encodeURIComponent(appSlug)}/mail-icon.png` : null);
   }
 

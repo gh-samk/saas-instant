@@ -6,6 +6,7 @@ import {
   classify,
   MailService,
 } from './mail.service';
+import { anyAppManifest } from './layout/test-brand';
 
 /**
  * [K2]: Aus dem Server darf nur eine FEHLERKLASSE herausgehen, niemals der
@@ -222,7 +223,7 @@ describe('Der Mailtext nennt die geltende Zahl', () => {
       get: (key: string, defaultValue?: string) =>
         key === 'SMTP_HOST' ? undefined : defaultValue,
     } as unknown as ConfigService;
-    const mail = new MailService(config);
+    const mail = new MailService(config, anyAppManifest);
     // jsonTransport: der echte Pfad, nur ohne Netz. Der Text kommt aus
     // nodemailers Ergebnis zurück.
     const original = (mail as unknown as {

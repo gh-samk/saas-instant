@@ -8,7 +8,7 @@ import type { AppsService } from '../apps/apps.service';
 import { AUDIT_ACTION, AuditService } from '../audit/audit.service';
 import { RoleGuard } from '../common/guards/role.guard';
 import { APP_MAIL, APP_MAIL_KINDS } from '../mail/app-mail-templates';
-import { setTestBrand } from '../mail/layout/test-brand';
+import { anyAppManifest, setTestBrand } from '../mail/layout/test-brand';
 import { MailService } from '../mail/mail.service';
 import { SubscriptionController } from '../subscriptions/subscription.controller';
 import { SubscriptionService } from '../subscriptions/subscription.service';
@@ -36,7 +36,7 @@ const config = {
   get: (name: string, fallback?: string) =>
     ({ SMTP_HOST: 'mailpit', SMTP_PORT: '1025', SMTP_TLS_ERZWINGEN: '0', SMTP_FROM: 'V <noreply@example.com>' })[name] ?? fallback,
 } as unknown as ConfigService;
-const mail = new MailService(config, undefined, prisma);
+const mail = new MailService(config, anyAppManifest, prisma);
 const subscriptions = new SubscriptionService(
   prisma,
   audit,
@@ -311,7 +311,7 @@ describe('Nachweis im Mail-Protokoll', () => {
       get: (name: string, fallback?: string) =>
         ({ DEMO_URL: 'https://demo.example', DEMO_LOGIN_USER: 'demo', DEMO_LOGIN_PASS: 'GEHEIMES-PASSWORT', SMTP_HOST: 'mailpit', SMTP_PORT: '1025', SMTP_TLS_ERZWINGEN: '0', SMTP_FROM: 'V <noreply@example.com>' })[name] ?? fallback,
     } as unknown as ConfigService;
-    const sent = await new MailService(demoConfig, undefined, prisma).sendDemoAccess('d@example.com', SLUG);
+    const sent = await new MailService(demoConfig, anyAppManifest, prisma).sendDemoAccess('d@example.com', SLUG);
     expect(String(mailbox[0]!['text'])).toContain('GEHEIMES-PASSWORT');
     expect(sent.snapshot).toContain('Passwort:   [nicht gespeichert]');
     expect(sent.snapshot).not.toContain('GEHEIMES-PASSWORT');

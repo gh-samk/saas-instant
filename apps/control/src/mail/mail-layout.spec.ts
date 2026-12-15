@@ -1,7 +1,7 @@
 import type { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import { houseLinks } from './layout/provider';
-import { setTestBrand } from './layout/test-brand';
+import { anyAppManifest, setTestBrand } from './layout/test-brand';
 import { textFrom } from './layout';
 
 /** Alle absoluten Adressen aus einem Dokument, ohne Dubletten. */
@@ -32,7 +32,7 @@ const CONFIG: Record<string, string> = {
 function service(): MailService {
   return new MailService({
     get: (name: string, defaultValue?: string) => CONFIG[name] ?? defaultValue,
-  } as unknown as ConfigService);
+  } as unknown as ConfigService, anyAppManifest);
 }
 
 /** Der unsichtbare Vorschautext aus dem erzeugten Dokument. */

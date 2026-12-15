@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MailService } from './mail.service';
+import { anyAppManifest } from './layout/test-brand';
 
 /**
  * F6: Der Anmeldecode ist der zweite Faktor. Ohne SMTP_HOST darf er nur
@@ -9,7 +10,7 @@ import { MailService } from './mail.service';
 function service(env: Record<string, string | undefined>): MailService {
   return new MailService({
     get: (key: string, defaultValue?: string) => env[key] ?? defaultValue,
-  } as unknown as ConfigService);
+  } as unknown as ConfigService, anyAppManifest);
 }
 
 describe('Anmeldecode im Log', () => {

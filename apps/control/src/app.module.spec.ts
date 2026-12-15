@@ -87,4 +87,31 @@ describe('AppModule lässt sich zusammensetzen', () => {
     expect(module.get(ReconciliationService)).toBeDefined();
     await module.close();
   });
+
+  it('jede MailService-Instanz im Modulbaum hat ein Manifest, auch die im InvitationSendService', async () => {
+    // Ein `import type` am Konstruktorparameter lässt Nest still `undefined` einsetzen: kein Manifest, Rahmen des Hauses.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { AppModule } = require('./app.module') as { AppModule: unknown };
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { MailService } = require('./mail/mail.service') as typeof import('./mail/mail.service');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { InvitationSendService } = require('./instances/invitation-send.service') as typeof import('./instances/invitation-send.service');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { ManifestService } = require('./manifest/manifest.service') as typeof import('./manifest/manifest.service');
+
+    const module = await Test.createTestingModule({
+      imports: [AppModule as never],
+    }).compile();
+
+    const container = (module as unknown as { container: { getModules(): Map<string, { providers: Map<unknown, { instance: unknown }> }> } }).container;
+    const mails = [...container.getModules().values()].flatMap((m) =>
+      [...m.providers.values()].map((p) => p.instance).filter((i) => i instanceof MailService),
+    );
+    expect(mails.length).toBeGreaterThan(0);
+    for (const mail of mails) expect((mail as unknown as { manifest: unknown }).manifest).toBeInstanceOf(ManifestService);
+
+    const invitation = module.get(InvitationSendService, { strict: false }) as unknown as { mail: { manifest: unknown } };
+    expect(invitation.mail.manifest).toBeInstanceOf(ManifestService);
+    await module.close();
+  });
 });

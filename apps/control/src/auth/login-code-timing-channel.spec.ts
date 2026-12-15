@@ -3,6 +3,7 @@ import {
   REQUEST_MIN_DURATION_MS,
 } from './login.service';
 import { MailService } from '../mail/mail.service';
+import { anyAppManifest } from '../mail/layout/test-brand';
 import { buildLogin } from '../test-support/login-provisioning';
 
 /**
@@ -117,7 +118,7 @@ describe('[K2] Die Anforderungsroute hat keinen Zeitkanal', () => {
       get: (key: string, preset?: string) =>
         key === 'SMTP_HOST' ? undefined : preset,
     } as unknown as ConfigService;
-    const mail = new MailService(config);
+    const mail = new MailService(config, anyAppManifest);
 
     const duration = await miss(async () => {
       await mail.sendLoginCode('ziel@example.com', '12345678', 10, false);

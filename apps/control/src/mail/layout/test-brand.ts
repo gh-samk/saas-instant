@@ -36,3 +36,9 @@ export const noAppBrand = (senderName: string): AppMailManifest => ({
   footer: null,
   imprint: null,
 });
+
+/** Ein Test-Manifest, das JEDE App kennt (Name = Testmarke, kein Absendername); für Tests, denen die App gleichgültig ist. */
+export const anyAppManifest = {
+  app: () => ({ product: { name: TEST_BRAND.name }, mail: noAppBrand('') }),
+  icon: () => undefined,
+} as unknown as import('../../manifest/manifest.service').ManifestService;
