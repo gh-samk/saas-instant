@@ -1,6 +1,6 @@
 /**
  * Laufzeit-Version der Verwaltung. EINZIGE Quelle der Wahrheit für den
  * /api/version-Endpunkt. Bei jedem Release zusammen mit den package.json-Feldern
- * und dem CHANGELOG hochziehen (siehe docs/08-release.md).
+ * hochziehen.
  */
-export const APP_VERSION = '2.1.0';
+export const APP_VERSION = '3.0.0';

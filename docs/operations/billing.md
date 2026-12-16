@@ -10,6 +10,8 @@ Umgebungsvariablen.
 > Rechtsraum und die eigene Rechtsform gelten, klärt der Betreiber mit seiner
 > Steuerberatung.
 
+Update von 2.x (Migration, Kürzel, Aussteller): [upgrade-3.0.md](upgrade-3.0.md). Die Zustimmung zu AGB und AVV bei zahlender Buchung steht in [../architecture.md](../architecture.md#abos-und-organisationsstatus).
+
 ## 1. Lebenslauf einer Rechnung
 
 | Zustand | Bedeutung | Änderbar? |

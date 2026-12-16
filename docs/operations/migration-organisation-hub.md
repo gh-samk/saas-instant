@@ -1,5 +1,7 @@
 # Migration `20261215100000_organisation_hub`
 
+Teil von [Update auf 3.0.0](upgrade-3.0.md); der Vertrag selbst: [eigene-app-anbinden.md](../eigene-app-anbinden.md).
+
 Sie macht die Kontaktadresse einer Organisation eindeutig (eindeutiger Blind-Index `Company.contactEmailIdx`). Gehört dieselbe
 Adresse mehreren Organisationen, **bricht die Migration mit einer Meldung ab und ändert nichts an den Daten**.
 

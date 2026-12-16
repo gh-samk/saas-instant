@@ -50,7 +50,7 @@
 # Der Betreiber setzt jedes Geheimnis VOR dem ersten Ausrollen, Hex-Werte mit
 # `openssl rand -hex 32` (nichts muss in DATABASE_URL maskiert werden).
 # Nicht verwendet wird `${VAR:?}` mit leerer Meldung: Coolifys Dokumentation sagt, es
-# sperre das Ausrollen bei leerem Wert; am echten Server ist das nicht nachgemessen.
+# sperre das Ausrollen bei leerem Wert; ob das Ausrollen dort wirklich sperrt, ist nicht belegt.
 #
 # ===========================================================================
 # DER PRÄFIX `COOLIFY_` GEHÖRT COOLIFY
@@ -129,8 +129,11 @@ services:
       MANIFEST_DIR: /app/manifests
       # Adressen passend zur Domain am Dienst control-web. Die rpID ist die nackte Domain
       # ohne Schema und Port; passt sie nicht, sind bestehende Passkeys unbrauchbar.
-      CONTROL_APP_URL: ${CONTROL_APP_URL:-https://verwaltung.example.com}
-      CONTROL_RP_ID: ${CONTROL_RP_ID:-verwaltung.example.com}
+      # Pflicht, leer wie die Geheimnisse (keine echte Adresse im Repository; `:?` taugt unter
+      # Coolify nicht, siehe unten). Beispiel: https://verwaltung.example.com und
+      # verwaltung.example.com. Leer oder unpassend: Die Anwendung startet in Produktion nicht.
+      CONTROL_APP_URL: ${CONTROL_APP_URL:-}
+      CONTROL_RP_ID: ${CONTROL_RP_ID:-}
       CONTROL_RP_NAME: ${CONTROL_RP_NAME:-Verwaltung}
       CONTROL_TOTP_ISSUER: ${CONTROL_TOTP_ISSUER:-Verwaltung}
       # GEHEIMNIS, mindestens 32 Zeichen. Leer oder kürzer: die Anwendung startet nicht.

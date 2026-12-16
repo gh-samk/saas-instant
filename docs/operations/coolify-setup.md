@@ -206,7 +206,7 @@ in Schritt 9.
    | `CONTROL_COOLIFY_DEPLOY_KEY_UUID` | nur bei privaten Repositories (`git@`/ssh) | UUID des Deploy-Keys aus Schritt 5; bei https-Repositories nicht nötig |
    | `CONTROL_COOLIFY_API_URL` | optional | Vorgabe `http://host.docker.internal:8000/api/v1` (über den Host, Schritt 9.8) |
    | `CONTROL_COOLIFY_BRANCH`, `_UMGEBUNG` | optional | Vorgaben `main`, `production` |
-   | `CONTROL_APP_URL`, `CONTROL_RP_ID` | optional | Vorgaben `https://verwaltung.example.com` und `verwaltung.example.com`; ändern, wenn die Domain anders heißt (RP-ID nackt, ohne Schema und Port) |
+   | `CONTROL_APP_URL`, `CONTROL_RP_ID` | Pflicht, **von Hand anlegen** | Vorlage leer (`${…:-}`). Beispiel `https://verwaltung.example.com` und `verwaltung.example.com`: die Domain der Verwaltung (RP-ID nackt, ohne Schema und Port, gleich dem Host der URL oder dessen Oberdomain). Leer oder unpassend: Die Verwaltung startet in Produktion nicht und meldet den Grund im Log |
    | `COOKIE_SECURE`, `CONTROL_TRUST_PROXY`, `CONTROL_INQUIRY_TRUST_PROXY` | optional | Vorgaben `1`, `2`, `4`; nicht ändern, solange die Proxy-Kette gleich bleibt (Abschnitt 8) |
    | `CONTROL_INSTANCE_BASE_DOMAIN` | **leer lassen** | Eine gesetzte Variable schlägt das Manifest und gilt für **alle** Apps. Die Domain je App steht im App-Manifest (Schritt 3) |
    | `MANIFEST_HOST_DIR` | optional | Vorgabe `/data/saas-instant/manifests` (Schritt 3) |
@@ -354,9 +354,9 @@ nach Server:
    dem Host auf `0.0.0.0:8000` lauscht (nicht nur an `127.0.0.1`) und die Firewall
    Container-zu-Host auf 8000 nicht sperrt (Prüfung: Abschnitt 2, Schritt 9.8).
    Unter Linux gibt es `host.docker.internal` nur durch diese `extra_hosts`-Zeile, und nur in
-   dem Dienst, der sie trägt (hier `control-api`). Gemessen auf `apps-01` (Coolify
-   4.7.10): Coolify lauscht auf `0.0.0.0:8000` und `[::]:8000`, ufw ist aus; Port 8000 muss
-   in der Hetzner-Firewall von außen gesperrt bleiben.
+   dem Dienst, der sie trägt (hier `control-api`). Coolify lauscht in der
+   Standardinstallation auf allen Schnittstellen; Port 8000 von außen sperren (Firewall des
+   Anbieters und/oder ufw).
 2. **Ausweichweg:** `http://coolify:8080/api/v1` über Coolifys eigenes Docker-Netz. In der
    Vorlage ist das Netz `coolify` an `control-api` auskommentiert; einkommentieren und
    `CONTROL_COOLIFY_API_URL` setzen. **Risiko:** Das Netz gilt in beide Richtungen. Andere
@@ -400,7 +400,7 @@ Die Vorlage der Verwaltung (`reference/docker-compose.control.coolify.yml`) füh
 Leer bricht den Start ab (Datenbank, `JWT_SECRET`, `CONTROL_CONFIG_KEY`, Backup-Agent)
 oder schaltet den Weg sichtbar ab (`BACKUP_REPORT_KEY`, `CONTROL_COOLIFY_TOKEN`). Die
 Form `${VAR:?}` mit **leerer** Meldung sperrte nach Coolifys Dokumentation das Ausrollen
-bei leerem Wert; das ist hier nicht am echten Server nachgemessen und deshalb nicht
+bei leerem Wert; ob das Ausrollen dort wirklich sperrt, ist nicht belegt; die Form wird deshalb nicht
 verwendet. Die Tabelle in Abschnitt 2, Schritt 7, nennt jedes Geheimnis; vor dem ersten
 Ausrollen sind alle gesetzt.
 
@@ -544,7 +544,7 @@ der Rest dieser Tabelle ist Handarbeit.
 | **control-db**: Image, Volume, Healthcheck | `postgres:16-alpine`, `control-db-data`, `pg_isready` | gleich | |
 | control-db: Passwort | `${CONTROL_POSTGRES_PASSWORD:?Meldung}` | `${…:-}` (leer) | Coolify nimmt bei `:?Meldung` die Meldung als Wert (Abschnitt 4) |
 | **control-api**: Build, Zeitzone, `NODE_ENV`, Port | gleich | gleich | |
-| control-api: Adressen | `CONTROL_APP_URL` `http://localhost:8080`, `CONTROL_RP_ID` `localhost` | `https://verwaltung.example.com`, `verwaltung.example.com` | Betrieb hinter TLS auf der Domain der Verwaltung |
+| control-api: Adressen | `CONTROL_APP_URL` `http://localhost:8080`, `CONTROL_RP_ID` `localhost` | Pflicht, leer in der Vorlage; der Start prüft sie (z. B. `https://verwaltung.example.com`, `verwaltung.example.com`) | Betrieb hinter TLS auf der Domain der Verwaltung |
 | control-api: `COOKIE_SECURE` | Vorgabe `1` | Vorgabe `1` | gleich |
 | control-api: `CONTROL_TRUST_PROXY` | Vorgabe `1` (nginx) | Vorgabe `2` (Traefik, nginx) | Länge der Proxy-Kette; zu hoch macht `X-Forwarded-For` fälschbar |
 | control-api: `CONTROL_INQUIRY_TRUST_PROXY` | Vorgabe `2` | Vorgabe `4` | in der Coolify-Kette zwei Traefik; siehe `apps/control/.env.example` |

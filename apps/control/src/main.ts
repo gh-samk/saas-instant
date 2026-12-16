@@ -9,6 +9,7 @@ import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { assertJwtSecret } from './auth/session.service';
+import { assertPublicAddress } from './common/public-address';
 import { envFrom, readSsoSettings } from './sso/sso-settings';
 import { inquiryHopsFrom } from './common/inquiry-tracker';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
@@ -30,6 +31,14 @@ async function bootstrap(): Promise<void> {
   // Ein schwaches oder fehlendes JWT_SECRET soll den Start verhindern, nicht
   // erst beim ersten Token auffallen.
   assertJwtSecret(config.get<string>('JWT_SECRET'));
+
+  // Die Adresse der Verwaltung ist in Produktion Pflicht und trägt keine Vorgabe.
+  assertPublicAddress({
+    nodeEnv: process.env['NODE_ENV'],
+    appUrl: config.get<string>('CONTROL_APP_URL'),
+    rpId: config.get<string>('CONTROL_RP_ID'),
+    cookieSecure: config.get<string>('COOKIE_SECURE'),
+  });
 
   // Modus `portal`: ohne Aussteller, Client-Kennung und Geheimnis gibt es keine
   // Anmeldung. Lieber nicht starten als erst beim ersten Login scheitern.

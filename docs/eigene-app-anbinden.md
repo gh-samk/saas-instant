@@ -1,7 +1,7 @@
 # Eigene App anbinden (Instanz-Vertrag 2)
 
 Wie eine App ihre Organisationsdaten (Name, Anschrift, Ansprechperson, Zahlungsart, SEPA-Mandat) mit SaaS-Instant austauscht,
-statt sie selbst zu erfragen. Baut auf dem [Instanz-Vertrag](instance-contract.md) auf; die Manifest-Felder stehen in
+statt sie selbst zu erfragen. Baut auf dem [Instanz-Vertrag](instance-contract.md) auf (Update von 2.x: [operations/upgrade-3.0.md](operations/upgrade-3.0.md), Migration: [operations/migration-organisation-hub.md](operations/migration-organisation-hub.md)); die Manifest-Felder stehen in
 [manifest.md](manifest.md).
 
 *English summary: an app opts in with `provisioning.contract: 2`. It serves `GET`/`PUT /api/organisation` (Bearer token) with
