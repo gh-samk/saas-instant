@@ -27,7 +27,7 @@ describe('recovery-codes', () => {
     expect(found?.id).toBe(3);
     expect(await findMatchingRecoveryCode(open, 'zzzz-zzzz')).toBeNull();
     expect(await findMatchingRecoveryCode(open, '---')).toBeNull();
-  });
+  }, 30_000); // acht langsame Hashes; auf dem CI-Runner reichen die 5 s nicht
 
   it('ein beschädigter Hash macht nur diesen Code unbrauchbar', async () => {
     const { codes, hashes } = await generateRecoveryCodes(2);

@@ -11,7 +11,8 @@ ok()   { printf 'ok   %s\n' "$1"; }
 fail() { printf 'FAIL %s\n' "$1" >&2; FAILS=$((FAILS + 1)); }
 check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else fail "$name"; fi; }
 check_not() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then fail "$name"; else ok "$name"; fi; }
-perm() { stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"; }
+# GNU-stat zuerst: `stat -f` ist unter Linux der Dateisystem-Status und gelingt mit Unsinn statt zu scheitern.
+perm() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 
 stage() { # stage <Verzeichnis>: Kopie der nötigen Dateien
   mkdir -p "$1/bin" "$1/apps"
@@ -101,7 +102,7 @@ P="$TMP/portal"; stage "$P"
 check "portal: Anlegen ohne Start läuft" "$P/install.sh" --dir "$P" --mode portal --software alpha --non-interactive --no-start --yes
 check "portal: Lock = portal" grep -q '^mode=portal$' "$P/.saas-instant-mode"
 check "portal: add (zweite Verwaltung)" env SAAS_INSTANT_ROOT="$P" "$P/install.sh" --dir "$P" --mode portal --software beta --non-interactive --no-start --yes
-check "portal: beide .env mit 600" bash -c "[ \"\$(stat -f %Lp '$P/installations/alpha/.env' 2>/dev/null || stat -c %a '$P/installations/alpha/.env')\" = 600 ] && [ \"\$(stat -f %Lp '$P/installations/beta/.env' 2>/dev/null || stat -c %a '$P/installations/beta/.env')\" = 600 ]"
+check "portal: beide .env mit 600" bash -c "[ \"\$(stat -c %a '$P/installations/alpha/.env' 2>/dev/null || stat -f %Lp '$P/installations/alpha/.env')\" = 600 ] && [ \"\$(stat -c %a '$P/installations/beta/.env' 2>/dev/null || stat -f %Lp '$P/installations/beta/.env')\" = 600 ]"
 check "portal: Ports ohne Kollision" bash -c "[ \"\$(grep -h ^CONTROL_WEB_PORT= '$P'/installations/*/.env | sort | uniq -d | wc -l)\" -eq 0 ]"
 check "portal: Registry vorhanden" test -f "$P/portal/registry/registry.json"
 check "portal: Registry nennt alpha" grep -q '"slug": "alpha"' "$P/portal/registry/registry.json"
