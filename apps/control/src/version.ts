@@ -3,4 +3,4 @@
  * /api/version-Endpunkt. Bei jedem Release zusammen mit den package.json-Feldern
  * hochziehen.
  */
-export const APP_VERSION = '3.0.0';
+export const APP_VERSION = '3.0.1';

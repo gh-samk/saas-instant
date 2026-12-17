@@ -288,7 +288,7 @@ describe('[W4] Ein neuer Passkey verlangt einen zweiten Faktor', () => {
         { currentPassword: TEST_PASSWORD },
         SOURCE,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(true);
   });
 
   it('lässt einen TOTP-Code als Nachweis gelten', async () => {
@@ -300,7 +300,7 @@ describe('[W4] Ein neuer Passkey verlangt einen zweiten Faktor', () => {
         { totpCode: totpCode(secret) },
         SOURCE,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(true);
   });
 
   it('weist eine Anfrage ohne jeden Nachweis ab, ohne einen Fehlversuch zu zählen', async () => {
@@ -345,7 +345,7 @@ describe('[W4] Ein neuer Passkey verlangt einen zweiten Faktor', () => {
         { currentPassword: TEST_PASSWORD },
         SOURCE,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(true);
     expect(data.user[0].failedAttempts).toBe(0);
     expect(data.user[0].lockedUntil).toBeNull();
   });
@@ -418,7 +418,7 @@ describe('[W4] Ein neuer Passkey verlangt einen zweiten Faktor', () => {
         { totpCode: totpCode(secret) },
         SOURCE,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(true);
     await expect(
       access.checkSecondFactor(sessionUser.id, { totpCode: '000000' }, SOURCE),
     ).rejects.toBeInstanceOf(LoginFailedError);
@@ -443,14 +443,14 @@ describe('[W4-Nachtrag] Fenster für frische Anmeldung', () => {
         beforeMinutes(1),
         NOW,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
 
     // Kein Fehlversuch, kein Audit-Eintrag: es ist nichts schiefgegangen.
     expect(data.user[0].failedAttempts).toBe(0);
     expect(data.audit.some((z) => z.action === 'second_factor.failure')).toBe(false);
   });
 
-  it('greift bis kurz vor Ablauf des Fensters', async () => {
+  it('greift bis kurz vor Ablauf des Fensters (2 Stunden)', async () => {
     const { access, sessionUser } = await buildLogin();
 
     await expect(
@@ -458,10 +458,10 @@ describe('[W4-Nachtrag] Fenster für frische Anmeldung', () => {
         sessionUser.id,
         {},
         SOURCE,
-        beforeMinutes(9.9),
+        beforeMinutes(119),
         NOW,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
   });
 
   it('verlangt den Nachweis bei GEALTERTER Sitzung wieder', async () => {
@@ -472,7 +472,7 @@ describe('[W4-Nachtrag] Fenster für frische Anmeldung', () => {
         sessionUser.id,
         {},
         SOURCE,
-        beforeMinutes(11),
+        beforeMinutes(121),
         NOW,
       ),
     ).rejects.toBeInstanceOf(LoginFailedError);
@@ -486,10 +486,10 @@ describe('[W4-Nachtrag] Fenster für frische Anmeldung', () => {
         sessionUser.id,
         { currentPassword: TEST_PASSWORD },
         SOURCE,
-        beforeMinutes(30),
+        beforeMinutes(180),
         NOW,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(true);
   });
 
   it('weist einen FALSCHEN Nachweis auch bei gealterter Sitzung ab und zählt ihn', async () => {
@@ -500,7 +500,7 @@ describe('[W4-Nachtrag] Fenster für frische Anmeldung', () => {
         sessionUser.id,
         { currentPassword: 'zqx-daneben' },
         SOURCE,
-        beforeMinutes(30),
+        beforeMinutes(180),
         NOW,
       ),
     ).rejects.toBeInstanceOf(LoginFailedError);
@@ -540,7 +540,7 @@ describe('[W4-Nachtrag] Fenster für frische Anmeldung', () => {
         sessionUser.id,
         { currentPassword: TEST_PASSWORD },
         SOURCE,
-        beforeMinutes(30),
+        beforeMinutes(180),
         NOW,
       ),
     ).rejects.toMatchObject({ errorCode: 'account_locked' });

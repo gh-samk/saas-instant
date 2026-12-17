@@ -833,7 +833,19 @@ describe('[K1] Eine erneuerte Sitzung ist nicht wieder frisch', () => {
 
     await expect(
       access.checkSecondFactor(sessionUser.id, {}, SOURCE, new Date()),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
+  });
+
+  it('fragt nach 2 Stunden wieder, auch wenn das Token gerade erst erneuert wurde', async () => {
+    // Die Erneuerung übernimmt `auth_time` unverändert; nur eine Bestätigung verlängert das Fenster.
+    const { access, sessionUser } = await build();
+    const justUnder = new Date(Date.now() - (2 * 60 - 1) * 60 * 1000);
+    const justOver = new Date(Date.now() - (2 * 60 + 1) * 60 * 1000);
+
+    await expect(access.checkSecondFactor(sessionUser.id, {}, SOURCE, justUnder)).resolves.toBe(false);
+    await expect(
+      access.checkSecondFactor(sessionUser.id, {}, SOURCE, justOver),
+    ).rejects.toBeInstanceOf(LoginFailedError);
   });
 
   it('behandelt eine Sitzung ohne Nachweiszeitpunkt als nicht frisch', async () => {

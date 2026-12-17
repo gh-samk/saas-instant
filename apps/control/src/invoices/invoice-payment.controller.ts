@@ -40,7 +40,7 @@ import type { InvoiceResponse } from './invoice.response';
  * ALLE ROUTEN SIND POST. Das ist Absicht und dieselbe Begründung wie am
  * `OrganisationVertraulichController`: Der `SecondFactorGuard` liest den
  * Nachweis (`currentPassword` oder `totpCode`) aus dem Body, und ein GET hat
- * keinen. Die Ausnahme für eine FRISCHE Sitzung (unter zehn Minuten) gilt auch
+ * keinen. Die Ausnahme für eine FRISCHE Sitzung (unter zwei Stunden) gilt auch
  * hier — wer gerade eine Zahlung nach der anderen abhakt, tippt sein Passwort
  * einmal und nicht zehnmal.
  *

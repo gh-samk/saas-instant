@@ -41,6 +41,7 @@ export const SECURITY_ACTIONS: readonly string[] = [
   'login.recovery_code.success',
   'login.recovery_code.failure',
   'second_factor.failure',
+  'second_factor.confirmed',
   // Anmeldung über das Portal.
   'sso.login.success',
   'sso.login.failure',
@@ -127,6 +128,7 @@ export const SECURITY_TEXTS: Record<string, string> = {
   'login.recovery_code.failure':
     'Wiederherstellungscode falsch',
   'second_factor.failure': 'Nachweis für eine geschützte Handlung falsch',
+  'second_factor.confirmed': 'Nachweis bestätigt (öffnet das Zwei-Stunden-Fenster)',
   'sso.login.success': 'Anmeldung über das Portal',
   'sso.login.failure': 'Fehlgeschlagene Anmeldung über das Portal',
   'sso.step_up.success': 'Bestätigung über das Portal (Step-up)',

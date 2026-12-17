@@ -75,7 +75,7 @@ Anmeldemittel ersetzt der Betreiber im Container ([emergency-access.md](emergenc
 **Zweiter Faktor für sensible Aktionen.** Zahlungsdaten ansehen, Zahlungen
 vermerken, Übertragung an die Buchhaltung vermerken und weitere unumkehrbare
 Vorgänge verlangen zusätzlich den Nachweis (Passwort oder TOTP-Code) im Request.
-Eine frische Sitzung (unter zehn Minuten) ist davon ausgenommen. Das Kriterium:
+Ein Nachweis gilt zwei Stunden (wie der Sudo-Modus von GitHub): Das Fenster zählt ab dem späteren Zeitpunkt aus Anmeldung und letzter gelungener Bestätigung in dieser Sitzung. Jede gelungene Bestätigung stellt ein neues signiertes Token mit frischem Zeitpunkt aus; eine bloße Sitzungserneuerung verlängert das Fenster nicht. Portal-Sitzungen behalten ihr Step-up von fünf Minuten. Das Kriterium:
 Alltägliche Arbeit, die sichtbare Spuren hinterlässt, nicht, aber alles, was
 lautlos wirkt. `auth/access-routes.spec.ts` hält fest, welche Routen der
 Kontoverwaltung den Nachweis verlangen, damit keine vergessen wird.

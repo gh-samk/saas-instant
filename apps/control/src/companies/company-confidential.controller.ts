@@ -44,7 +44,7 @@ import {
  * genau die Ausnahme, die den Befund erst möglich gemacht hat. Wer die
  * Bankverbindung sehen will, weist sich aus.
  *
- * Ausnahme bleibt die FRISCHE Sitzung (unter zehn Minuten) — dieselbe Regel
+ * Ausnahme bleibt die FRISCHE Sitzung (unter zwei Stunden) — dieselbe Regel
  * wie am `ZugangController`, damit die Ersteinrichtung nicht in eine Sackgasse
  * läuft.
  */

@@ -183,7 +183,7 @@ const WITHOUT_SECOND_FACTOR_CONTROLLER: Record<string, string> = {
   CompanyController:
     'Stammdaten, Status und Notizen. Sie zu ändern ist innerhalb der Sitzung ' +
     'folgenlos für den ZUGANG, vollständig im Audit-Log nachvollziehbar und ' +
-    'im Verlauf sichtbar. Alle zehn Minuten das Passwort zu verlangen machte ' +
+    'im Verlauf sichtbar. Alle zwei Stunden das Passwort zu verlangen machte ' +
     'die tägliche Arbeit unmöglich und gewöhnte die Betreiberin daran, es auf ' +
     'Zuruf einzutippen. Zahlungsdaten und Löschung sind ausdrücklich NICHT ' +
     'hier, sondern am OrganisationConfidentialController ([W4]).',
@@ -219,7 +219,7 @@ const WITHOUT_SECOND_FACTOR_CONTROLLER: Record<string, string> = {
     'und XML abrufen. Ein Entwurf hat keine Nummer, war nie ein Beleg und ' +
     'lässt sich beliebig zurücknehmen; die Lese-Routen ändern nichts. Alles ' +
     'Unumkehrbare ist mit [K3] an den RechnungAbschlussController gewandert. ' +
-    'Für Entwurfsarbeit alle zehn Minuten das Passwort zu verlangen machte ' +
+    'Für Entwurfsarbeit bei jeder Aktion das Passwort zu verlangen machte ' +
     'die Rechnungsstellung unmöglich und gewöhnte die Betreiberin daran, es ' +
     'auf Zuruf einzutippen ([W6]).',
   AppMailIconController:

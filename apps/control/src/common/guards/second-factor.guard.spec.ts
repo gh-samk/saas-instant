@@ -1,4 +1,6 @@
+import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
+import type { SessionService } from '../../auth/session.service';
 import { LoginFailedError } from '../errors/business-error';
 import { buildLogin, TEST_PASSWORD } from '../../test-support/login-provisioning';
 import { WITHOUT_SECOND_FACTOR } from '../decorators/without-second-factor.decorator';
@@ -25,7 +27,7 @@ describe('SecondFactorGuard', () => {
     const reflector = {
       get: () => options.exception,
     } as unknown as Reflector;
-    const guard = new SecondFactorGuard(reflector, provisioning.access);
+    const guard = new SecondFactorGuard(reflector, provisioning.access, {} as SessionService, {} as ConfigService, provisioning.audit);
     const req = {
       user: options.withoutUser ? undefined : provisioning.sessionUser,
       sessionEvidenceAt: options.evidenceAt ?? null,
@@ -152,13 +154,13 @@ describe('SecondFactorGuard', () => {
 });
 
 /**
- * Das Frischefenster von zehn Minuten an der Route, die Mailvorlagen speichert (`PUT /settings/apps/:slug/mails/:kind`),
+ * Das Frischefenster von zwei Stunden an der Route, die Mailvorlagen speichert (`PUT /settings/apps/:slug/mails/:kind`),
  * und die Ausnahme der lesenden Route.
  */
 describe('SecondFactorGuard an den Mail-Vorlagen-Routen', () => {
   async function guardFor(handler: object, evidenceAgeMs: number) {
     const provisioning = await buildLogin({ loginCodeEnabled: true });
-    const guard = new SecondFactorGuard(new Reflector(), provisioning.access);
+    const guard = new SecondFactorGuard(new Reflector(), provisioning.access, {} as SessionService, {} as ConfigService, provisioning.audit);
     const req = {
       user: provisioning.sessionUser,
       sessionEvidenceAt: new Date(Date.now() - evidenceAgeMs),
@@ -172,20 +174,94 @@ describe('SecondFactorGuard an den Mail-Vorlagen-Routen', () => {
   const proto = AppSettingsController.prototype as unknown as Record<string, object>;
   const MINUTE = 60 * 1000;
 
-  it('PUT: eine Anmeldung von vor 11 Minuten braucht einen Nachweis (401), die von vor 9 Minuten nicht', async () => {
-    const stale = await guardFor(proto['saveMail']!, 11 * MINUTE);
+  it('PUT: ein Nachweis von vor 121 Minuten braucht einen neuen (401), der von vor 119 Minuten nicht', async () => {
+    const stale = await guardFor(proto['saveMail']!, 121 * MINUTE);
     const rejected = await stale.guard.canActivate(stale.context as never).catch((error: unknown) => error);
     expect(rejected).toBeInstanceOf(LoginFailedError);
     expect((rejected as LoginFailedError).getStatus()).toBe(401);
 
-    const fresh = await guardFor(proto['saveMail']!, 9 * MINUTE);
+    const fresh = await guardFor(proto['saveMail']!, 119 * MINUTE);
     await expect(fresh.guard.canActivate(fresh.context as never)).resolves.toBe(true);
   });
 
   it('DELETE verlangt dasselbe Fenster; GET (nur Lesen) braucht auch nach Stunden keinen Nachweis', async () => {
-    const stale = await guardFor(proto['resetMail']!, 11 * MINUTE);
+    const stale = await guardFor(proto['resetMail']!, 121 * MINUTE);
     await expect(stale.guard.canActivate(stale.context as never)).rejects.toBeInstanceOf(LoginFailedError);
     const read = await guardFor(proto['listMails']!, 25 * 60 * MINUTE);
     await expect(read.guard.canActivate(read.context as never)).resolves.toBe(true);
+  });
+});
+
+/** Das Fenster wächst mit jeder gelungenen Bestätigung, aber nicht mit einer bloßen Erneuerung. */
+describe('SecondFactorGuard: Fenster verlängern', () => {
+  const STARTED = new Date(Date.now() - 5 * 60 * 60 * 1000);
+
+  async function setup(evidenceAgeMs: number, body: unknown) {
+    const provisioning = await buildLogin({ loginCodeEnabled: true });
+    const issued: unknown[][] = [];
+    const cookies: unknown[][] = [];
+    const session = {
+      createToken: async (...args: unknown[]) => {
+        issued.push(args);
+        return 'neues-token';
+      },
+    } as unknown as SessionService;
+    const config = { get: () => undefined } as unknown as ConfigService;
+    const guard = new SecondFactorGuard(new Reflector(), provisioning.access, session, config, provisioning.audit);
+    const req = {
+      user: provisioning.sessionUser,
+      sessionEvidenceAt: new Date(Date.now() - evidenceAgeMs),
+      sessionStartedAt: STARTED,
+      method: 'PUT',
+      originalUrl: '/api/settings/issuer?x=1',
+      body,
+      ip: '203.0.113.5',
+      headers: { 'user-agent': 'Jest' },
+    };
+    const context = {
+      getHandler: () => () => undefined,
+      switchToHttp: () => ({
+        getRequest: () => req,
+        getResponse: () => ({ cookie: (...a: unknown[]) => cookies.push(a) }),
+      }),
+    };
+    return { guard, context, issued, cookies, userId: provisioning.sessionUser.id, data: provisioning.data };
+  }
+  const HOUR = 60 * 60 * 1000;
+
+  it('nach 2 Stunden wird wieder gefragt, die Bestätigung stellt ein Token mit frischem Zeitpunkt aus', async () => {
+    const s = await setup(3 * HOUR, { currentPassword: TEST_PASSWORD });
+    await expect(s.guard.canActivate(s.context as never)).resolves.toBe(true);
+    expect(s.issued).toHaveLength(1);
+    expect(s.issued[0]![0]).toBe(s.userId);
+    expect(Math.abs((s.issued[0]![1] as Date).getTime() - Date.now())).toBeLessThan(5_000);
+    expect(s.issued[0]![2]).toBe(STARTED);
+    expect(s.cookies[0]![0]).toBe('session');
+    expect(s.cookies[0]![1]).toBe('neues-token');
+    // Genau ein Eintrag, mit Route (ohne Query) und Angabe zum Frischefenster.
+    const entries = s.data.audit.filter((e) => e.action === 'second_factor.confirmed');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      userId: s.userId,
+      objectType: 'User',
+      afterValue: { route: 'PUT /api/settings/issuer', evidenceAlways: false },
+      ip: '203.0.113.5',
+      userAgent: 'Jest',
+    });
+  });
+
+  it('innerhalb des Fensters wird nichts neu ausgestellt (keine Verlängerung ohne Bestätigung)', async () => {
+    const s = await setup(1 * HOUR, {});
+    await expect(s.guard.canActivate(s.context as never)).resolves.toBe(true);
+    expect(s.issued).toHaveLength(0);
+    expect(s.cookies).toHaveLength(0);
+    expect(s.data.audit.some((e) => e.action === 'second_factor.confirmed')).toBe(false);
+  });
+
+  it('ein falscher Nachweis verlängert nichts', async () => {
+    const s = await setup(3 * HOUR, { currentPassword: 'falsch' });
+    await expect(s.guard.canActivate(s.context as never)).rejects.toBeInstanceOf(LoginFailedError);
+    expect(s.issued).toHaveLength(0);
+    expect(s.data.audit.some((e) => e.action === 'second_factor.confirmed')).toBe(false);
   });
 });

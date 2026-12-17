@@ -105,12 +105,12 @@ function BackupCell({ entry }: { entry: InstanceListEntry }) {
 
 type Filter = 'all' | 'problems' | 'updates';
 
-/** Gemeldete Version der App; darunter, wenn es etwas Neueres gibt, die Zielversion. */
+/** Ausgerolltes Tag (Rückfall: von der App gemeldete Version); darunter, wenn es etwas Neueres gibt, die Zielversion. */
 function VersionCell({ entry }: { entry: InstanceListEntry }) {
   const t = useT();
   return (
     <>
-      {entry.appVersion ?? <span className="text-leise">{t('instanzen.unknown')}</span>}
+      {entry.deployedVersion ?? entry.appVersion ?? <span className="text-leise">{t('instanzen.unknown')}</span>}
       {entry.updateAvailable && entry.latestVersion !== null && (
         <span className="block text-bedenken-text">{t('instanzen.updateAvailable', { version: entry.latestVersion })}</span>
       )}

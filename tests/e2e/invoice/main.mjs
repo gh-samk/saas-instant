@@ -105,7 +105,7 @@ ctx.pdfs = []; // alle erzeugten PDFs (Pfad relativ zu OUT) für veraPDF
 const expectOk = (r, what) => assert(r.ok, `${what}: HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`);
 
 // ---- Zweiter Faktor: Sitzung frisch halten statt bei jedem Aufruf einen TOTP-Code zu verbrauchen -----------
-// Die Control-API verlangt den Nachweis nur, wenn die Anmeldung älter als 10 Minuten ist (FRESH_SESSION_MS). Wer
+// Die Control-API verlangt den Nachweis nur, wenn die Anmeldung älter als zwei Stunden ist (FRESH_SESSION_MS). Wer
 // frisch angemeldet ist, schickt keinen Code; ein roher Datei-Upload (Logo) KANN keinen im Body mitschicken. Nach
 // 7 Minuten wird neu angemeldet (ein TOTP-Schritt). Fällt die Abkürzung aus (401/403), geht es mit Nachweis weiter.
 const SESSION_FRESH_MS = 7 * 60_000;

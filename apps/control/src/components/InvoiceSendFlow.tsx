@@ -52,7 +52,7 @@ const SEND_TEXT: Record<
  *    Dialog Empfänger und Betrag. Eine Mail lässt sich nicht zurückholen,
  *    also nie mit einem einzigen Klick.
  * 2. Erst nach der Bestätigung wird OHNE Nachweis gerufen: Bei einer Sitzung
- *    unter zehn Minuten lässt der Server ihn weg. Verlangt er ihn, klappt der
+ *    unter zwei Stunden lässt der Server ihn weg. Verlangt er ihn, klappt der
  *    Nachweis-Dialog auf, und der Aufruf wird mit Nachweis wiederholt.
  * 3. Der Erfolg geht über `onChanged(invoice)` zurück; Fehler erscheinen als
  *    Toast im Wortlaut des Servers.

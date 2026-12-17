@@ -20,6 +20,8 @@ export type LoggedInRequest = Request & {
    * nicht hinein.
    */
   sessionEvidenceAt?: Date | null;
+  /** Beginn der Sitzung (`sst` aus dem Token); der SecondFactorGuard braucht ihn für ein neues Token. */
+  sessionStartedAt?: Date;
   /** Rolle des Kontos (`admin` im Modus `single` immer). Vom SessionGuard gesetzt. */
   accessRole?: 'admin' | 'staff';
   /** Die Portal-Sitzung hinter der Anmeldung, oder `null` bei lokaler Anmeldung. */
@@ -55,6 +57,7 @@ export class SessionGuard implements CanActivate {
     } = await this.session.resolve(token);
     req.user = user;
     req.sessionEvidenceAt = evidenceAt;
+    req.sessionStartedAt = sessionStartedAt;
     req.accessRole = accessRole;
     req.ssoSession = ssoSession;
 

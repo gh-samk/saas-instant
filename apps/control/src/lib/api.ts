@@ -1511,7 +1511,7 @@ export function fetchNavigationCounters(): Promise<NavigationCounters> {
 //
 // Alle drei sind POST oder PATCH, auch das Anzeigen. Das ist keine Nachlässig-
 // keit: Der Server liest den Nachweis (`aktuellesPasswort` ODER `totpCode`)
-// aus dem Rumpf, und ein GET hat keinen. Bei einer Sitzung unter zehn Minuten
+// aus dem Rumpf, und ein GET hat keinen. Bei einer Sitzung unter zwei Stunden
 // lässt der Server den Nachweis weg — deshalb ruft die Oberfläche immer
 // zuerst OHNE ihn auf und fragt erst bei `401` nach.
 // ---------------------------------------------------------------------------
@@ -2360,7 +2360,7 @@ export function deleteInvoiceDraft(
  *
  * Alle vier liegen am `RechnungAbschlussController` (`SitzungGuard` +
  * `ZweitfaktorGuard`). `nachweis` bleibt optional: Es wird IMMER zuerst ohne
- * gerufen, denn bei einer Sitzung unter zehn Minuten lässt der Server ihn weg.
+ * gerufen, denn bei einer Sitzung unter zwei Stunden lässt der Server ihn weg.
  * Wer eine Rechnung nach der anderen abarbeitet, tippt sein Passwort einmal.
  */
 export function finalizeInvoice(
@@ -2422,7 +2422,7 @@ export function sendPaymentReminder(
  * Übersicht, und die Dashboard-Aufgabe verschwindet gleich mit.
  *
  * Wie bei den vertraulichen Vorgängen der Etappe 2 wird immer zuerst OHNE
- * Nachweis gerufen: Bei einer Sitzung unter zehn Minuten lässt der Server ihn
+ * Nachweis gerufen: Bei einer Sitzung unter zwei Stunden lässt der Server ihn
  * weg, und niemand tippt sein Passwort zehnmal hintereinander.
  */
 export function notePayment(

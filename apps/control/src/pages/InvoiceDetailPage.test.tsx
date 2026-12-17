@@ -202,7 +202,7 @@ interface Options {
   /**
    * Antwortet der `RechnungAbschlussController` ohne Nachweis mit 401?
    *
-   * Genau das tut er ausserhalb des Frische-Fensters von zehn Minuten — mit
+   * Genau das tut er ausserhalb des Frische-Fensters von zwei Stunden — mit
    * `anmeldung_fehlgeschlagen`, gemessen gegen die echten Guards. Vorgabe hier
    * ist `false`, damit alle Altfälle den Weg der frischen Sitzung prüfen.
    */

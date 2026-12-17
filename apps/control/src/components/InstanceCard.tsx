@@ -961,7 +961,7 @@ function Active({
       <RemainingMessage message={instance.message} />
 
       <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field label={t('components.instanceCard.label2')}>{instance.appVersion}</Field>
+        <Field label={t('components.instanceCard.label2')}>{instance.version?.deployed ?? instance.appVersion}</Field>
         <Field label={t('components.instanceCard.label3')}>
           <span className="ziffern-tabellarisch">
             {formatDate(instance.createdAt)}
@@ -1057,7 +1057,7 @@ function Archived({ instance }: { instance: InstanceDetail }) {
       <RemainingMessage message={instance.message} />
       <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label={t('components.instanceCard.label11')}>
-          {instance.appVersion}
+          {instance.version?.deployed ?? instance.appVersion}
         </Field>
         <Field label={t('components.instanceCard.label12')}>
           {instance.archivedAt && (

@@ -32,7 +32,8 @@ const ENTRY = {
   deletedAt: null,
   appSlug: 'soziolog',
   company: { id: COMPANY_ID, name: 'Beispiel e. V. mit einem sehr langen Namen, der nicht abgeschnitten werden darf' },
-  appVersion: '1.4.2',
+  appVersion: '1.0.0',
+  deployedVersion: 'v1.4.2',
   activePersons: 12,
   lastBackupAt: '2026-09-14',
   backupMissing: false,
@@ -60,6 +61,22 @@ afterEach(() => {
 });
 
 describe('Instanzliste', () => {
+  it('zeigt das ausgerollte Tag statt der Selbstauskunft der App, ohne Tag die gemeldete Version', async () => {
+    mockFetch((path) =>
+      path.includes('/api/instances')
+        ? new Response(JSON.stringify([ENTRY, { ...ENTRY, id: 'i2', subdomain: 'zweite', deployedVersion: null, appVersion: '2.0.1' }]), { status: 200 })
+        : new Response('{}', { status: 200 }),
+    );
+    window.history.pushState({}, '', '/instances');
+    renderWithI18n(<App />);
+
+    await screen.findByText('beispiel');
+    const table = within(screen.getByRole('table'));
+    expect(table.getByText('v1.4.2')).toBeInTheDocument();
+    expect(table.queryByText('1.0.0')).toBeNull();
+    expect(table.getByText('2.0.1')).toBeInTheDocument();
+  });
+
   it('zeigt Subdomain, Host, Status, Organisation und Datum in deutscher Form', async () => {
     mockFetch((path) =>
       path.includes('/api/instances')
@@ -74,7 +91,7 @@ describe('Instanzliste', () => {
     expect(table.getByText('beispiel.example.com')).toBeInTheDocument();
     expect(table.getByText('Aktiv')).toBeInTheDocument();
     expect(table.getByText(/^Beispiel e\. V\. mit einem sehr langen Namen/)).toBeInTheDocument();
-    expect(table.getByText('1.4.2')).toBeInTheDocument();
+    expect(table.getByText('v1.4.2')).toBeInTheDocument();
     expect(table.getByText('12')).toBeInTheDocument();
     expect(table.getByText('14.09.2026')).toBeInTheDocument();
     expect(table.getByText('12.09.2026')).toBeInTheDocument();
@@ -303,7 +320,7 @@ describe('Instanzliste — Karten unter 1280 px', () => {
     );
     expect(card).toHaveTextContent('Aktiv');
     expect(card).toHaveTextContent('Beispiel e. V. mit einem sehr langen Namen');
-    expect(card).toHaveTextContent('1.4.2');
+    expect(card).toHaveTextContent('v1.4.2');
     expect(card).toHaveTextContent('14.09.2026');
     expect(card).toHaveTextContent('12.09.2026');
   });

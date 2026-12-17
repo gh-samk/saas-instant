@@ -1,10 +1,14 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnApplicationBootstrap, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InstanceContractService } from '../instances/instance-contract.service';
 import { AppNotFoundError } from '../subscriptions/subscription.errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { LS_REMOTE, releaseTags, type LsRemote } from './release-source';
 import { ReleaseSourceError } from './instance-update.errors';
+import { VaultService } from '../vault/vault.service';
+
+/** Eine Versionssuche, die älter ist, wird beim Entsperren nachgeholt. */
+const CATCH_UP_AFTER_MS = 24 * 60 * 60 * 1000;
 
 export interface ReleaseCheckResult {
   /** Alle freigegebenen Versionen, neueste zuerst. */
@@ -18,14 +22,40 @@ export interface ReleaseCheckResult {
  * Schlägt der Abruf fehl, bleibt der bisherige Wert stehen — ein Netzfehler macht keine Version „unbekannt".
  */
 @Injectable()
-export class ReleaseCheckService {
+export class ReleaseCheckService implements OnApplicationBootstrap {
   private readonly logger = new Logger(ReleaseCheckService.name);
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly instanceContract: InstanceContractService,
     @Inject(LS_REMOTE) private readonly lsRemote: LsRemote,
+    @Optional() private readonly vault?: VaultService,
   ) {}
+
+  /** Der Cron läuft bei gesperrtem Tresor nicht (`VaultCronGate`): beim Entsperren die verpasste Suche nachholen. */
+  onApplicationBootstrap(): void {
+    this.vault?.onUnlocked(() => {
+      void this.catchUp().catch((exception: unknown) =>
+        this.logger.warn(`Nachholen der Versionssuche gescheitert: ${exception instanceof Error ? exception.message : String(exception)}`),
+      );
+    });
+  }
+
+  /** Sucht nur Apps, deren letzte Suche fehlt oder älter als 24 Stunden ist. Fehler werden nur protokolliert. */
+  async catchUp(now: Date = new Date()): Promise<void> {
+    const apps = await this.prisma.app.findMany({
+      where: {
+        active: true,
+        OR: [{ latestVersionCheckedAt: null }, { latestVersionCheckedAt: { lt: new Date(now.getTime() - CATCH_UP_AFTER_MS) } }],
+      },
+      select: { slug: true },
+    });
+    for (const { slug } of apps) {
+      await this.check(slug).catch((exception: unknown) =>
+        this.logger.warn(`Versionen von ${slug} nicht ermittelt: ${exception instanceof Error ? exception.message : String(exception)}`),
+      );
+    }
+  }
 
   @Cron('0 45 3 * * *', { name: 'release-check' })
   async dailyRun(): Promise<void> {

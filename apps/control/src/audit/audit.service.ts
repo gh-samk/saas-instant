@@ -65,6 +65,7 @@ export const AUDIT_ACTION = {
   passwordSet: 'password.set',
   passwordChangeError: 'password.change.failure',
   secondFactorError: 'second_factor.failure',
+  secondFactorConfirmed: 'second_factor.confirmed',
   emergencyEnrollmentGenerated: 'emergency.enrollment.generated',
   emergencyEnrollmentRedeemed: 'emergency.enrollment.redeemed',
   emergencyPasswordGenerated: 'emergency.password.generated',

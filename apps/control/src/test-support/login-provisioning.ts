@@ -183,6 +183,7 @@ export async function buildLogin(
   return {
     service,
     access,
+    audit,
     sessionUser,
     data,
     secret,

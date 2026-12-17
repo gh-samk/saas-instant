@@ -50,7 +50,7 @@ function draftFrom(d: PaymentDetails): Draft {
  * wird.
  *
  * MUSTER WIE IN ETAPPE 1: erst ohne Nachweis versuchen, bei `401` nachfragen.
- * Wer gerade erst angemeldet ist (Sitzung unter zehn Minuten), sieht den
+ * Wer gerade erst angemeldet ist (Sitzung unter zwei Stunden), sieht den
  * Dialog nie.
  *
  * DIE WERTE VERSCHWINDEN WIEDER. Sie stehen nach dem Anzeigen im Speicher der

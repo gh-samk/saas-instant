@@ -30,7 +30,7 @@ import { useT } from '../i18n';
  * Faktor.
  *
  * Der Fluss ist derselbe wie bei den vertraulichen Vorgängen aus Etappe 2:
- * erst OHNE Nachweis rufen (bei einer Sitzung unter zehn Minuten lässt der
+ * erst OHNE Nachweis rufen (bei einer Sitzung unter zwei Stunden lässt der
  * Server ihn weg), und erst bei `401` den Nachweis-Dialog aufklappen.
  *
  * DER SERVER NIMMT DEN KUMULIERTEN GESAMTSTAND, nicht die einzelne

@@ -4,7 +4,10 @@ import { ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { AddressInfo } from 'node:net';
 import { emptyIssuerProfile } from '@saas-instant/shared';
+import { ConfigService } from '@nestjs/config';
 import { AccessService } from '../auth/access.service';
+import { AuditService } from '../audit/audit.service';
+import { SessionService } from '../auth/session.service';
 import { SessionGuard } from '../common/guards/session.guard';
 import { LoginFailedError } from '../common/errors/business-error';
 import { AllExceptionsFilter } from '../common/filters/all-exceptions.filter';
@@ -13,7 +16,7 @@ import { IssuerProfileService } from './issuer-profile.service';
 
 /**
  * [M12] Firmendaten, Logo und Übertragungsvermerk gegen die ECHTEN Guards und
- * die globale Validierung: Ohne frische Sitzung (über zehn Minuten) und ohne
+ * die globale Validierung: Ohne frische Sitzung (über zwei Stunden) und ohne
  * Nachweis kommt 401 — nicht 400 (unbekannte Felder) und nicht 200.
  *
  * Die Prüfung des Nachweises selbst (Passwort/TOTP, Sperre) steht im
@@ -22,7 +25,7 @@ import { IssuerProfileService } from './issuer-profile.service';
  */
 
 const PASSWORD = 'richtiges-passwort';
-const FRESH_MS = 10 * 60 * 1000;
+const FRESH_MS = 2 * 60 * 60 * 1000;
 
 describe('Firmendaten hinter dem zweiten Faktor', () => {
   let app: INestApplication;
@@ -54,8 +57,8 @@ describe('Firmendaten hinter dem zweiten Faktor', () => {
           _source: unknown,
           evidenceAt: Date | null,
         ) => {
-          if (evidenceAt && Date.now() - evidenceAt.getTime() < FRESH_MS) return;
-          if (evidence.currentPassword === PASSWORD) return;
+          if (evidenceAt && Date.now() - evidenceAt.getTime() < FRESH_MS) return false;
+          if (evidence.currentPassword === PASSWORD) return true;
           throw new LoginFailedError();
         },
       ),
@@ -65,6 +68,9 @@ describe('Firmendaten hinter dem zweiten Faktor', () => {
       providers: [
         { provide: IssuerProfileService, useValue: issuer },
         { provide: AccessService, useValue: access },
+        { provide: SessionService, useValue: { createToken: jest.fn(async () => 'token') } },
+        { provide: ConfigService, useValue: { get: jest.fn() } },
+        { provide: AuditService, useValue: { log: jest.fn() } },
       ],
     })
       .overrideGuard(SessionGuard)
@@ -106,7 +112,7 @@ describe('Firmendaten hinter dem zweiten Faktor', () => {
   const json = { 'Content-Type': 'application/json' };
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-  it('PUT: 401 ohne Nachweis nach über zehn Minuten, nichts wird geschrieben', async () => {
+  it('PUT: 401 ohne Nachweis nach über zwei Stunden, nichts wird geschrieben', async () => {
     const response = await fetch(`${base}/settings/issuer`, {
       method: 'PUT',
       headers: json,

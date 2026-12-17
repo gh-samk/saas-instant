@@ -140,7 +140,7 @@ export function FirstSetupPage() {
    * Wofür der Server gerade einen Zweitfaktor-Nachweis verlangt.
    *
    * Im Wizard trifft das nur, wer lange auf einem Schritt stehenbleibt: Bei
-   * einer Sitzung unter 10 Minuten fragt der Server gar nicht, und frisch
+   * einer Sitzung unter zwei Stunden fragt der Server gar nicht, und frisch
    * angemeldet ist hier jeder.
    */
   const [evidencePurpose, setEvidencePurpose] = useState<
@@ -165,7 +165,7 @@ export function FirstSetupPage() {
    * jedem `neuLaden()`, und `neuLaden()` läuft genau dann, wenn eine Anfrage
    * mit 401 zurückkam. Damit stand die Schleife: anfordern → 401 → Stand
    * nachladen → neues Objekt → Abhängigkeit geändert → anfordern. Sichtbar
-   * wurde das erst nach zehn Minuten Sitzungsalter, weil der Server vorher gar
+   * wurde das erst nach zwei Stunden Sitzungsalter, weil der Server vorher gar
    * keinen Nachweis verlangt — genau die Spanne, die jemand beim Abtippen von
    * Wiederherstellungscodes leicht überschreitet. Gemessen: rund 99 Anfragen,
    * danach war die ganze Anwendung minutenlang im globalen Rate-Limit.
@@ -452,7 +452,7 @@ export function FirstSetupPage() {
         return;
       }
       // Der Server verlangt einen Zweitfaktor-Nachweis, sobald die Sitzung
-      // älter als 10 Minuten ist. Erst versuchen, dann fragen — in der
+      // älter als zwei Stunden ist. Erst versuchen, dann fragen — in der
       // frischen Ersteinrichtung soll niemand grundlos sein Passwort tippen.
       if (await evidenceRequired(e, 'email-code', evidence)) return;
       setEmailError(
@@ -500,7 +500,7 @@ export function FirstSetupPage() {
       setPasskeyState('success');
     } catch (e) {
       // Ein 401 ist hier zweideutig: tote Sitzung ODER fehlender
-      // Zweitfaktor-Nachweis bei einer Sitzung über 10 Minuten. Deshalb erst
+      // Zweitfaktor-Nachweis bei einer Sitzung über zwei Stunden. Deshalb erst
       // den Stand nachladen — ist er weg, übernimmt der Bildschirm ganz oben.
       // Der Fehler wird in jedem Fall gesetzt, sonst scheiterte der Klick
       // stumm, wenn die Sitzung doch noch lebt.

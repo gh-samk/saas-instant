@@ -27,7 +27,7 @@ import { useT } from '../i18n';
  * 600 Stornos in der Stunde.
  *
  * Der Nachweis-Dialog geht nur auf, wenn der Server ihn verlangt — bei einer
- * Sitzung unter zehn Minuten sieht ihn niemand.
+ * Sitzung unter zwei Stunden sieht ihn niemand.
  *
  * DER GRUND IST PFLICHT — das Backend verlangt ihn (`@IsNotEmpty` in
  * `StornoDto`) und schreibt ihn auf die STORNORECHNUNG. Ein Storno ohne Grund

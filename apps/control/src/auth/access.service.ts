@@ -40,14 +40,16 @@ import type { TotpSetup } from './totp.service';
 import { RecoveryCodeService } from './recovery-code.service';
 
 /**
- * Wie lange nach der Anmeldung eine heikle Aktion ohne erneuten Nachweis
- * zulässig ist: 10 Minuten.
+ * Wie lange nach dem letzten Nachweis eine heikle Aktion ohne erneuten Nachweis
+ * zulässig ist: 2 Stunden (wie der Sudo-Modus von GitHub).
  *
- * Wer sich gerade erst mit der vollständigen Faktorkette ausgewiesen hat, soll
- * das nicht binnen einer Minute noch einmal tun — das wäre Reibung ohne
- * Sicherheitsgewinn. Ein erbeutetes Sitzungs-Cookie ist dagegen praktisch nie
- * frisch: der Angreifer müsste es innerhalb desselben Fensters abgreifen UND
- * verwenden.
+ * Das Fenster zählt ab dem SPÄTEREN Zeitpunkt aus Anmeldung und letzter
+ * gelungener Bestätigung (Passwort oder TOTP) in dieser Sitzung: Der
+ * SecondFactorGuard stellt nach einer Bestätigung ein neues Token mit frischem
+ * `auth_time` aus. Wer sich ausgewiesen hat, soll das nicht alle paar Minuten
+ * wiederholen — das wäre Reibung. Ein erbeutetes Sitzungs-Cookie ist dagegen
+ * nach Ablauf nie frisch: der Angreifer müsste es innerhalb des Fensters
+ * abgreifen UND verwenden.
  *
  * Tragfähig ist das nur, weil JEDER Weg, der ein Sitzungstoken ausstellt, die
  * vollständige Kette durchlaufen hat: Passwort+TOTP, Passwort+
@@ -58,7 +60,13 @@ import { RecoveryCodeService } from './recovery-code.service';
  * Und weil der Zeitpunkt aus `auth_time` kommt und nicht aus `iat`: eine
  * Sitzungserneuerung verlängert die Sitzung, sie erneuert aber KEINEN Nachweis.
  */
-export const FRESH_SESSION_MS = 10 * 60 * 1000;
+export const FRESH_SESSION_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * Wie jung die Anmeldung für die Erstvergabe eines Passworts ohne Nachweis sein
+ * muss ([H2]): bewusst bei 10 Minuten geblieben, das Fenster oben gilt dafür nicht.
+ */
+export const FIRST_PASSWORD_MS = 10 * 60 * 1000;
 
 /** Art eines Eintrags in der Geräteliste. */
 export type DeviceKind = 'passkey' | 'trusted_device';
@@ -554,19 +562,21 @@ export class AccessService {
     source: InquirySource,
     /**
      * Ausstellungszeitpunkt der Sitzung aus dem SIGNIERTEN Token. Ist er
-     * jünger als FRISCHE_SITZUNG_MS, entfällt der Nachweis. `null` (Token ohne
+     * jünger als FRESH_SESSION_MS, entfällt der Nachweis. `null` (Token ohne
      * Zeitpunkt) gilt als nicht frisch.
      */
     sessionEvidenceAt: Date | null = null,
     now: Date = new Date(),
-  ): Promise<void> {
-    // Frische Sitzung: der Nachweis wurde vor höchstens 10 Minuten erbracht.
+  ): Promise<boolean> {
+    // Gibt `true` zurück, wenn der Nachweis JETZT erbracht wurde (dann verlängert der
+    // Aufrufer das Fenster), `false`, wenn die Sitzung noch frisch war.
+    // Frische Sitzung: der Nachweis wurde vor höchstens 2 Stunden erbracht.
     // Das deckt die Ersteinrichtung ab, in der Passwort und TOTP unmittelbar
     // zuvor gesetzt wurden — dort erneut zu fragen wäre reine Reibung.
     if (sessionEvidenceAt) {
       const age = now.getTime() - sessionEvidenceAt.getTime();
       if (age >= 0 && age < FRESH_SESSION_MS) {
-        return;
+        return false;
       }
     }
 
@@ -617,7 +627,7 @@ export class AccessService {
       // erfolgreicher Nachweis hier hätten den Zähler auf vier stehen lassen,
       // und der nächste Vertipper hätte gesperrt — ohne erkennbaren Zusammenhang.
       await this.lockout.setBack(account.id);
-      return;
+      return true;
     }
 
     const lockoutSeconds = await this.lockout.recordFailedAttempt(account, source);
@@ -766,12 +776,12 @@ export class AccessService {
    * verlangt die Route KEINEN Nachweis und stellt danach ein Token mit frischem
    * `auth_time` aus. Für die Ersteinrichtung ist das richtig, sonst käme
    * niemand über den ersten Schritt hinaus. ABER nur aus einer Sitzung, deren
-   * Anmeldung höchstens FRISCHE_SITZUNG_MS zurückliegt ([H2], Prüfung vom
+   * Anmeldung höchstens FIRST_PASSWORD_MS (10 Minuten) zurückliegt ([H2], Prüfung vom
    * 13.09.2026). Der Zustand „kein Passwort" hält an, bis der Wizard Schritt 1
    * abschliesst; solche Konten entstehen über `first-account` und
    * `emergency enrollment`. Vorher genügte hier JEDES gültige Sitzungs-Cookie:
    * Wer ein tagealtes erbeutet hatte, setzte ein eigenes Passwort, bekam dafür
-   * ein frisches `auth_time` und damit zehn Minuten Nachweisfreiheit für
+   * ein frisches `auth_time` und damit ein Nachweisfenster für
    * Passkey, Faktoren und neue Konten. Wer im Wizard zu lange wartet, meldet
    * sich mit seinem Passkey neu an — das ist ein echter Nachweis.
    *
@@ -832,7 +842,7 @@ export class AccessService {
       const age = sessionEvidenceAt
         ? now.getTime() - sessionEvidenceAt.getTime()
         : Number.NaN;
-      if (!(age >= 0 && age < FRESH_SESSION_MS)) {
+      if (!(age >= 0 && age < FIRST_PASSWORD_MS)) {
         await this.audit.log({
           userId: account.id,
           actor: account.username,

@@ -45,7 +45,7 @@ import {
  * Cookie erreicht, übernimmt das Konto dauerhaft — deshalb dort der erneute
  * Nachweis. Organisationsdaten zu ändern ist innerhalb der Sitzung folgenlos
  * für den Zugang, vollständig im Audit-Log nachvollziehbar (R6) und über die
- * Notizen sichtbar. Verlangte man hier alle zehn Minuten wieder das Passwort,
+ * Notizen sichtbar. Verlangte man hier alle zwei Stunden wieder das Passwort,
  * wäre die tägliche Arbeit unmöglich — und die Betreiberin gewöhnte sich an,
  * ihr Passwort auf Zuruf einzutippen. Das ist das schlechtere Ergebnis.
  *

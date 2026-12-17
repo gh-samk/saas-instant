@@ -124,7 +124,7 @@ export interface EvidenceState {
  * }
  * ```
  *
- * Wer gerade erst angemeldet ist (Sitzung unter zehn Minuten), sieht den
+ * Wer gerade erst angemeldet ist (Sitzung unter zwei Stunden), sieht den
  * Dialog nie — der Server lässt den Nachweis dann weg.
  *
  * Ist die SITZUNG tot, wird sie nachgeladen: `AuthProvider` setzt den Stand auf

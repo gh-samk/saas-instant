@@ -1,6 +1,11 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { ConfigService } from '@nestjs/config';
+import type { Response } from 'express';
+import { AUDIT_ACTION, AuditService } from '../../audit/audit.service';
 import { AccessService } from '../../auth/access.service';
+import { SessionService } from '../../auth/session.service';
+import { COOKIE_SESSION, sessionCookieOptions } from '../cookies';
 import { sourceFrom } from '../inquiry-source';
 import { EVIDENCE_ALWAYS } from '../decorators/evidence-always.decorator';
 import { WITHOUT_SECOND_FACTOR } from '../decorators/without-second-factor.decorator';
@@ -14,7 +19,7 @@ import type { LoggedInRequest } from './session.guard';
  *
  * Die Regel selbst steht unverändert in `ZugangService.pruefeZweitenFaktor`:
  * aktuelles Passwort ODER TOTP-Code, mit Ausnahme für eine Sitzung, deren
- * Nachweis jünger als zehn Minuten ist. Neu ist nur, WER sie auslöst.
+ * Nachweis jünger als zwei Stunden ist. Neu ist nur, WER sie auslöst.
  *
  * Läuft NACH dem SitzungGuard (Reihenfolge in `@UseGuards`) und setzt deshalb
  * `req.benutzer` und `req.sitzungNachweisAm` voraus.
@@ -28,6 +33,9 @@ export class SecondFactorGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly access: AccessService,
+    private readonly session: SessionService,
+    private readonly config: ConfigService,
+    private readonly audit: AuditService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -63,12 +71,39 @@ export class SecondFactorGuard implements CanActivate {
       EVIDENCE_ALWAYS,
       context.getHandler(),
     );
-    await this.access.checkSecondFactor(
+    const proven = await this.access.checkSecondFactor(
       req.user.id,
       evidenceFromRequest(req),
       sourceFrom(req),
       always ? null : (req.sessionEvidenceAt ?? null),
     );
+    // Eine gelungene Bestätigung verlängert das Fenster: neues, signiertes Token mit
+    // frischem `auth_time`, Sitzungsbeginn unverändert (die Gesamtdauer bleibt gedeckelt).
+    // Eine bloße Erneuerung im SessionGuard übernimmt `auth_time` dagegen unverändert.
+    if (proven && req.sessionStartedAt) {
+      const token = await this.session.createToken(
+        req.user.id,
+        new Date(),
+        req.sessionStartedAt,
+      );
+      context
+        .switchToHttp()
+        .getResponse<Response>()
+        .cookie(COOKIE_SESSION, token, sessionCookieOptions(this.config));
+      // Genau dieser Schritt öffnet das Zwei-Stunden-Fenster für alle Routen: nachvollziehbar halten.
+      await this.audit.log({
+        userId: req.user.id,
+        actor: req.user.username,
+        action: AUDIT_ACTION.secondFactorConfirmed,
+        objectType: 'User',
+        objectId: req.user.id,
+        afterValue: {
+          route: `${req.method} ${req.originalUrl.split('?')[0]}`,
+          evidenceAlways: Boolean(always),
+        },
+        ...sourceFrom(req),
+      });
+    }
     return true;
   }
 }

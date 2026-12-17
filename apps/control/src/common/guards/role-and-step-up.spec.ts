@@ -6,7 +6,10 @@ import { WithoutSecondFactor } from '../decorators/without-second-factor.decorat
 import { ForbiddenRoleError, StepUpRequiredError } from '../errors/business-error';
 import { RoleGuard } from './role.guard';
 import { SecondFactorGuard } from './second-factor.guard';
+import type { ConfigService } from '@nestjs/config';
 import type { AccessService } from '../../auth/access.service';
+import type { AuditService } from '../../audit/audit.service';
+import type { SessionService } from '../../auth/session.service';
 
 class Marked {
   @RequireAdmin()
@@ -86,7 +89,7 @@ describe('SecondFactorGuard in einer Portal-Sitzung', () => {
       checks.push(args);
     },
   } as unknown as AccessService;
-  const guard = new SecondFactorGuard(new Reflector(), access);
+  const guard = new SecondFactorGuard(new Reflector(), access, {} as SessionService, {} as ConfigService, {} as AuditService);
 
   beforeEach(() => {
     checks.length = 0;

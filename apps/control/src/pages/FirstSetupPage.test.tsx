@@ -13,7 +13,7 @@ import App from '../App';
  * Abhängigkeitsliste. `stand` ist ein FRISCHES OBJEKT aus jedem `neuLaden()`,
  * und `neuLaden()` läuft genau dann, wenn eine Anfrage mit 401 zurückkam.
  * Anfordern → 401 → Stand nachladen → neues Objekt → Abhängigkeit geändert →
- * anfordern. Sichtbar wird das erst ab zehn Minuten Sitzungsalter, weil der
+ * anfordern. Sichtbar wird das erst ab zwei Stunden Sitzungsalter, weil der
  * Server vorher gar keinen Nachweis verlangt.
  *
  * Deshalb antwortet die Attrappe hier mit 401 auf die Automatik-Routen und

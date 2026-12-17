@@ -82,7 +82,7 @@ export class AccessController {
    * oder TOTP-Code): ein Passkey ist ein einstufiger Dauerzugang, den sich ein
    * Angreifer mit erbeutetem Sitzungs-Cookie sonst selbst ausstellen könnte.
    *
-   * AUSNAHME: Ist die Sitzung jünger als 10 Minuten, entfällt der Nachweis.
+   * AUSNAHME: Ist die Sitzung jünger als zwei Stunden, entfällt der Nachweis.
    * Das deckt die Ersteinrichtung ab, in der Passwort und TOTP unmittelbar
    * zuvor gesetzt wurden.
    */
@@ -273,7 +273,7 @@ export class AccessController {
    * umbiegen.
    *
    * VERLANGT `aktuellesPasswort` oder `totpCode` (entfällt bei einer Sitzung
-   * unter zehn Minuten) und schickt bei einem echten Adresswechsel eine
+   * unter zwei Stunden) und schickt bei einem echten Adresswechsel eine
    * Hinweismail an die BISHERIGE Adresse.
    */
   @AllowWhileUninitialized(

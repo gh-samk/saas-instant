@@ -80,7 +80,7 @@ export class ConfirmationMissingError extends BusinessError {
  * ALLE ROUTEN SIND POST — dieselbe Begründung wie am
  * `InvoicePaymentController`: Der `SecondFactorGuard` liest den Nachweis
  * (`currentPassword` oder `totpCode`) aus dem Body, und ein GET hat keinen.
- * Die Ausnahme für eine FRISCHE Sitzung (unter zehn Minuten) gilt auch hier —
+ * Die Ausnahme für eine FRISCHE Sitzung (unter zwei Stunden) gilt auch hier —
  * wer eine Rechnung nach der anderen abarbeitet, tippt sein Passwort einmal.
  */
 @Controller()

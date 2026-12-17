@@ -285,6 +285,15 @@ describe('Instanz-Karte — anlegen', () => {
 });
 
 describe('Instanz-Karte — laufender Betrieb', () => {
+  it('zeigt als App-Version das ausgerollte Tag, nicht die Selbstauskunft der App', async () => {
+    arrangeFetch();
+    show();
+
+    await screen.findByText('Aktive Personen');
+    expect(screen.getByText('v1.0.0')).toBeInTheDocument();
+    expect(screen.queryByText('0.5.2')).toBeNull();
+  });
+
   it('zeigt die Kennzahlen als Text mit festem Drei-Wochen-Vergleich', async () => {
     arrangeFetch();
     show();
