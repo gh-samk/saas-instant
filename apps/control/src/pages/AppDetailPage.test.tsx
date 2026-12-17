@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { axe } from 'vitest-axe';
@@ -28,8 +28,9 @@ vi.mock('../lib/api', () => ({
   savePrices: (...a: unknown[]) => savePrices(...a),
   fetchAppMails: (...a: unknown[]) => fetchAppMails(...a),
 }));
+const auth = vi.hoisted(() => ({ accessRole: 'admin' }));
 vi.mock('../context/AuthContext', () => ({
-  useAuth: () => ({ state: { totpSetUp: false, accessRole: 'admin' } }),
+  useAuth: () => ({ state: { totpSetUp: false, accessRole: auth.accessRole } }),
 }));
 
 const TERMIND: AppSettings = {
@@ -145,6 +146,36 @@ describe('Einstellungen → Apps (Liste)', () => {
 });
 
 describe('App-Detailseite', () => {
+  const contract2 = { ...TERMIND.contract, version: 2 as const, passed: false, checkedAt: '2026-12-10T08:00:00.000Z' };
+  afterEach(() => {
+    auth.accessRole = 'admin';
+  });
+
+  async function open(path: string) {
+    fetchAppSettings.mockReset().mockResolvedValue([{ ...TERMIND, contract: contract2 }]);
+    fetchPrices.mockReset().mockResolvedValue(PRICES);
+    fetchAppMails.mockReset().mockResolvedValue([]);
+    renderDetail(path);
+    await screen.findByRole('tablist');
+  }
+
+  it('öffnet mit ?tab=contract den Reiter „Vertrag“', async () => {
+    await open('/settings/apps/termind?tab=contract');
+    expect(screen.getByRole('tab', { name: 'Vertrag' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('lässt die Rolle Mitarbeit mit ?tab=contract auf „Preise“ landen (kein Reiter „Vertrag“)', async () => {
+    auth.accessRole = 'staff';
+    await open('/settings/apps/termind?tab=contract');
+    expect(screen.queryByRole('tab', { name: 'Vertrag' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Preise' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('fällt bei unbekanntem Schlüssel auf den ersten Reiter zurück', async () => {
+    await open('/settings/apps/termind?tab=gibtsnicht');
+    expect(screen.getByRole('tab', { name: 'Preise' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('nennt auf der Detailseite, dass der Vertrag nicht geprüft ist', async () => {
     fetchAppSettings.mockReset().mockResolvedValue([{ ...TERMIND, contract: { ...TERMIND.contract, version: 2, passed: false, checkedAt: '2026-12-10T08:00:00.000Z' } }]);
     fetchPrices.mockReset().mockResolvedValue(PRICES);

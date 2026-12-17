@@ -151,7 +151,12 @@ function TaskDue({
 function taskTarget(task: Task, t: TFunction, staff: boolean): { to?: string; label?: string } {
   // Eine App-Aufgabe hat keine Organisation: Sie führt in die Verwaltung der App.
   if ((task.kind === 'contract_unchecked' || task.kind === 'invoice_prefix_missing') && task.appSlug) {
-    return { to: `/settings/apps/${encodeURIComponent(task.appSlug)}`, label: t('dashboard.openApp') };
+    const base = `/settings/apps/${encodeURIComponent(task.appSlug)}`;
+    // Die Rolle Mitarbeit sieht den Reiter „Vertrag“ nicht: nur die App öffnen.
+    if (task.kind === 'contract_unchecked' && staff) return { to: base, label: t('dashboard.openApp') };
+    return task.kind === 'contract_unchecked'
+      ? { to: `${base}?tab=contract`, label: t('dashboard.checkContract') }
+      : { to: `${base}?tab=invoices`, label: t('dashboard.openApp') };
   }
   if (!task.company) return {};
   // Entscheiden dürfen nur Admins; der Server antwortet der Rolle Mitarbeit mit 403.
@@ -298,9 +303,9 @@ function taskGroups(t: TFunction): { value: string; label: string; kinds: TaskKi
         'pause_failed',
         'update_failed',
         'organisation_stale',
-        'contract_unchecked',
       ],
     },
+    { value: 'apps', label: t('dashboard.groupApps'), kinds: ['contract_unchecked'] },
     { value: 'other', label: t('dashboard.groupOther'), kinds: [] },
   ];
 }

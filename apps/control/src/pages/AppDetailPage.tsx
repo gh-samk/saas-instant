@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { Button, Skeleton, Tabs } from '@saas-instant/ui';
 import { AppAccessTab } from '../components/AppAccessTab';
@@ -19,6 +19,9 @@ import { useT } from '../i18n';
 export function AppDetailPage() {
   const t = useT();
   const { slug = '' } = useParams();
+  // `?tab=<key>` wählt den Startreiter; ein unbekannter oder für die Rolle verborgener Schlüssel fällt auf den ersten zurück.
+  // shortcut: Reiterwechsel schreibt den Parameter nicht zurück.
+  const startTab = useSearchParams()[0].get('tab') ?? undefined;
   const { state } = useAuth();
   const [app, setApp] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'missing' | 'failed'>('loading');
@@ -82,6 +85,7 @@ export function AppDetailPage() {
       {staff && <p role="note" className="mb-4 text-sm text-leise">{t('sso.staffReadOnly')}</p>}
       <fieldset disabled={staff} className="m-0 min-w-0 border-0 p-0">
         <Tabs
+          startKey={startTab}
           entries={[
             {
               key: 'prices',

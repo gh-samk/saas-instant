@@ -27,7 +27,7 @@ export const invoicePrefixMissing: TaskSource = {
         reason:
           `${app.name} hat Abos, die Rechnungen bekommen, aber kein Rechnungskürzel. Ohne Kürzel (2 bis 6 Zeichen, z. B. „TER“) lässt sich ` +
           'für diese App keine Rechnung erzeugen. Das Kürzel wird in der App-Verwaltung eingestellt und ist nach der ersten Rechnung gesperrt.',
-        action: { kind: 'app_open' as const, label: 'App öffnen', target: `/settings/apps/${app.slug}` },
+        action: { kind: 'app_open' as const, label: 'App öffnen', target: `/settings/apps/${app.slug}?tab=invoices` },
         appId: app.id,
         appSlug: app.slug,
       })),

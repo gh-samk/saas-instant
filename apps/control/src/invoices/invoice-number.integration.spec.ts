@@ -287,7 +287,7 @@ describe('Ohne Kürzel und ohne Aussteller entsteht keine Rechnung', () => {
     const { subscriptionId: paused } = await subscriber('aufgabe', appC.id);
     await prisma.subscription.update({ where: { id: paused }, data: { phase: 'paused' } });
     const result = await invoicePrefixMissing.collect({ prisma, limit: 100 } as never);
-    expect(result.tasks.map((t) => t.action.target)).toContain(`/settings/apps/${SLUG_C}`);
+    expect(result.tasks.map((t) => t.action.target)).toContain(`/settings/apps/${SLUG_C}?tab=invoices`);
     expect(result.tasks.find((t) => t.appSlug === SLUG_C)).toMatchObject({ kind: 'invoice_prefix_missing', urgency: expect.any(String) });
   });
 

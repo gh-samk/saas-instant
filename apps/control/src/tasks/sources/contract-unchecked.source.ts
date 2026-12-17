@@ -29,7 +29,7 @@ export const contractUnchecked: TaskSource = {
         reason:
           `${app.name} erklärt den Instanz-Vertrag 2, aber „Vertrag prüfen“ ist nicht bestanden. Bis dahin ruht der Abgleich der ` +
           'Organisationsdaten, und neue Instanzen bekommen die Anbindung nicht.',
-        action: { kind: 'app_open' as const, label: 'App öffnen', target: `/settings/apps/${app.slug}` },
+        action: { kind: 'app_open' as const, label: 'Vertrag prüfen', target: `/settings/apps/${app.slug}?tab=contract` },
         appId: app.id,
         appSlug: app.slug,
       })),

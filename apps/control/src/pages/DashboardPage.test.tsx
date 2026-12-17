@@ -99,7 +99,7 @@ const OVERDUE_TASK = {
 /** Gibt die Attrappe zurück, damit Aufrufe geprüft werden können. */
 function setFetchReady(
   tasks: unknown,
-  options: { taskStatus?: number } = {},
+  options: { taskStatus?: number; accessRole?: 'staff' } = {},
 ) {
   const called = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -110,7 +110,7 @@ function setFetchReady(
         });
       }
       if (path.includes('/api/auth/me')) {
-        return new Response(JSON.stringify(STATE), { status: 200 });
+        return new Response(JSON.stringify({ ...STATE, accessRole: options.accessRole }), { status: 200 });
       }
       if (path.includes('/api/tasks')) {
         const status = options.taskStatus ?? 200;
@@ -777,6 +777,35 @@ describe('Heute — Registrierung und Pausierung', () => {
     expect(link.className).toContain('border-rahmen-ui');
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Freigeben' })).toBeNull();
+  });
+
+  it('führt die Vertragsaufgabe mit „Vertrag prüfen“ in den Reiter „Vertrag“, die Kürzelaufgabe in „Rechnungen“', async () => {
+    setFetchReady({
+      ...TASKS,
+      tasks: [
+        { ...base, kind: 'contract_unchecked', company: null, appSlug: 'termind', title: 'Vertrag von Termind nicht geprüft', reason: 'Der Abgleich ruht.' },
+        { ...base, kind: 'invoice_prefix_missing', company: null, appSlug: 'termind', title: 'Rechnungskürzel für Termind fehlt', reason: 'Ohne Kürzel keine Rechnung.' },
+      ],
+    });
+    window.history.pushState({}, '', '/');
+    renderWithI18n(<App />);
+
+    expect(await screen.findByRole('heading', { name: /^Apps/ })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /^Instanzen/ })).toBeNull();
+    expect(await screen.findByRole('link', { name: 'Vertrag prüfen' })).toHaveAttribute('href', '/settings/apps/termind?tab=contract');
+    expect(screen.getByRole('link', { name: 'App öffnen' })).toHaveAttribute('href', '/settings/apps/termind?tab=invoices');
+  });
+
+  it('gibt der Rolle Mitarbeit bei der Vertragsaufgabe nur „App öffnen“ ohne Reiter', async () => {
+    setFetchReady(
+      { ...TASKS, tasks: [{ ...base, kind: 'contract_unchecked', company: null, appSlug: 'termind', title: 'Vertrag von Termind nicht geprüft', reason: 'Der Abgleich ruht.' }] },
+      { accessRole: 'staff' },
+    );
+    window.history.pushState({}, '', '/');
+    renderWithI18n(<App />);
+
+    expect(await screen.findByRole('link', { name: 'App öffnen' })).toHaveAttribute('href', '/settings/apps/termind');
+    expect(screen.queryByRole('link', { name: 'Vertrag prüfen' })).toBeNull();
   });
 
   it('zeigt „pause_failed" mit verständlichem Text und Ziel auf die Instanz', async () => {
